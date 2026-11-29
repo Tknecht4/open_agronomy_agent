@@ -257,6 +257,39 @@ describe('new field setup', () => {
     expect(onSave.mock.calls[1][0]).toMatchObject({ name: 'North field revised', farmId: 'farm-b' })
     expect(onSave.mock.calls[1][0].operationId).not.toBe(onSave.mock.calls[0][0].operationId)
   })
+
+  it('does not rotate operationId on 409 conflicts and ignores archived initialFarmId', async () => {
+    const onSave = vi.fn()
+      .mockRejectedValueOnce(new ApiError(409, 'Conflict'))
+      .mockResolvedValueOnce(undefined)
+    render(
+      <FieldSetupDialog
+        onSave={onSave}
+        onClose={vi.fn()}
+        allowNetwork={false}
+        initialFarmId="farm-archived"
+        farms={[
+          { id: 'farm-archived', workspace_id: 'ws', name: 'Old farm', revision: 1, archived: 1 },
+          { id: 'farm-a', workspace_id: 'ws', name: 'Home farm', revision: 1, archived: 0 },
+        ]}
+      />,
+    )
+    expect(screen.getByLabelText('Assign to farm')).toHaveValue('')
+    moveToLocation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Set map point' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Conflict')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'North field retry' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+    expect(onSave.mock.calls[1][0].operationId).toBe(onSave.mock.calls[0][0].operationId)
+    expect(onSave.mock.calls[1][0].farmId).toBeNull()
+  })
 })
 
 it('restores focus to the opener and routes Escape through the dialog close handler', () => {

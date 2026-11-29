@@ -59,6 +59,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
   const [editMode, setEditMode] = useState<MapMode>('edit')
   const [editGeometry, setEditGeometry] = useState<FieldGeometry>(emptyGeometry)
   const [editStatus, setEditStatus] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
   const request = useRef(0)
   const openFieldButton = useRef<HTMLButtonElement>(null)
   const backToMapButton = useRef<HTMLButtonElement>(null)
@@ -136,6 +137,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
   }
 
   const cancelEditingField = () => {
+    if (editBusy) return
     setEditingFieldId('')
     setEditStatus('')
   }
@@ -279,7 +281,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
       {!records ? periodControls : null}
       {field ? <div className="farm-actions">
         {editingField ? (
-          <button type="button" onClick={cancelEditingField}>Cancel editing</button>
+          <button type="button" disabled={editBusy} onClick={cancelEditingField}>Cancel editing</button>
         ) : (
           <button type="button" onClick={startEditingField}>Edit field</button>
         )}
@@ -312,7 +314,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
           {detailOpen ? <>
             <div className="farm-back-bar">
               {editingField ? (
-                <button type="button" className="farm-back-to-map" onClick={cancelEditingField}>
+                <button type="button" className="farm-back-to-map" disabled={editBusy} onClick={cancelEditingField}>
                   <ArrowLeft size={16} aria-hidden="true" />Back to field details
                 </button>
               ) : (
@@ -334,6 +336,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
                 onModeChange={setEditMode}
                 onDraftGeometryChange={setEditGeometry}
                 onDraftStatusChange={setEditStatus}
+                onBusyChange={setEditBusy}
                 onFocusMap={() => setNarrowPane('map')}
                 onSaved={() => {
                   setEditingFieldId('')
@@ -402,12 +405,17 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
             </div> : null}
             <Suspense fallback={<p role="status">Loading farm map…</p>}>
               <LeafletFieldMap mode={editingField ? editMode : 'inspect'} scenarioId="farm-overview" fieldLabel={selectedField?.name || ''} fieldKey={selectedField?.id || (searchPoint.kind !== 'none' ? 'coordinates' : 'farm')}
-                geometry={editingField ? editGeometry : geometry} fieldCollection={mapFields} collectionKey={farmId || 'all'} collectionMaxZoom={13} viewportKey="farm-overview"
+                geometry={editingField ? editGeometry : geometry} fieldCollection={editingField ? mapFields.filter(item => item.id !== scope.field) : mapFields} collectionKey={farmId || 'all'} collectionMaxZoom={13} viewportKey="farm-overview"
                 focusRequest={focusRequest} onSelectField={editingField ? undefined : selectField}
                 analyticalOverlay={visibleImage ? { url: visibleImage.url, bounds: visibleImage.overlay.bounds, opacity } : undefined} regionalCandidates={[]} regionalFeatureCollection={null}
                 onGeometryChange={editingField ? setEditGeometry : () => {}} onStatusChange={editingField ? setEditStatus : () => {}}
                 onFinishBoundary={editingField ? () => setEditMode('edit') : undefined}
-                onCancelDrawing={editingField ? () => setEditMode('inspect') : undefined}
+                onCancelDrawing={editingField ? () => {
+                  const restored = structuredClone(field?.geometry || selectedField?.geometry || emptyGeometry)
+                  setEditGeometry(restored)
+                  setEditMode('inspect')
+                  setEditStatus('Drawing cancelled. Restored the saved field location.')
+                } : undefined}
                 allowNetwork={allowNetwork} />
             </Suspense>
           </div>

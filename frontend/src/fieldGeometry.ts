@@ -121,17 +121,28 @@ export function completeBoundaryIssue(value: CompleteBoundary): string | null {
   const polygons = value.type === 'Polygon' ? [value.coordinates] : value.coordinates
   if (!Array.isArray(polygons) || !polygons.length) return 'Boundary polygons are missing.'
   let vertices = 0
+  let totalAcres = 0
   for (const polygon of polygons) {
     if (!Array.isArray(polygon) || !polygon.length) return 'Boundary rings are missing.'
-    for (const ring of polygon) {
+    let polygonAcres = 0
+    for (let ringIndex = 0; ringIndex < polygon.length; ringIndex += 1) {
+      const ring = polygon[ringIndex]
       if (!Array.isArray(ring) || ring.length < 4) return 'Each boundary ring needs at least four closed positions.'
       for (const point of ring) {
         if (!Array.isArray(point) || point.length !== 2 || !validFieldPoint({ lon: point[0], lat: point[1] })) return 'Boundary coordinates are invalid.'
         if (++vertices > 10000) return 'Boundary exceeds the 10,000-position limit.'
       }
       if (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1]) return 'Boundary rings must be closed.'
+      const openPoints = ring.slice(0, -1).map(([lon, lat]) => ({ lat, lon }))
+      if (polygonSelfIntersects(openPoints)) return 'Boundary edges cross. Edit the vertices before intersecting or saving.'
+      const ringAcres = estimatePolygonAcres(openPoints)
+      if (ringIndex === 0 && ringAcres <= 0) return 'Boundary vertices must enclose an area.'
+      polygonAcres += (ringIndex === 0 ? 1 : -1) * ringAcres
     }
+    if (polygonAcres <= 0) return 'Boundary vertices must enclose an area.'
+    totalAcres += polygonAcres
   }
+  if (!Number.isFinite(totalAcres) || totalAcres <= 0) return 'Boundary vertices must enclose an area.'
   return null
 }
 

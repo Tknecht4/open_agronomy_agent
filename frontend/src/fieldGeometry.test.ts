@@ -63,5 +63,14 @@ describe('field geometry validity', () => {
     expect(sameFieldGeometry(geojson, updated)).toBe(false)
     expect(updated.kind === 'geojson' && updated.geojson.coordinates[0]).toEqual(outer)
     expect(updated.kind === 'geojson' && updated.geojson.coordinates[1][0]).toEqual([-113.58, 53.321])
+    const bowTieGeoJson: FieldGeometry = {
+      kind: 'geojson',
+      geojson: {
+        type: 'Polygon',
+        coordinates: [[[-113.6, 53.3], [-113.5, 53.4], [-113.5, 53.3], [-113.6, 53.4], [-113.6, 53.3]]],
+      },
+      acres: 1,
+    }
+    expect(fieldGeometryIssue(bowTieGeoJson)).toMatch(/edges cross/i)
   })
 })

@@ -131,6 +131,8 @@ export function LeafletFieldMap({
   const [viewportFeatures, setViewportFeatures] = useState<GeoJsonFeatureCollection | null>(null)
   const [drawingFinished, setDrawingFinished] = useState(false)
   const [preferences, setPreferences] = useState(readMapPreferences)
+  const preferencesRef = useRef(preferences)
+  preferencesRef.current = preferences
   const [catalog, setCatalog] = useState<MapLayerChoice[]>([])
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>(showContextLayers ? 'loading' : 'ready')
   const [layerErrors, setLayerErrors] = useState<Record<string, string>>({})
@@ -201,13 +203,11 @@ export function LeafletFieldMap({
       )
       setCatalog(layers)
       const knownIds = new Set(layers.map(layer => layer.id))
-      setPreferences(current => {
-        const selected = current.layers.filter(id => knownIds.has(id))
-        if (selected.length === current.layers.length) return current
-        const next = { ...current, layers: selected }
-        saveMapPreferences(next)
-        return next
-      })
+      const current = preferencesRef.current
+      const selected = current.layers.filter(id => knownIds.has(id))
+      if (selected.length !== current.layers.length) {
+        updatePreferences({ ...current, layers: selected })
+      }
       setCatalogStatus('ready')
     }).catch(() => { if (!controller.signal.aborted) { setCatalog([]); setCatalogStatus('error') } })
     return () => controller.abort()
@@ -778,7 +778,7 @@ export function LeafletFieldMap({
         })
       })
     })
-  }, [fieldLabel, geometry, mode, effectiveStyle])
+  }, [fieldLabel, geometry, mode, effectiveStyle, drawingFinished])
 
   const fitAllFields = () => {
     const map = mapRef.current
@@ -798,8 +798,8 @@ export function LeafletFieldMap({
     const unselectedColor = effectiveStyle === 'satellite' ? '#bbd7bd' : '#436d57'
     const selectedColor = effectiveStyle === 'satellite' ? '#ffdf77' : '#235447'
     for (const field of fieldCollection) {
-      // Avoid double-rendering the active field (drawLayerRef owns it when geometry is present).
-      if (field.id === fieldKey && geometry.kind !== 'none') continue
+      // Avoid double-rendering the active field (drawLayerRef owns it when located or editing).
+      if (field.id === fieldKey && (geometry.kind !== 'none' || mode !== 'inspect')) continue
       const value = fieldGeometryGeoJson(field.geometry)
       if (!value) continue
       const labelTooltip = document.createElement('span')
@@ -813,13 +813,13 @@ export function LeafletFieldMap({
         .on('click', () => selectFieldRef.current?.(field.id))
         .addTo(layer)
     }
-    if (geometryRef.current.kind !== 'none') {
+    if (geometryRef.current.kind !== 'none' || mode !== 'inspect') {
       collectionFitRef.current = null
     } else if (collectionKey && collectionFitRef.current !== collectionKey && fieldCollection.length) {
       collectionFitRef.current = collectionKey
       fitAllFields()
     }
-  }, [fieldCollection, fieldKey, collectionKey, collectionMaxZoom, geometry.kind, effectiveStyle])
+  }, [fieldCollection, fieldKey, collectionKey, collectionMaxZoom, geometry.kind, effectiveStyle, mode])
 
   useEffect(() => {
     const map = mapRef.current

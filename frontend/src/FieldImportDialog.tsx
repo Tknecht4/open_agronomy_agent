@@ -11,6 +11,9 @@ type Feature = { id: string; label: string; acres: number; geometry_type: string
 type Preview = { id: string; filename: string; features: Feature[]; warnings: string[]; coordinate_reference: unknown; feature_collection: { features: Array<{ id: string; geometry: { type: string; coordinates?: unknown } }> } }
 type Receipt = { features: Array<{ feature_id: string; field_id: string; status: string }> }
 
+const isDefiniteNonCommitRejection = (cause: unknown): boolean =>
+  cause instanceof ApiError && [400, 403, 404, 413, 422].includes(cause.status)
+
 export default function FieldImportDialog({ farms, initialFarm, allowNetwork, onClose, onSaved }: {
   farms: Farm[]; initialFarm: string; allowNetwork: boolean; onClose: () => void; onSaved: () => void
 }) {
@@ -23,6 +26,7 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const operation = useRef(crypto.randomUUID())
   const attempted = useRef<object | null>(null)
+  const hadUncertainAttempt = useRef(false)
 
   const parsedFeatures = useMemo(() => {
     const geometries = new Map<string, FieldGeometry>()
@@ -54,7 +58,7 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
       setPreview(value)
       setSelected(Object.fromEntries(value.features.map(item => [item.id, !item.duplicate && !invalidIds.has(item.id)])))
       setNames(Object.fromEntries(value.features.map(item => [item.id, item.label])))
-      attempted.current = null; operation.current = crypto.randomUUID()
+      attempted.current = null; hadUncertainAttempt.current = false; operation.current = crypto.randomUUID()
     } catch (cause) { setError(readableError(cause)) } finally { setBusy(false) }
   }
   const commit = async () => {
@@ -67,10 +71,12 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
       setReceipt(await apiPost<Receipt>(`/api/field-imports/${preview.id}/commit`, attempted.current))
       onSaved()
     } catch (cause) {
-      // Definite 4xx rejections mean nothing was committed for this selection; unlock editing.
-      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+      // Only unlock on a first-attempt definite pre-commit rejection (never on 408/409/5xx/network uncertainty).
+      if (!hadUncertainAttempt.current && isDefiniteNonCommitRejection(cause)) {
         attempted.current = null
         operation.current = crypto.randomUUID()
+      } else {
+        hadUncertainAttempt.current = true
       }
       setError(readableError(cause))
     } finally { setBusy(false) }

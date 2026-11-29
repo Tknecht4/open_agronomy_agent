@@ -76,6 +76,7 @@ export function FieldInlineEditor({
   onModeChange,
   onDraftGeometryChange,
   onDraftStatusChange,
+  onBusyChange,
   onFocusMap,
   onSaved,
   onDeleted,
@@ -91,6 +92,7 @@ export function FieldInlineEditor({
   onModeChange: (mode: MapMode) => void
   onDraftGeometryChange: (geometry: FieldGeometry) => void
   onDraftStatusChange: (status: string) => void
+  onBusyChange?: (busy: boolean) => void
   onFocusMap: () => void
   onSaved: () => void
   onDeleted: () => void
@@ -136,8 +138,22 @@ export function FieldInlineEditor({
     return () => {
       mountedRef.current = false
       uploadRequestRef.current += 1
+      onBusyChange?.(false)
     }
   }, [fieldId])
+
+  useEffect(() => {
+    onBusyChange?.(busy)
+  }, [busy, onBusyChange])
+
+  useEffect(() => {
+    if (uploadedGeometryRef.current !== null && !sameFieldGeometry(uploadedGeometryRef.current, draftGeometry)) {
+      uploadedGeometryRef.current = null
+      setUpload(null)
+      setSelectedFeature('')
+      setUploadNote('')
+    }
+  }, [draftGeometry])
 
   const clearUploadProvenance = () => {
     uploadRequestRef.current += 1
@@ -225,7 +241,7 @@ export function FieldInlineEditor({
           jurisdiction: record.jurisdiction || '',
           acres: nextAcres,
           concern: record.concern || '',
-          notes: uploadNote ? [record.notes, uploadNote].filter(Boolean).join('\n').slice(0, 1000) : (record.notes || ''),
+          notes: uploadMatchesDraft && uploadNote ? [record.notes, uploadNote].filter(Boolean).join('\n').slice(0, 1000) : (record.notes || ''),
         },
         geometry: draftGeometry,
         regionalContext: geometryChanged ? '' : (record.regionalContext || ''),
@@ -233,10 +249,10 @@ export function FieldInlineEditor({
         sourceBoundary,
         expectedUpdatedAt: record.updatedAt || undefined,
       }
+      // Only send a newly uploaded boundaryImport; omitting it lets the server preserve
+      // existing lineage on metadata-only edits or mark it superseded on geometry edits.
       if (uploadedBoundaryImport) {
         payload.boundaryImport = uploadedBoundaryImport
-      } else if (!geometryChanged && record.boundaryImport) {
-        payload.boundaryImport = record.boundaryImport
       }
       await apiPatch(`/api/demo/fields/${encodeURIComponent(fieldId)}`, payload)
       if (mountedRef.current) onSaved()

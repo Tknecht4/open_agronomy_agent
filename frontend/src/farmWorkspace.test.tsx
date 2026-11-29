@@ -346,7 +346,7 @@ describe('farm cockpit workflows',()=>{
       if (url === '/api/farms') result = { farms }
       else if (url.startsWith('/api/farms/overview')) result = { fields: [{ ...fields[0], name: currentName }, fields[1]], coverage: { boundary_area_m2: null } }
       else if (url.startsWith('/api/fields/west/summary')) result = { ...fields[0], name: currentName, seasons: [], geometry_revisions: [], source_status: {}, public_context: {} }
-      else if (url === '/api/demo/fields') result = { fields: [{ id: 'west', name: currentName, crop: '', region: '', jurisdiction: '', acres: '', concern: '', notes: '', geometry: fields[0].geometry, updatedAt: '2026-11-05T00:00:00Z' }] }
+      else if (url === '/api/demo/fields') result = { fields: [{ id: 'west', name: currentName, crop: '', region: '', jurisdiction: '', acres: '', concern: '', notes: '', geometry: fields[0].geometry, boundaryImport: { schema_version: 'v1', validity: 'bound' }, updatedAt: '2026-11-05T00:00:00Z' }] }
       else if (url === '/api/demo/fields/west' && init?.method === 'PATCH') {
         savedPatch = JSON.parse(String(init.body))
         currentName = String(savedPatch?.name || currentName)
@@ -359,6 +359,7 @@ describe('farm cockpit workflows',()=>{
     fireEvent.click(await screen.findByRole('button', { name: 'Edit field' }))
     expect(await screen.findByRole('region', { name: 'Edit field and boundary' })).toBeInTheDocument()
     expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'point')
+    expect(within(screen.getByTestId('farm-map')).queryByRole('button', { name: 'Map West' })).not.toBeInTheDocument()
     const nameInput = screen.getByLabelText('Field name')
     await waitFor(() => expect(nameInput).toBeEnabled())
     fireEvent.change(nameInput, { target: { value: 'West quarter updated' } })
@@ -370,6 +371,7 @@ describe('farm cockpit workflows',()=>{
       geometry: { kind: 'point', point: { lat: 53.5, lon: -113.5 } },
       expectedUpdatedAt: '2026-11-05T00:00:00Z',
     })
+    expect(savedPatch).not.toHaveProperty('boundaryImport')
     expect(onFieldsChanged).toHaveBeenCalledOnce()
     expect(await screen.findByRole('heading', { level: 2, name: 'West quarter updated' })).toBeInTheDocument()
   })

@@ -51,6 +51,9 @@ export const importedFieldGeometry = (value: BoundaryResponse['geometry']): Fiel
   throw new Error('Choose a single point or polygon. Multipart boundaries must be separated before editing.')
 }
 
+const isDefiniteNonCommitRejection = (cause: unknown): boolean =>
+  cause instanceof ApiError && [400, 403, 404, 413, 422].includes(cause.status)
+
 export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion, farms, initialFarmId }: {
   onClose: () => void; onSave: (draft: NewFieldDraft) => Promise<void>; allowNetwork: boolean;
   previousRegion?: { region: string; jurisdiction: string };
@@ -59,11 +62,15 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
 }) {
   const operationId = useRef(crypto.randomUUID())
   const lastRejectedKeyRef = useRef<string | null>(null)
+  const hadUncertainAttemptRef = useRef(false)
   const activeFarms = (farms || []).filter(item => !item.archived)
   const [step, setStep] = useState(0)
   const [name, setName] = useState('')
   const [crop, setCrop] = useState('')
-  const [farmId, setFarmId] = useState(() => (initialFarmId && activeFarms.some(item => item.id === initialFarmId) ? initialFarmId : initialFarmId || ''))
+  const [farmId, setFarmId] = useState(() => {
+    if (farms) return initialFarmId && activeFarms.some(item => item.id === initialFarmId) ? initialFarmId : ''
+    return initialFarmId || ''
+  })
   const [season, setSeason] = useState(() => { const year = Number(new URLSearchParams(window.location.hash.split('?')[1] || '').get('season')); return year >= 1900 && year <= 2200 ? year : new Date().getFullYear() })
   const [jurisdiction, setJurisdiction] = useState('')
   const [region, setRegion] = useState('')
@@ -146,17 +153,21 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
       boundaryImport: boundaryImportFromUpload(upload, upload?.feature_summaries?.find(feature => feature.id === selectedFeature) || null),
     }
     const payloadKey = JSON.stringify(draftPayload)
-    // Rotate operationId only if the user edited the draft after a definite 4xx rejection.
-    if (lastRejectedKeyRef.current !== null && lastRejectedKeyRef.current !== payloadKey) {
+    // Rotate operationId only after a first-attempt definite pre-commit rejection (never after 408/409/5xx/network uncertainty).
+    if (!hadUncertainAttemptRef.current && lastRejectedKeyRef.current !== null && lastRejectedKeyRef.current !== payloadKey) {
       operationId.current = crypto.randomUUID()
       lastRejectedKeyRef.current = null
     }
     try {
       await onSave({ operationId: operationId.current, ...draftPayload })
       lastRejectedKeyRef.current = null
+      hadUncertainAttemptRef.current = false
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+      if (!hadUncertainAttemptRef.current && isDefiniteNonCommitRejection(cause)) {
         lastRejectedKeyRef.current = payloadKey
+      } else {
+        hadUncertainAttemptRef.current = true
+        lastRejectedKeyRef.current = null
       }
       if (mountedRef.current) setError(String((cause as Error)?.message || cause))
     } finally {
