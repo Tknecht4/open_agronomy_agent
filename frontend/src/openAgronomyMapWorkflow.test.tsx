@@ -2117,7 +2117,8 @@ describe('Open Agronomy map upload workflow', () => {
         ? pendingSessions
         : baseImplementation(input, init))
     render(<OpenAgronomyApp />)
-    await selectActiveField('field-bootstrap')
+    await screen.findByRole('option', { name: 'Bootstrap field' })
+    await selectActiveField(field.id)
     await act(async () => {
       releaseSessions(jsonResponse([
         { session_id: 'session-general', turns_included: true,

@@ -316,8 +316,8 @@ function EvidenceMetrics({ route, docCount, graphCount, mapCount, checkCount }: 
   ]
   return (
     <dl className="evidence-metrics" aria-label="Evidence summary">
-      {items.map(([label, value, className]) => (
-        <div key={label} className={className}><dt>{label}</dt><dd>{value}</dd></div>
+      {items.map(([label, value, title]) => (
+        <div key={label}><dt>{label}</dt><dd title={title}>{value}</dd></div>
       ))}
     </dl>
   )
@@ -349,64 +349,71 @@ function CompiledFieldContextPanel({ receipt }: { receipt: Record<string, unknow
     .filter(Boolean)
     .join(' · ')
   return (
-    <div className="compiled-field-context">
-      {fieldLabel ? <p><strong>Field profile:</strong> {fieldLabel}</p> : null}
-      {typeof receipt?.freshness_summary === 'string' && receipt.freshness_summary ? (
-        <p>{receipt.freshness_summary}</p>
-      ) : null}
+    <section className="compiled-field-context" data-testid="compiled-field-context">
+      <p>{fieldLabel || 'No bounded field details were supplied for this turn.'}</p>
       {imagery ? (
-        <div className="compiled-context-section">
-          <strong>Satellite observation</strong>
-          <p>{String(imagery.provider_id || '')} · {String(imagery.acquired_at || 'date unknown')} · {imagery.current_geometry ? `current ${imageryLocation}` : `earlier ${imageryLocation}`}</p>
-          <p>
-            NDVI {typeof indices?.NDVI?.mean === 'number' ? indices.NDVI.mean.toFixed(3) : 'unknown'} · NDMI {typeof indices?.NDMI?.mean === 'number' ? indices.NDMI.mean.toFixed(3) : 'unknown'}
-            {typeof imagery.usable_fraction === 'number' ? ` · ${Math.round(imagery.usable_fraction * 100)}% usable area` : ''}
-          </p>
-          {typeof imagery.boundary === 'string' ? <small>{imagery.boundary}</small> : null}
-        </div>
+        <article>
+          <strong>Selected satellite analysis</strong>
+          <p>{String(imagery.scene_id)} · {String(imagery.acquired_at).slice(0, 10)} · {String(imagery.resolution_m)} m grid</p>
+          <p>{String(imagery.support_kind).replace(/_/g, ' ')} · {imagery.geometry_status === 'historical' ? `Original ${imageryLocation}` : `Current ${imageryLocation} at answer time`}</p>
+          <p>{Number(imagery.qa_clear_area_m2).toLocaleString()} of {Number(imagery.support_area_m2).toLocaleString()} m² QA-clear</p>
+          <ul>
+            {Object.entries(indices || {}).map(([name, index]) => (
+              <li key={name}>
+                {name} · {index.mean == null ? 'No valid index support' : `Mean ${index.mean} on ${index.valid_area_m2.toLocaleString()} m²`}
+              </li>
+            ))}
+          </ul>
+          <a href={`/api/imagery-jobs/${encodeURIComponent(String(imagery.job_id))}/preview.png`} target="_blank" rel="noreferrer">Open verified preview</a>
+        </article>
       ) : null}
-      {[
-        ['Map context', mapContext],
-        ['Live source context', liveContext],
-        ['Retained field records', retainedContext],
-      ].map(([title, items]) => (
-        <div key={String(title)} className="compiled-context-section">
-          <strong>{String(title)}</strong>
-          {(items as Array<Record<string, unknown>>).length ? (
-            <ul>
-              {(items as Array<Record<string, unknown>>).map((item, idx) => (
-                <li key={`${String(item.label || title)}-${idx}`}>
-                  <span>{String(item.label || item.source || 'Source')}</span>
-                  <small>{String(item.summary || item.status || '')}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None recorded for this turn.</p>
-          )}
-        </div>
-      ))}
-      <small>{String(receipt?.boundary || 'Compiled field context separates user-entered records, regional map priors, and live source checks.')}</small>
-    </div>
+      {mapContext.map((value, index) => {
+        const item = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+        const components = Array.isArray(item.dominant_components) ? item.dominant_components : []
+        return (
+          <article key={`map-${index}`}>
+            <strong>{String(item.label || item.layer_id || 'Mapped context')}</strong>
+            <p>{String(item.soil_summary || item.map_unit || 'Mapped prior used.')}</p>
+            {components.length ? <small>{components.length} dominant mapped component{components.length === 1 ? '' : 's'} retained</small> : null}
+          </article>
+        )
+      })}
+      {[...liveContext, ...retainedContext].map((value, index) => {
+        const item = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+        const facts = Array.isArray(item.facts) ? item.facts.map(String).filter(Boolean) : []
+        const retained = index >= liveContext.length
+        const fetched = typeof item.fetched_at === 'string' ? item.fetched_at.slice(0, 10) : ''
+        return (
+          <article key={String(item.snapshot_id || `public-${index}`)}>
+            <strong>{String(item.label || item.adapter || 'Public source')}</strong>
+            <p>{facts.join(' · ') || 'No usable value returned.'}</p>
+            {retained ? <small>{fetched ? `Retained public check · Fetched ${fetched}` : 'Retained public check'}</small> : null}
+          </article>
+        )
+      })}
+      {typeof receipt?.boundary === 'string' ? <small>{receipt.boundary}</small> : null}
+    </section>
   )
 }
 
 function knowledgeCoverageView(coverage?: AnswerTimeKnowledgeCoverage): [string, boolean] {
   const statuses = coverage?.boundaries.map((boundary) => boundary.status) || []
-  if (coverage?.capture_status === 'captured_no_boundary' || statuses.includes('covered')) {
-    return ['Local guidance included', true]
+  if (!statuses.length) {
+    return [
+      coverage?.capture_status === 'captured_no_boundary'
+        ? 'No Canadian boundary'
+        : 'Coverage unavailable',
+      false,
+    ]
   }
-  if (coverage?.capture_status === 'not_captured') {
-    return ['Coverage not recorded', false]
+  if (statuses.every((status) => status === 'province_specific_guidance_retrieved')) {
+    return ['Provincial guidance retrieved', true]
   }
-  if (coverage?.capture_status === 'invalid_snapshot') {
-    return ['Coverage record incomplete', false]
-  }
-  if (statuses.includes('partial')) {
-    return ['Partial local guidance', false]
-  }
-  if (statuses.includes('out_of_scope')) {
-    return ['Outside Canadian guidance scope', false]
+  if (statuses.every((status) => (
+    status === 'province_specific_guidance_retrieved'
+    || status === 'province_specific_context_retrieved'
+  ))) {
+    return ['Context only', false]
   }
   return ['Local guidance missing', false]
 }

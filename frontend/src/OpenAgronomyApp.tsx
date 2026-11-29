@@ -91,6 +91,15 @@ export function OpenAgronomyApp() {
     }
   }
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const showRecoveryNotice = (event: Event) => {
+      setOfflineStorageRepair((event as CustomEvent<Phase6OfflineStorageRepairDetail>).detail)
+    }
+    window.addEventListener(PHASE6_OFFLINE_STORAGE_REPAIRED_EVENT, showRecoveryNotice)
+    return () => window.removeEventListener(PHASE6_OFFLINE_STORAGE_REPAIRED_EVENT, showRecoveryNotice)
+  }, [])
+
   const runtime = useRuntimeSession({
     activeFieldRef,
     activeConversationKeyRef,
@@ -101,6 +110,8 @@ export function OpenAgronomyApp() {
     networkMode: runtime.networkMode,
     sessions: runtime.sessions,
     isAnalyzing,
+    activeFieldRef,
+    activeConversationKeyRef,
     setSessionId: runtime.setSessionId,
     setTurns: runtime.setTurns,
     setEvidenceTurnId: runtime.setEvidenceTurnId,
@@ -250,15 +261,6 @@ export function OpenAgronomyApp() {
       window.removeEventListener('online', checkRuntime)
     }
   }, [runtime.runtimeAccess, runtime.markRuntimeUnavailable])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const showRecoveryNotice = (event: Event) => {
-      setOfflineStorageRepair((event as CustomEvent<Phase6OfflineStorageRepairDetail>).detail)
-    }
-    window.addEventListener(PHASE6_OFFLINE_STORAGE_REPAIRED_EVENT, showRecoveryNotice)
-    return () => window.removeEventListener(PHASE6_OFFLINE_STORAGE_REPAIRED_EVENT, showRecoveryNotice)
-  }, [])
 
   useEffect(() => {
     if (!fieldState.newFieldOpen || fieldState.fieldStorageMode !== 'account_workspace') {

@@ -44,6 +44,8 @@ export function useFieldWorkspaceState({
   networkMode,
   sessions,
   isAnalyzing,
+  activeFieldRef: sharedActiveFieldRef,
+  activeConversationKeyRef: sharedActiveConversationKeyRef,
   setSessionId,
   setTurns,
   setEvidenceTurnId,
@@ -56,6 +58,8 @@ export function useFieldWorkspaceState({
   networkMode: 'online' | 'offline' | 'unknown'
   sessions: SessionRecord[]
   isAnalyzing: boolean
+  activeFieldRef?: React.MutableRefObject<string>
+  activeConversationKeyRef?: React.MutableRefObject<string>
   setSessionId: (id: string) => void
   setTurns: (turns: Turn[]) => void
   setEvidenceTurnId: (id: string) => void
@@ -70,7 +74,9 @@ export function useFieldWorkspaceState({
   const [storedFieldRestoreAttempted, setStoredFieldRestoreAttempted] = useState(false)
   const [fieldStorageMode, setFieldStorageMode] = useState<'account_workspace' | 'device'>('device')
   const [activeFieldContextId, setActiveFieldContextId] = useState('')
-  const [activeFieldConversationKey, setActiveFieldConversationKey] = useState(() => selectedConversation('general'))
+  const [activeFieldConversationKey, setActiveFieldConversationKey] = useState(
+    () => selectedConversation(loadActiveStoredFieldId() ? storedFieldConversationKey(loadActiveStoredFieldId()) : 'general'),
+  )
   const [activeFieldRecordUpdatedAt, setActiveFieldRecordUpdatedAt] = useState('')
   const [chosenQuestionSeason, setQuestionSeason] = useState<number | null>(null)
   const [field, setField] = useState<FieldProfile>({ ...emptyFieldProfile })
@@ -88,9 +94,11 @@ export function useFieldWorkspaceState({
   const [newFieldOpen, setNewFieldOpen] = useState(false)
   const [readinessContextRevision, setReadinessContextRevision] = useState(0)
 
-  const activeFieldRef = useRef(activeFieldContextId)
+  const internalActiveFieldRef = useRef(activeFieldContextId)
+  const activeFieldRef = sharedActiveFieldRef || internalActiveFieldRef
   activeFieldRef.current = activeFieldContextId
-  const activeConversationKeyRef = useRef(activeFieldConversationKey)
+  const internalActiveConversationKeyRef = useRef(activeFieldConversationKey)
+  const activeConversationKeyRef = sharedActiveConversationKeyRef || internalActiveConversationKeyRef
   activeConversationKeyRef.current = activeFieldConversationKey
   const activeFieldRecordUpdatedAtRef = useRef(activeFieldRecordUpdatedAt)
   activeFieldRecordUpdatedAtRef.current = activeFieldRecordUpdatedAt
@@ -248,6 +256,7 @@ export function useFieldWorkspaceState({
     regionalLookupRequestRef.current += 1
     const fieldConversationKey = selectedConversation(storedFieldConversationKey(storedFieldId))
     if (fieldConversationKey !== activeConversationKeyRef.current) setMessage('')
+    activeConversationKeyRef.current = fieldConversationKey
     const matchingSession = sessionForField(sessions, fieldConversationKey, storedFieldId)
     setActiveFieldContextId(storedFieldId)
     persistActiveStoredFieldId(storedFieldId)
