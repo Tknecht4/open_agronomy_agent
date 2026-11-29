@@ -32,7 +32,7 @@ path observed; it is not a second agent implementation.
 
 | Area | Canonical owner | Notes |
 |---|---|---|
-| Product composition | `server/app.py` | HTTP/auth/configuration boundary; routes should stay thin |
+| Product composition | `server/app.py`, `server/deps.py`, `server/auth.py`, `server/routers/` | Thin FastAPI factory, local auth/pairing, and domain HTTP routers (`system`, `sessions`, `fields`, `geo`) |
 | Conversational execution | `server/services/chat_service.py` | Product orchestration and stage observations |
 | Agronomy kernel/model | `agent.py` | Resource loading, prompt construction, MLX generation, legacy evaluator path |
 | Planning/routing | `router.py`, `decision_contract.py`, `capability_planner.py`, `tool_planner.py` | Router classifies; planners own capability selection |
@@ -42,7 +42,7 @@ path observed; it is not a second agent implementation.
 | Deterministic tools | `agronomic_calculations.py`, `local_tools.py`, `tools/` | Supported calculations bypass model drafting |
 | Supplied arithmetic inputs | `arithmetic_input_roles.py`, `foundation_math_parser.py`, `seed_establishment.py`, `supplied_water_parser.py`, `supplied_model_parser.py`, `supplied_model_arithmetic.py`, `request_scope.py` | Shared noncapturing operand names; typed parsers retain numeric/unit validation and whole-request guards retain additional work |
 | Public adapters | `local_tools.py`, `server/services/chat_service.py` | Network/cache/jurisdiction dependent; unavailable is a typed state |
-| Persistence | `server/storage/db.py`, `server/storage/runtime.py` | SQLite serializes cursor scopes on its shared connection, with outermost commit/rollback ownership and atomic personal workspace creation; Postgres remains a separate schema-checked boundary |
+| Persistence | `server/storage/db.py`, `server/storage/{sqlite_base,schema,session_store,local_workspace_store,field_store}.py` | Local SQLite only; serializes cursor scopes on its shared connection with outermost commit/rollback ownership and atomic personal workspace creation; Postgres was removed |
 | Local runtime services | `server/rate_limit.py`, `server/storage/object_store.py` | In-memory rate limits and filesystem artifacts only; Redis/S3 selection was removed |
 | Training helpers | `training/` | Offline maintainer tooling only; no current Canadian source is training-authorized |
 | UI | `frontend/src/` | React cockpit, map, field state, and answer evidence |
@@ -61,8 +61,6 @@ holdout safety gate and was removed. The ordinary generation, verification,
 safety, and high-consequence paths handle the entire request.
 
 ## Harnesses and what they prove
-
-The FastAPI benchmark endpoints under `/api/benchmarks/` serve retained summaries and review packets. `/api/benchmarks/artifacts/{artifact_id}` serves allowlisted reviewer downloads when the requested file is present.
 
 Evaluation surfaces retain distinct execution and evidence contracts. The
 source-bound catalog is `scripts/analyze_release_evaluation.py --inventory`;
@@ -180,7 +178,7 @@ is not a useful cleanup target by itself.
   directory because frozen hashes constrain moves.
 - Large runtime data dominates clone size and should eventually be distributed
   as a verified release asset or dataset package.
-- Redis/S3 scale-out code and its standalone queue worker were removed after
+- Postgres, Redis, and S3 scale-out code and hosted multi-tenant APIs were removed after
   the local-private product decision. Retired namespaced environment variables
   fail closed instead of silently implying remote persistence.
 
@@ -207,10 +205,7 @@ UI labels estimates and missing measurements instead of inferring native capacit
 or speed from streamed display events. The full saved transcript and the active
 model window are separate representations.
 
-The retained `/chat/stream` API uses its thread's immutable field/general scope.
-Legacy bridges without server-recorded scope provenance receive fresh scoped
-sessions; their older messages and traces stay available for audit. Replay
-overrides are ephemeral and reauthorize field access. Prompt history excludes
+Replay overrides are ephemeral and reauthorize field access. Prompt history excludes
 replay outputs and stops before the original turn at the root of a replay chain;
 the immediate parent remains recorded separately for lineage. Replays use current
 code, authorized field context and feedback, not guaranteed original prompt bytes.

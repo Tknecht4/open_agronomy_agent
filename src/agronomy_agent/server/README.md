@@ -10,14 +10,15 @@ configured application database, which defaults to SQLite.
 
 ## Entry points
 
-- `app.py:create_app` constructs the application and routes.
+- `app.py:create_app` constructs the application, middleware, and router composition using `deps.py` (`AppContext`) and `auth.py`.
+- `routers/system.py`, `routers/sessions.py`, `routers/fields.py`, and `routers/geo.py` own the primary local HTTP endpoints alongside `farm_routes.py`, `field_data_routes.py`, `field_import_routes.py`, `imagery_job_routes.py`, and `map_analysis_routes.py`.
 - `map_analysis_routes.py` registers the `POST /api/geo/field-analysis` read endpoint. Analysis runs off the API event loop, with one installed-pack request at a time. `services/field_map_analysis.py` validates geometry and computes clipped ellipsoidal coverage. It streams the full indexed candidate set for verified local packs. This endpoint has no chat or field-save side effects.
-- `settings.py:build_settings` resolves environment and local defaults.
+- `settings.py:build_settings` resolves environment and local defaults (local SQLite only; retired Postgres/Redis/S3 variables fail closed).
 - `services/chat_service.py` coordinates the primary conversational path.
 - `services/field_context_compiler.py` builds bounded field context.
 - `services/tool_service.py`, `retrieval_service.py`, and `geospatial_service.py` expose capability domains.
 - `services/answer_renderer.py` produces the user-facing answer/source structure.
-- `storage/db.py` owns broad local SQLite persistence; `storage/runtime.py` exposes the schema-verified Postgres boundary.
+- `storage/db.py` composes local SQLite persistence from `sqlite_base.py`, `schema.py`, `session_store.py`, `local_workspace_store.py`, and `field_store.py` alongside `farm_store.py`, `field_context_store.py`, `field_data_store.py`, `field_record_store.py`, and `imagery_job_store.py`.
 
 ## Service boundaries
 
@@ -50,7 +51,7 @@ rejects requests that ask for this guarantee with HTTP 501
 - Offline mode blocks public network adapters before a call.
 - Workspace/user authority is checked before private state is read or mutated.
 - Raw private records, credentials, and local absolute paths do not enter public exports.
-- Retired Redis/S3 environment variables fail closed; no remote queue, rate-
+- Retired Postgres/Redis/S3 environment variables fail closed; no remote database, queue, rate-
   limit, or artifact-store selection remains.
 - Trace and evidence identities survive rendering and persistence.
 

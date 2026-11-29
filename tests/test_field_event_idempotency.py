@@ -110,17 +110,17 @@ def test_independent_sqlite_handles_serialize_operation_and_event_receipt(tmp_pa
         handle._conn.close()
 
 
-def test_hosted_and_workspace_routes_share_the_same_operation_receipt(tmp_path):
+def test_canonical_and_alias_routes_share_the_same_operation_receipt(tmp_path):
     client, _ = runtime(tmp_path)
     field_id = field(client)
     request = payload(str(uuid4()))
     first = client.post(f"/api/demo/fields/{field_id}/events", headers=OWNER, json=request)
-    retry = client.post(f"/field-contexts/{field_id}/events", headers=OWNER, json=request)
+    retry = client.post(f"/api/fields/{field_id}/events", headers=OWNER, json=request)
     assert retry.status_code == 201, retry.text
     assert retry.json()["event"] == first.json()["event"]
     changed = {**request, "provenance": {"capture_method": "changed"}}
-    assert client.post(f"/field-contexts/{field_id}/events", headers=OWNER, json=changed).status_code == 409
-    assert client.post(f"/field-contexts/{field_id}/events", headers=OUTSIDER, json=request).status_code == 403
+    assert client.post(f"/api/fields/{field_id}/events", headers=OWNER, json=changed).status_code == 409
+    assert client.post(f"/api/fields/{field_id}/events", headers=OUTSIDER, json=request).status_code == 403
     client.close()
 
 
@@ -200,8 +200,8 @@ def test_backup_restore_retains_the_event_and_its_retry_receipt(tmp_path):
 def test_unsupported_storage_rejects_idempotency_instead_of_ignoring_it(tmp_path, monkeypatch):
     client, _ = runtime(tmp_path)
     field_id = field(client)
-    monkeypatch.setattr(client.app.state.trace_store, "backend", "postgres", raising=False)
-    for prefix in ["/api/demo/fields", "/field-contexts"]:
+    monkeypatch.setattr(client.app.state.trace_store, "backend", "unsupported", raising=False)
+    for prefix in ["/api/demo/fields", "/api/fields"]:
         response = client.post(f"{prefix}/{field_id}/events", headers=OWNER, json=payload(str(uuid4())))
         assert response.status_code == 501, response.text
         assert response.json()["detail"]["code"] == "field_event_idempotency_unavailable"
@@ -219,7 +219,7 @@ def test_scope_handshake_and_receipt_bind_actor_workspace_field_and_protocol(tmp
     assert first.status_code == 201
     receipt = first.json()["operation"]
     assert receipt == {**scope, "operation_id": request["client_operation_id"], "event_id": first.json()["event"]["id"]}
-    retry = client.post(f"/field-contexts/{field_id}/events", headers=OWNER, json=request)
+    retry = client.post(f"/api/fields/{field_id}/events", headers=OWNER, json=request)
     assert retry.json()["operation"] == receipt
     assert retry.json()["event"] == first.json()["event"]
     assert client.get(f"/api/demo/fields/{field_id}/events/operation-scope", headers=OUTSIDER).status_code == 403
@@ -229,14 +229,19 @@ def test_scope_handshake_and_receipt_bind_actor_workspace_field_and_protocol(tmp
 def test_authorized_actor_change_between_scope_read_and_post_cannot_replay(tmp_path):
     client, _ = runtime(tmp_path)
     field_id = field(client)
-    record = client.get(f"/field-contexts/{field_id}", headers=OWNER).json()
-    assert client.post(f"/orgs/{record['organization_id']}/memberships", headers=OWNER,
-                       json={"email": OUTSIDER["X-Agronomy-User-Email"], "display_name": "Other adviser", "role": "adviser"}).status_code == 201
+    store = client.app.state.trace_store
+    record = store.get_phase4_field_context(field_id)
+    outsider = store.upsert_phase4_user(email=OUTSIDER["X-Agronomy-User-Email"], display_name="Other adviser")
+    with store._cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO phase4_memberships(id, organization_id, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'active', '2026-01-01T00:00:00+00:00')",
+            (str(uuid4()), record["organization_id"], outsider["id"], "adviser"),
+        )
     scope = client.get(f"/api/demo/fields/{field_id}/events/operation-scope", headers=OWNER).json()
     request = {**payload(str(uuid4())), "expected_actor_user_id": scope["actor_user_id"],
                "expected_workspace_id": scope["workspace_id"], "expected_operation_protocol": scope["protocol"]}
     accepted = client.post(f"/api/demo/fields/{field_id}/events", headers=OWNER, json=request)
-    for prefix in ["/api/demo/fields", "/field-contexts"]:
+    for prefix in ["/api/demo/fields", "/api/fields"]:
         changed = client.post(f"{prefix}/{field_id}/events", headers=OUTSIDER, json=request)
         assert changed.status_code == 409
         assert changed.json()["detail"]["code"] == "field_event_actor_changed"

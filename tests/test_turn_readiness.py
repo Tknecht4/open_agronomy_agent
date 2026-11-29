@@ -719,7 +719,7 @@ def test_stored_field_authorization_and_changed_revision_invalidate_readiness(ru
     record = store.get_phase4_field_context(field["id"])
     metadata = deepcopy(record["metadata"])
     metadata["open_agronomy_agent"]["field"]["notes"] = "Corrected synthetic note"
-    user = client.get("/auth/me", headers=OWNER).json()["user"]
+    user = store.get_phase4_user_by_email(OWNER["X-Agronomy-User-Email"])
     store.update_phase4_field_context(field_context_id=field["id"], actor_user_id=user["id"], payload={"metadata": metadata})
     rejected = client.post(f"/api/sessions/{sid}/turns", headers=OWNER,
                            json={**payload, "readiness_binding": view["readiness_binding"]})

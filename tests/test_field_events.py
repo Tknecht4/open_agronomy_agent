@@ -198,28 +198,21 @@ def test_full_branch_export_can_fast_forward_an_identical_local_prefix(tmp_path:
     assert validation["event_count"] == 1
 
 
-def test_hosted_field_event_api_enforces_workspace_access_and_returns_chain_state(tmp_path: Path) -> None:
+def test_field_event_api_enforces_workspace_access_and_returns_chain_state(tmp_path: Path) -> None:
     settings = build_settings(db_path=tmp_path / "api.sqlite3", artifact_root=tmp_path / "artifacts")
     client = TestClient(create_app(settings))
-    organization = client.post("/orgs", headers=USER_A, json={"name": "Field history org"}).json()
-    workspace = client.post(
-        "/workspaces",
-        headers=USER_A,
-        json={"organization_id": organization["id"], "name": "Field history workspace"},
-    ).json()
     field = client.post(
-        "/field-contexts",
+        "/api/fields",
         headers=USER_A,
         json={
-            "workspace_id": workspace["id"],
-            "display_name": "North quarter",
-            "region_text": "Saskatchewan",
-            "crop_current": "canola",
+            "name": "North quarter",
+            "field": {"region": "Saskatchewan", "crop": "canola"},
+            "geometry": {"kind": "none"},
         },
-    ).json()
+    ).json()["field"]
 
     appended = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_A,
         json={
             "event_type": "sample",
@@ -232,23 +225,23 @@ def test_hosted_field_event_api_enforces_workspace_access_and_returns_chain_stat
     assert appended.json()["chain"]["valid"] is True
     assert appended.json()["event"]["integrity_sha256"]
 
-    listed = client.get(f"/field-contexts/{field['id']}/events", headers=USER_A)
+    listed = client.get(f"/api/fields/{field['id']}/events", headers=USER_A)
     assert listed.status_code == 200
     assert listed.json()["event_count"] == 1
     assert listed.json()["chain"]["failure_count"] == 0
     assert "append-only" in listed.json()["boundary"]
 
-    denied_read = client.get(f"/field-contexts/{field['id']}/events", headers=USER_B)
+    denied_read = client.get(f"/api/fields/{field['id']}/events", headers=USER_B)
     assert denied_read.status_code == 403
     denied_write = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_B,
         json={"event_type": "note", "payload": {"summary": "unauthorized"}},
     )
     assert denied_write.status_code == 403
 
     invalid_correction = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_A,
         json={"event_type": "correction", "payload": {"reason": "missing target"}},
     )
@@ -261,29 +254,15 @@ def test_field_event_api_validates_typed_soil_measurement_contract(tmp_path: Pat
         artifact_root=tmp_path / "artifacts",
     )
     client = TestClient(create_app(settings))
-    organization = client.post(
-        "/orgs",
-        headers=USER_A,
-        json={"name": "Measurement org"},
-    ).json()
-    workspace = client.post(
-        "/workspaces",
-        headers=USER_A,
-        json={
-            "organization_id": organization["id"],
-            "name": "Measurement workspace",
-        },
-    ).json()
     field = client.post(
-        "/field-contexts",
+        "/api/fields",
         headers=USER_A,
         json={
-            "workspace_id": workspace["id"],
-            "display_name": "North quarter",
-            "region_text": "Saskatchewan",
-            "crop_current": "canola",
+            "name": "North quarter",
+            "field": {"region": "Saskatchewan", "crop": "canola"},
+            "geometry": {"kind": "none"},
         },
-    ).json()
+    ).json()["field"]
     measurement = {
         "schema_version": "open_agronomy_agent.field_measurement.v1",
         "kind": "soil_test",
@@ -300,7 +279,7 @@ def test_field_event_api_validates_typed_soil_measurement_contract(tmp_path: Pat
     }
 
     created = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_A,
         json={
             "event_type": "sample",
@@ -322,7 +301,7 @@ def test_field_event_api_validates_typed_soil_measurement_contract(tmp_path: Pat
     invalid = dict(measurement)
     invalid.pop("method")
     rejected = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_A,
         json={
             "event_type": "sample",
@@ -336,34 +315,28 @@ def test_field_event_api_validates_typed_soil_measurement_contract(tmp_path: Pat
 def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(tmp_path: Path) -> None:
     settings = build_settings(db_path=tmp_path / "sync.sqlite3", artifact_root=tmp_path / "artifacts")
     client = TestClient(create_app(settings))
-    organization = client.post("/orgs", headers=USER_A, json={"name": "Sync org"}).json()
-    workspace = client.post(
-        "/workspaces",
-        headers=USER_A,
-        json={"organization_id": organization["id"], "name": "Sync workspace"},
-    ).json()
-    field = client.post(
-        "/field-contexts",
+    created_north = client.post(
+        "/api/fields",
         headers=USER_A,
         json={
-            "workspace_id": workspace["id"],
-            "display_name": "North quarter",
-            "region_text": "Saskatchewan",
-            "crop_current": "canola",
+            "name": "North quarter",
+            "field": {"region": "Saskatchewan", "crop": "canola"},
+            "geometry": {"kind": "none"},
         },
     ).json()
+    field = created_north["field"]
+    workspace_id = created_north["storage"]["workspace_id"]
     other_field = client.post(
-        "/field-contexts",
+        "/api/fields",
         headers=USER_A,
         json={
-            "workspace_id": workspace["id"],
-            "display_name": "South quarter",
-            "region_text": "Saskatchewan",
-            "crop_current": "wheat",
+            "name": "South quarter",
+            "field": {"region": "Saskatchewan", "crop": "wheat"},
+            "geometry": {"kind": "none"},
         },
-    ).json()
+    ).json()["field"]
     base = client.post(
-        f"/field-contexts/{field['id']}/events",
+        f"/api/fields/{field['id']}/events",
         headers=USER_A,
         json={
             "event_type": "observation",
@@ -372,13 +345,13 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     ).json()["event"]
 
     full_export = client.get(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
     )
     assert full_export.status_code == 200
     assert full_export.json()["events"] == [base]
     incremental_export = client.get(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         params={"after_sha256": base["integrity_sha256"]},
     )
@@ -409,7 +382,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
         "events": [incoming],
     }
     imported = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json=envelope,
     )
@@ -418,20 +391,15 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     assert imported.json()["imported_event_count"] == 1
     assert imported.json()["chain"]["valid"] is True
     assert "not device attestation" in imported.json()["boundary"]
-    audit = client.get(
-        "/admin/audit-events",
-        headers=USER_A,
-        params={
-            "workspace_id": workspace["id"],
-            "event_type": "field_event.sync_imported",
-        },
+    audit_events = client.app.state.trace_store.list_phase4_audit_events(
+        workspace_id=workspace_id,
+        event_type="field_event.sync_imported",
     )
-    assert audit.status_code == 200
-    assert audit.json()[0]["payload"]["source_device_id"] == "field-phone-1"
-    assert audit.json()[0]["payload"]["imported_event_count"] == 1
+    assert audit_events[0]["payload"]["source_device_id"] == "field-phone-1"
+    assert audit_events[0]["payload"]["imported_event_count"] == 1
 
     retried = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json=envelope,
     )
@@ -448,7 +416,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     divergent["occurred_at"] = divergent["recorded_at"]
     divergent["integrity_sha256"] = field_event_integrity_sha256(divergent)
     conflict = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={**envelope, "events": [divergent]},
     )
@@ -461,7 +429,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     cross_field["field_context_id"] = other_field["id"]
     cross_field["integrity_sha256"] = field_event_integrity_sha256(cross_field)
     rejected_scope = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={**envelope, "events": [cross_field]},
     )
@@ -472,7 +440,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     collision["payload"] = {"summary": "Different content under an existing id"}
     collision["integrity_sha256"] = field_event_integrity_sha256(collision)
     rejected_collision = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={**envelope, "events": [collision]},
     )
@@ -485,7 +453,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     descendant["payload"] = {"summary": "New descendant after the imported event"}
     descendant["integrity_sha256"] = field_event_integrity_sha256(descendant)
     partial_overlap = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={
             **envelope,
@@ -512,7 +480,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     invalid_second["occurred_at"] = invalid_second["recorded_at"]
     invalid_second["integrity_sha256"] = field_event_integrity_sha256(invalid_second)
     rejected_batch = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={
             **envelope,
@@ -529,7 +497,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     invalid_correction["corrects_event_id"] = str(uuid.uuid4())
     invalid_correction["integrity_sha256"] = field_event_integrity_sha256(invalid_correction)
     rejected_correction = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={
             **envelope,
@@ -545,7 +513,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     cross_user["recorded_by_user_id"] = str(uuid.uuid4())
     cross_user["integrity_sha256"] = field_event_integrity_sha256(cross_user)
     rejected_user = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         json={
             **envelope,
@@ -557,7 +525,7 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     assert rejected_user.json()["detail"]["code"] == "recorded_by_user_id_mismatch"
 
     unknown_export = client.get(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_A,
         params={"after_sha256": "0" * 64},
     )
@@ -565,12 +533,12 @@ def test_field_event_sync_is_atomic_idempotent_and_refuses_divergent_histories(t
     assert unknown_export.json()["detail"]["code"] == "unknown_base_head"
 
     denied = client.post(
-        f"/field-contexts/{field['id']}/events/sync",
+        f"/api/fields/{field['id']}/events/sync",
         headers=USER_B,
         json=envelope,
     )
     assert denied.status_code == 403
 
-    listed = client.get(f"/field-contexts/{field['id']}/events", headers=USER_A).json()
+    listed = client.get(f"/api/fields/{field['id']}/events", headers=USER_A).json()
     assert listed["event_count"] == 2
     assert listed["chain"]["valid"] is True

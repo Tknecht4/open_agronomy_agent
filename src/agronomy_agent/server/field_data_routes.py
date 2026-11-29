@@ -113,7 +113,6 @@ def register_field_data_routes(
                 "terrain_operator_environment": terrain_readiness(),
                 "terrain_execution": "local_operator_cli_only; HTTP processing is not configured"}
 
-    @app.post("/api/demo/fields/{field_id}/geospatial/discover")
     def discover_field_sources(field_id: str, payload: FieldGeospatialDiscoverRequest, request: Request) -> dict[str, Any]:
         from agronomy_agent.geospatial.discovery import discover_sources
         field, _ = authorize(request, field_id, False)
@@ -127,12 +126,10 @@ def register_field_data_routes(
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=422, detail="Invalid saved geometry or geospatial discovery request.") from exc
 
-    @app.get("/api/demo/fields/{field_id}/imagery/analytics")
     def field_imagery_readiness(field_id: str, request: Request) -> dict[str, Any]:
         authorize(request, field_id, False)
         return imagery_service.readiness(settings)
 
-    @app.post("/api/demo/fields/{field_id}/imagery/analyze")
     def analyze_field_scene(field_id: str, payload: FieldImageryAnalyzeRequest, request: Request) -> dict[str, Any]:
         field, _ = authorize(request, field_id, True)
         try:
@@ -146,7 +143,6 @@ def register_field_data_routes(
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=422, detail="Invalid field geometry, imagery request or local cache configuration.") from exc
 
-    @app.get("/api/demo/fields/{field_id}/imagery/analyses/{chip_hash}/preview.png")
     def field_imagery_preview(field_id: str, chip_hash: str, request: Request) -> Response:
         field, _ = authorize(request, field_id, False)
         try:
@@ -161,7 +157,6 @@ def register_field_data_routes(
             raise HTTPException(status_code=404, detail="Verified imagery preview not found for the saved field boundary.")
         return Response(content=image, media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
-    @app.post("/api/demo/fields/{field_id}/data/preview", status_code=201)
     def preview_field_table(field_id: str, payload: FieldTablePreviewRequest, request: Request) -> dict[str, Any]:
         field, user = authorize(request, field_id, True)
         try:
@@ -175,7 +170,6 @@ def register_field_data_routes(
         except (ValueError, UnicodeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/demo/fields/{field_id}/data/{import_id}/commit")
     def commit_field_table(field_id: str, import_id: str, payload: FieldTableCommitRequest, request: Request) -> dict[str, Any]:
         field, _ = authorize(request, field_id, True)
         if len(json.dumps(payload.mapping)) > 100_000:
@@ -187,12 +181,10 @@ def register_field_data_routes(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.get("/api/demo/fields/{field_id}/data")
     def list_field_tables(field_id: str, request: Request) -> dict[str, Any]:
         authorize(request, field_id, False)
         return list_imports(store, field_id)
 
-    @app.post("/api/demo/fields/{field_id}/data/{import_id}/query")
     def query_field_table(field_id: str, import_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         authorize(request, field_id, False)
         if len(json.dumps(payload)) > 20_000:
@@ -208,7 +200,6 @@ def register_field_data_routes(
     def imagery_providers() -> dict[str, Any]:
         return {"providers": provider_catalog(), "network_mode": settings.network_mode}
 
-    @app.post("/api/demo/fields/{field_id}/imagery/search")
     def search_field_scenes(field_id: str, payload: FieldImagerySearchRequest, request: Request) -> dict[str, Any]:
         field, _ = authorize(request, field_id, False)
         try:
@@ -227,3 +218,15 @@ def register_field_data_routes(
             return result
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    app.add_api_route("/api/fields/{field_id}/imagery/readiness", field_imagery_readiness, methods=["GET"])
+    for prefix in ("/api/fields", "/api/demo/fields"):
+        app.add_api_route(f"{prefix}/{{field_id}}/geospatial/discover", discover_field_sources, methods=["POST"])
+        app.add_api_route(f"{prefix}/{{field_id}}/imagery/analytics", field_imagery_readiness, methods=["GET"])
+        app.add_api_route(f"{prefix}/{{field_id}}/imagery/analyze", analyze_field_scene, methods=["POST"])
+        app.add_api_route(f"{prefix}/{{field_id}}/imagery/analyses/{{chip_hash}}/preview.png", field_imagery_preview, methods=["GET"])
+        app.add_api_route(f"{prefix}/{{field_id}}/data/preview", preview_field_table, methods=["POST"], status_code=201)
+        app.add_api_route(f"{prefix}/{{field_id}}/data/{{import_id}}/commit", commit_field_table, methods=["POST"])
+        app.add_api_route(f"{prefix}/{{field_id}}/data", list_field_tables, methods=["GET"])
+        app.add_api_route(f"{prefix}/{{field_id}}/data/{{import_id}}/query", query_field_table, methods=["POST"])
+        app.add_api_route(f"{prefix}/{{field_id}}/imagery/search", search_field_scenes, methods=["POST"])
