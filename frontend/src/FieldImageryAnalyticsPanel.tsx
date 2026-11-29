@@ -351,7 +351,7 @@ export function FieldImageryAnalyticsPanel({ fieldContextId, geometryKey, geomet
     let active = true
     setAvailability(null)
     setAvailabilityError('')
-    void apiGet<AnalyticsAvailability>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/analytics`)
+    void apiGet<AnalyticsAvailability>(`/api/fields/${encodeURIComponent(fieldContextId)}/imagery/analytics`)
       .then((result) => { if (active) setAvailability(result) })
       .catch((cause) => { if (active) setAvailabilityError(`Imagery availability could not be checked: ${errorText(cause)}`) })
     return () => { active = false }
@@ -371,14 +371,19 @@ export function FieldImageryAnalyticsPanel({ fieldContextId, geometryKey, geomet
 
   const loadPreview = async (result: AnalyticsReceipt, requestId: number) => {
     if (!result.preview_url || !result.chip_hash || !/^[0-9a-f]{64}$/.test(result.chip_hash)) return
-    const expected = `/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/analyses/${result.chip_hash}/preview.png`
+    const expected = `/api/fields/${encodeURIComponent(fieldContextId)}/imagery/analyses/${result.chip_hash}/preview.png`
+    const legacyExpected = `/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/analyses/${result.chip_hash}/preview.png`
     const jobPreview = jobId ? `/api/imagery-jobs/${encodeURIComponent(jobId)}/preview.png` : ''
-    if (result.preview_url !== expected && result.preview_url !== jobPreview) { setPreviewState('Preview address did not match this field analysis.'); return }
+    if (result.preview_url !== expected && result.preview_url !== legacyExpected && result.preview_url !== jobPreview) {
+      setPreviewState('Preview address did not match this field analysis.')
+      return
+    }
+    const fetchUrl = result.preview_url === legacyExpected ? expected : result.preview_url
     const controller = new AbortController()
     previewAbortRef.current = controller
     setPreviewState('Loading authenticated preview…')
     try {
-      const response = await fetch(result.preview_url, { headers: csrfHeaders(), credentials: 'same-origin', signal: controller.signal })
+      const response = await fetch(fetchUrl, { headers: csrfHeaders(), credentials: 'same-origin', signal: controller.signal })
       if (!response.ok) throw new Error(response.status === 404 ? 'The saved image file is not available in this installation. The numerical result is retained; restore the imagery cache to view the image.' : `The image could not be loaded (HTTP ${response.status}). Try opening the analysis again.`)
       if (!response.headers.get('content-type')?.startsWith('image/png')) throw new Error('Preview response was not PNG.')
       const blob = await response.blob()
@@ -448,7 +453,7 @@ export function FieldImageryAnalyticsPanel({ fieldContextId, geometryKey, geomet
         if (requestId === requestRef.current) { setJobId(job.id); setJobStatus(job.status); onJobChanged?.() }
         return
       }
-      const result = await apiPost<AnalyticsReceipt>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/analyze`, payload)
+      const result = await apiPost<AnalyticsReceipt>(`/api/fields/${encodeURIComponent(fieldContextId)}/imagery/analyze`, payload)
       if (requestId !== requestRef.current) return
       if (requestId === requestRef.current) acceptResult(result, requestId)
 

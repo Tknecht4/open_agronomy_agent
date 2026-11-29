@@ -79,7 +79,7 @@ describe('FieldRecordTransfer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export records' }))
 
     expect(await screen.findByText('1 records exported. Keep the file private.')).toBeInTheDocument()
-    expect(apiGetMock).toHaveBeenCalledWith(`/api/demo/fields/${FIELD_ID}/events/sync`)
+    expect(apiGetMock).toHaveBeenCalledWith(`/api/fields/${FIELD_ID}/events/sync`)
     expect(URL.createObjectURL).toHaveBeenCalledOnce()
     expect(onImported).not.toHaveBeenCalled()
   })
@@ -102,7 +102,7 @@ describe('FieldRecordTransfer', () => {
     expect(await screen.findByText('1 records imported with a valid chain.')).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
     expect(fetchMock).toHaveBeenCalledWith(
-      `/api/demo/fields/${FIELD_ID}/events/sync`,
+      `/api/fields/${FIELD_ID}/events/sync`,
       expect.objectContaining({ method: 'POST' }),
     )
   })

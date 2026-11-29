@@ -66,7 +66,7 @@ describe('FieldDataPanel', () => {
     expect(screen.getByText('Review field identifiers before committing.')).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: 'North' })).toBeInTheDocument()
     expect(apiPost).toHaveBeenCalledTimes(1)
-    expect(apiPost).toHaveBeenCalledWith(`/api/demo/fields/${fieldId}/data/preview`, expect.objectContaining({ filename: 'samples.csv' }))
+    expect(apiPost).toHaveBeenCalledWith(`/api/fields/${fieldId}/data/preview`, expect.objectContaining({ filename: 'samples.csv' }))
     expect(screen.getByLabelText('nitrate aggregation')).toHaveValue('none')
     expect(screen.getByLabelText('nitrate value scope')).toHaveValue('unknown')
     expect(screen.getByRole('button', { name: 'Commit reviewed table' })).toBeDisabled()
@@ -82,7 +82,7 @@ describe('FieldDataPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Commit reviewed table' }))
 
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2))
-    expect(apiPost).toHaveBeenLastCalledWith(`/api/demo/fields/${fieldId}/data/preview-1/commit`, {
+    expect(apiPost).toHaveBeenLastCalledWith(`/api/fields/${fieldId}/data/preview-1/commit`, {
       mapping: {
         filters: { field: 'North' },
         record_key: [],
@@ -130,7 +130,7 @@ describe('FieldDataPanel', () => {
     fireEvent.click(within(imagery).getByRole('button', { name: 'Search scenes' }))
     expect(await within(imagery).findByText('S2-1')).toBeInTheDocument()
     expect(within(imagery).getByText('Scene cloud: 17% · field cloud: unknown')).toBeInTheDocument()
-    expect(apiPost).toHaveBeenCalledWith(`/api/demo/fields/${fieldId}/imagery/search`, {
+    expect(apiPost).toHaveBeenCalledWith(`/api/fields/${fieldId}/imagery/search`, {
       provider_id: 'sentinel2-c1-earth-search', start_date: '2025-06-01', end_date: '2025-06-30', limit: 10,
     })
   })
@@ -187,7 +187,7 @@ describe('FieldDataPanel', () => {
     expect(await screen.findByText('Result:')).toHaveProperty('parentElement.textContent', 'Result: 12')
     expect(screen.getByText('Row locators:').parentElement).toHaveTextContent('"record":2')
     expect(screen.getByText(/Missing: 0 · Nonnumeric: 1/)).toBeInTheDocument()
-    expect(apiPost).toHaveBeenCalledWith(`/api/demo/fields/${fieldId}/data/committed-1/query`, {
+    expect(apiPost).toHaveBeenCalledWith(`/api/fields/${fieldId}/data/committed-1/query`, {
       operation: 'mean', column: 'nitrate', limit: 25,
     })
     fireEvent.change(screen.getByLabelText(/^Column/), { target: { value: 'other_metric' } })
@@ -211,7 +211,7 @@ describe('FieldDataPanel', () => {
     expect(await within(imagery).findByText('POINT-SCENE')).toBeInTheDocument()
     expect(within(imagery).getByText('Scene cloud: 15% · sample cloud: unknown')).toBeInTheDocument()
     expect(within(imagery).getByText(/independent of the analysis radius/)).toBeInTheDocument()
-    expect(apiPost).toHaveBeenCalledWith(`/api/demo/fields/${fieldId}/imagery/search`,{
+    expect(apiPost).toHaveBeenCalledWith(`/api/fields/${fieldId}/imagery/search`,{
       provider_id:'sentinel2-c1-earth-search',start_date:'2025-06-01',end_date:'2025-06-30',limit:10,
     })
   })

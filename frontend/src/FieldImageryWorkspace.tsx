@@ -165,7 +165,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
     let live = true
     setSetup(null)
     setSetupError('')
-    apiGet<Availability>(`/api/demo/fields/${encodeURIComponent(field.id)}/imagery/analytics`)
+    apiGet<Availability>(`/api/fields/${encodeURIComponent(field.id)}/imagery/analytics`)
       .then(value => { if (live) setSetup(value) })
       .catch(cause => { if (live) setSetupError(readableError(cause)) })
     return () => { live = false }

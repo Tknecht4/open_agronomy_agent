@@ -567,8 +567,8 @@ const installFetchMock = (
     if (url === '/api/sessions?include_archived=true&include_turns=false') return jsonResponse(initialSessions)
     if (url === '/api/configs') return jsonResponse(bootConfig)
     if (url === '/api/tools/public-adapter-readiness') return jsonResponse(adapterReadiness)
-    if (url === '/api/demo/fields' && (!init?.method || init.method === 'GET')) return jsonResponse(demoFields)
-    if (url === '/api/demo/fields' && init?.method === 'POST') {
+    if (url === '/api/fields' && (!init?.method || init.method === 'GET')) return jsonResponse(demoFields)
+    if (url === '/api/fields' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body || '{}'))
       return jsonResponse({
         schema_version: 'open_agronomy_agent.demo_field_saved.v1',
@@ -592,7 +592,7 @@ const installFetchMock = (
         },
       })
     }
-    if (url.startsWith('/api/demo/fields/') && init?.method === 'PATCH') {
+    if (url.startsWith('/api/fields/') && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body || '{}'))
       const fieldContextId = url.split('/').pop() || 'field-context-1'
       return jsonResponse({
@@ -672,7 +672,7 @@ const installDegradedFetchMock = () => {
     if (url === '/api/sessions?include_archived=true&include_turns=false') return jsonResponse([])
     if (url === '/api/configs') return jsonResponse(bootConfig)
     if (url === '/api/tools/public-adapter-readiness') throw new Error('adapter readiness unavailable')
-    if (url === '/api/demo/fields' && (!init?.method || init.method === 'GET')) throw new Error('field storage unavailable')
+    if (url === '/api/fields' && (!init?.method || init.method === 'GET')) throw new Error('field storage unavailable')
     if (url.startsWith('/api/geo/boundary-upload?')) return jsonResponse(uploadLayerErrorPayload)
     return jsonResponse({})
   })
@@ -721,7 +721,7 @@ const installConversationFetchMock = () => {
     }
     if (url === '/api/configs') return jsonResponse(bootConfig)
     if (url === '/api/tools/public-adapter-readiness') return jsonResponse(adapterReadiness)
-    if (url === '/api/demo/fields') return jsonResponse(emptyDemoFields)
+    if (url === '/api/fields') return jsonResponse(emptyDemoFields)
     return jsonResponse({})
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -1020,7 +1020,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(within(setup).queryByLabelText('Province / jurisdiction')).not.toBeInTheDocument()
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(
-      ([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST'
+      ([url, init]) => String(url) === '/api/fields' && init?.method === 'POST'
         && JSON.parse(String(init.body || '{}')).name === 'West quarter',
     )).toBe(true))
     await waitFor(() => expect(new URLSearchParams(window.location.hash.split('?')[1]).get('field')).toBe('field-context-1'))
@@ -1040,8 +1040,8 @@ describe('Open Agronomy map upload workflow', () => {
     fireEvent.change(selection, { target: { value: uploadPayload.feature_summaries[1].id } })
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')).toBe(true))
-    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')!
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')).toBe(true))
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')!
     const body = JSON.parse(String(call[1]?.body))
     expect(body.boundaryImport.import_receipt).toEqual(uploadPayload.import_receipt)
     expect(body.boundaryImport.coordinate_reference).toEqual(uploadPayload.coordinate_reference)
@@ -1064,8 +1064,8 @@ describe('Open Agronomy map upload workflow', () => {
     expect(within(setup).getByText('Unknown · data only')).toBeInTheDocument()
     const priorCalls = fetchMock.mock.calls.filter(([url]) => String(url) === '/api/geo/priors').length
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')).toBe(true))
-    const saveCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')).toBe(true))
+    const saveCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')
     expect(JSON.parse(String(saveCall?.[1]?.body || '{}'))).toMatchObject({
       name: 'Table-only field', geometry: { kind: 'none' }, regionalContext: '', geoPriors: null,
     })
@@ -1206,7 +1206,7 @@ describe('Open Agronomy map upload workflow', () => {
         turns: [{ turn_id: 'turn-recovered', user_message: 'What did we inspect?', answer: 'We inspected the wet patch.', trace: { retrieved_docs: [], graph_hits: [], tool_invocations: [] } }],
       })
       if (url === '/api/configs') return jsonResponse(modelConfig)
-      if (url === '/api/demo/fields') return jsonResponse({ ...emptyDemoFields, fields: [storedField] })
+      if (url === '/api/fields') return jsonResponse({ ...emptyDemoFields, fields: [storedField] })
       return jsonResponse({})
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -1227,7 +1227,7 @@ describe('Open Agronomy map upload workflow', () => {
     fireEvent.click(screen.getByLabelText('Model settings'))
     expect(screen.getByRole('radio', { name: 'Gemma Ready on this device' })).toBeChecked()
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
-      '/api/health', '/api/sessions?include_archived=true&include_turns=false', '/api/configs', '/api/demo/fields',
+      '/api/health', '/api/sessions?include_archived=true&include_turns=false', '/api/configs', '/api/fields',
     ]))
   })
 
@@ -1239,7 +1239,7 @@ describe('Open Agronomy map upload workflow', () => {
       if (url === '/api/health') return jsonResponse({ status: 'ok' })
       if (url === '/api/configs') throw new Error('Failed to fetch configs')
       if (url === '/api/sessions?include_archived=true&include_turns=false') return jsonResponse([])
-      if (url === '/api/demo/fields') return jsonResponse(emptyDemoFields)
+      if (url === '/api/fields') return jsonResponse(emptyDemoFields)
       return jsonResponse({})
     }))
     render(<OpenAgronomyApp />)
@@ -1393,7 +1393,7 @@ describe('Open Agronomy map upload workflow', () => {
       }
       if (url === '/api/configs') return jsonResponse(bootConfig)
       if (url === '/api/tools/public-adapter-readiness') return jsonResponse(adapterReadiness)
-      if (url === '/api/demo/fields') return jsonResponse(emptyDemoFields)
+      if (url === '/api/fields') return jsonResponse(emptyDemoFields)
       if (url === '/api/geo/priors') {
         const body = JSON.parse(String(init?.body || '{}'))
         const firstLongitude = body.geometry?.coordinates?.[0]?.[0]?.[0]
@@ -1542,7 +1542,7 @@ describe('Open Agronomy map upload workflow', () => {
       if (url === '/api/sessions?include_archived=true&include_turns=false') return sessionsResponse
       if (url === '/api/configs') return jsonResponse(bootConfig)
       if (url === '/api/tools/public-adapter-readiness') return jsonResponse(adapterReadiness)
-      if (url === '/api/demo/fields') return jsonResponse(emptyDemoFields)
+      if (url === '/api/fields') return jsonResponse(emptyDemoFields)
       if (url === '/api/geo/priors') return jsonResponse(abPriors)
       if (url === '/api/tools/aafc-nasdi-agroclimate') return jsonResponse(nasdiConditions)
       return jsonResponse({})
@@ -2149,7 +2149,7 @@ describe('Open Agronomy map upload workflow', () => {
     let releaseFields!: (value: Response) => void
     const pendingFields = new Promise<Response>(resolve => { releaseFields = resolve })
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === '/api/demo/fields' && (!init?.method || init.method === 'GET')
+      String(input) === '/api/fields' && (!init?.method || init.method === 'GET')
         ? pendingFields : baseImplementation(input, init))
     render(<OpenAgronomyApp />)
     await screen.findByText('Local runtime · connected mode')
@@ -2178,7 +2178,7 @@ describe('Open Agronomy map upload workflow', () => {
     let releaseFields!: (value: Response) => void
     const pendingFields = new Promise<Response>(resolve => { releaseFields = resolve })
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === '/api/demo/fields' && (!init?.method || init.method === 'GET')
+      String(input) === '/api/fields' && (!init?.method || init.method === 'GET')
         ? pendingFields
         : baseImplementation(input, init))
     render(<OpenAgronomyApp />)
@@ -2187,7 +2187,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(addField).toBeDisabled()
     fireEvent.click(addField)
     expect(screen.queryByRole('dialog', { name: 'Add a field' })).not.toBeInTheDocument()
-    expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')).toBe(false)
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')).toBe(false)
 
     await act(async () => {
       releaseFields(jsonResponse(emptyDemoFields))
@@ -2203,7 +2203,7 @@ describe('Open Agronomy map upload workflow', () => {
     const firstFields = new Promise<Response>(resolve => { releaseFirst = resolve })
     let fieldGetCount = 0
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/demo/fields' && (!init?.method || init.method === 'GET')) {
+      if (String(input) === '/api/fields' && (!init?.method || init.method === 'GET')) {
         fieldGetCount += 1
         return fieldGetCount === 1 ? firstFields : jsonResponse(emptyDemoFields)
       }
@@ -2220,7 +2220,7 @@ describe('Open Agronomy map upload workflow', () => {
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
     await waitFor(() => expect(new URLSearchParams(window.location.hash.split('?')[1]).get('field')).toBe('field-context-1'))
-    expect(fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/demo/fields' && init?.method === 'POST')).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')).toHaveLength(1)
 
     await act(async () => {
       releaseFirst(jsonResponse(emptyDemoFields))

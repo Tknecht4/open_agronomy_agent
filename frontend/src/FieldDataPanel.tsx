@@ -156,7 +156,7 @@ export function FieldDataPanel({
     if (!point) return
     let active = true
     setPointSearchSupport('checking')
-    void apiGet<{ sampling_modes?: string[] }>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/analytics`)
+    void apiGet<{ sampling_modes?: string[] }>(`/api/fields/${encodeURIComponent(fieldContextId)}/imagery/analytics`)
       .then(result => { if (active) setPointSearchSupport(result.sampling_modes?.includes('point_pixel') ? 'supported' : 'unsupported') })
       .catch(() => { if (active) setPointSearchSupport('error') })
     return () => { active = false }
@@ -182,7 +182,7 @@ export function FieldDataPanel({
     setDataError('')
     setImportsState('Loading committed imports…')
     setProviderState('Loading imagery sources…')
-    void apiGet<{ imports: ImportManifest[] }>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/data`)
+    void apiGet<{ imports: ImportManifest[] }>(`/api/fields/${encodeURIComponent(fieldContextId)}/data`)
       .then((result) => {
         if (!active) return
         const next = Array.isArray(result.imports) ? result.imports : []
@@ -223,7 +223,7 @@ export function FieldDataPanel({
     }
     setBusy('preview')
     try {
-      const result = await apiPost<Preview>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/data/preview`, {
+      const result = await apiPost<Preview>(`/api/fields/${encodeURIComponent(fieldContextId)}/data/preview`, {
         filename: file.name,
         base64_content: await base64File(file),
         ...(/\.xlsx$/i.test(file.name) ? {} : { encoding }),
@@ -296,10 +296,10 @@ export function FieldDataPanel({
     setBusy('commit')
     try {
       const result = await apiPost<{ import: ImportManifest }>(
-        `/api/demo/fields/${encodeURIComponent(fieldContextId)}/data/${encodeURIComponent(preview.import_id)}/commit`,
+        `/api/fields/${encodeURIComponent(fieldContextId)}/data/${encodeURIComponent(preview.import_id)}/commit`,
         { mapping },
       )
-      const next = await apiGet<{ imports: ImportManifest[] }>(`/api/demo/fields/${encodeURIComponent(fieldContextId)}/data`)
+      const next = await apiGet<{ imports: ImportManifest[] }>(`/api/fields/${encodeURIComponent(fieldContextId)}/data`)
       setImports(next.imports || [])
       setSelectedImport(manifestId(result.import || {}))
       setImportsState('Table committed to this field.')
@@ -320,7 +320,7 @@ export function FieldDataPanel({
     setBusy('query')
     try {
       const result = await apiPost<Record<string, unknown>>(
-        `/api/demo/fields/${encodeURIComponent(fieldContextId)}/data/${encodeURIComponent(selectedImport)}/query`,
+        `/api/fields/${encodeURIComponent(fieldContextId)}/data/${encodeURIComponent(selectedImport)}/query`,
         {
           operation,
           ...(queryColumn ? { column: queryColumn } : {}),
@@ -350,7 +350,7 @@ export function FieldDataPanel({
     const requestId = ++imageryRequestRef.current
     try {
       const result = await apiPost<Record<string, unknown>>(
-        `/api/demo/fields/${encodeURIComponent(fieldContextId)}/imagery/search`,
+        `/api/fields/${encodeURIComponent(fieldContextId)}/imagery/search`,
         { provider_id: selectedProvider, start_date: startDate, end_date: endDate, limit: 10 },
       )
       const found = result.scenes || result.features || result.items

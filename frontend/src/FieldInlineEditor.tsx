@@ -116,7 +116,7 @@ export function FieldInlineEditor({
     setLoadingRecord(true)
     setLoadError('')
     try {
-      const payload = await apiGet<{ fields?: StoredFieldRecord[] }>('/api/demo/fields')
+      const payload = await apiGet<{ fields?: StoredFieldRecord[] }>('/api/fields')
       if (!mountedRef.current) return
       const match = (payload.fields || []).find(item => (item.field_context_id || item.id) === fieldId)
       if (!match) {
@@ -254,7 +254,7 @@ export function FieldInlineEditor({
       if (uploadedBoundaryImport) {
         payload.boundaryImport = uploadedBoundaryImport
       }
-      await apiPatch(`/api/demo/fields/${encodeURIComponent(fieldId)}`, payload)
+      await apiPatch(`/api/fields/${encodeURIComponent(fieldId)}`, payload)
       if (mountedRef.current) onSaved()
     } catch (cause) {
       if (mountedRef.current) setError(readableError(cause))
@@ -268,7 +268,7 @@ export function FieldInlineEditor({
     setBusy(true)
     setError('')
     try {
-      await apiDelete(`/api/demo/fields/${encodeURIComponent(fieldId)}`)
+      await apiDelete(`/api/fields/${encodeURIComponent(fieldId)}`)
       if (mountedRef.current) onDeleted()
     } catch (cause) {
       if (mountedRef.current) {

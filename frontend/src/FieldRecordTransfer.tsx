@@ -69,7 +69,7 @@ export function FieldRecordTransfer({
     setStatus('Preparing records.')
     try {
       const exported = await apiGet<SyncExport>(
-        `/api/demo/fields/${encodeURIComponent(fieldContextId)}/events/sync`,
+        `/api/fields/${encodeURIComponent(fieldContextId)}/events/sync`,
       )
       if (!exported.event_count) {
         setStatus('No records to export.')
@@ -117,7 +117,7 @@ export function FieldRecordTransfer({
         throw new Error('The branch belongs to a different field.')
       }
       const response = await fetch(
-        `/api/demo/fields/${encodeURIComponent(fieldContextId)}/events/sync`,
+        `/api/fields/${encodeURIComponent(fieldContextId)}/events/sync`,
         {
           method: 'POST',
           headers: { 'content-type': 'application/json', ...csrfHeaders() },

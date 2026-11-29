@@ -211,7 +211,7 @@ export function useRuntimeSession({
         apiGet('/api/health'),
         apiGet<SessionRecord[]>('/api/sessions?include_archived=true&include_turns=false'),
         apiGet<ConfigResponse>('/api/configs'),
-        apiGet<DemoFieldsResponse>('/api/demo/fields'),
+        apiGet<DemoFieldsResponse>('/api/fields'),
       ])
       if (requestId !== runtimeRecoveryRequestRef.current) return
       const matchingSession = sessionForField(loadedSessions, activeConversationKeyRef.current, activeFieldRef.current)

@@ -64,7 +64,7 @@ export default function OfflineTerrainContextPanel(props: OfflineTerrainContextP
     setStatus('Checking the verified local MAPAQ tile index. No network request is made.')
     try {
       const result = await apiPost<QuebecLidarPlanResponse>(
-        `/api/demo/fields/${encodeURIComponent(props.id)}/context-packs/quebec-lidar/plan`,
+        `/api/fields/${encodeURIComponent(props.id)}/context-packs/quebec-lidar/plan`,
         {},
       )
       setPlan(result)

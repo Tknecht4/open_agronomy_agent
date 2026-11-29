@@ -12,7 +12,7 @@ vi.mock('./api', async () => {
 const polygon = { kind: 'polygon' as const, points: [{lon:-113.61,lat:53.3},{lon:-113.6,lat:53.3},{lon:-113.6,lat:53.31}], acres: 1 }
 const point = { kind: 'point' as const, point: { lon: -113.6, lat: 53.3 } }
 const hash = 'a'.repeat(64)
-const previewPath = `/api/demo/fields/field-1/imagery/analyses/${hash}/preview.png`
+const previewPath = `/api/fields/field-1/imagery/analyses/${hash}/preview.png`
 const receipt = {
   status: 'available', chip_hash: hash, geometry_hash: 'b'.repeat(64), process_version: 'hls-chip-v4-hls-radiometry-index-qa',
   provider_id: 'hls-s30-planetary-computer', source_native_grid: true,
@@ -202,7 +202,7 @@ describe('FieldImageryAnalyticsPanel', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Analyze scene' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Analyze scene' }))
     expect(await screen.findByText('Observed indices for the saved field polygon.')).toBeInTheDocument()
-    expect(apiPost).toHaveBeenCalledWith('/api/demo/fields/field-1/imagery/analyze', {
+    expect(apiPost).toHaveBeenCalledWith('/api/fields/field-1/imagery/analyze', {
       provider_id: 'hls-s30-planetary-computer', start_date: '2025-06-01', end_date: '2025-06-30', buffer_m: 0,
     })
     const result = screen.getByRole('region', { name: 'Imagery analysis result' })
@@ -304,7 +304,7 @@ describe('FieldImageryAnalyticsPanel', () => {
     expect(screen.queryByLabelText('Radius (m)')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Analyze scene' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Analyze scene' }))
-    expect(apiPost).toHaveBeenCalledWith('/api/demo/fields/field-1/imagery/analyze', {
+    expect(apiPost).toHaveBeenCalledWith('/api/fields/field-1/imagery/analyze', {
       provider_id: 'hls-s30-planetary-computer', start_date: '2025-06-01', end_date: '2025-06-30', buffer_m: 0, sampling_mode: 'point_pixel',
     })
     const result = await screen.findByRole('region', { name: 'Imagery analysis result' })
@@ -388,7 +388,7 @@ describe('FieldImageryAnalyticsPanel', () => {
     expect(apiPost).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('Radius (m)'), { target: { value: '60' } })
     fireEvent.click(screen.getByRole('button', { name: 'Analyze scene' }))
-    expect(apiPost).toHaveBeenLastCalledWith('/api/demo/fields/field-1/imagery/analyze', expect.objectContaining({sampling_mode:'point_buffer',sample_radius_m:60,buffer_m:0}))
+    expect(apiPost).toHaveBeenLastCalledWith('/api/fields/field-1/imagery/analyze', expect.objectContaining({sampling_mode:'point_buffer',sample_radius_m:60,buffer_m:0}))
     const result = await screen.findByRole('region', { name: 'Imagery analysis result' })
     expect(within(result).getByText('Observed indices for the sampling area.')).toBeInTheDocument()
     expect(await within(result).findByRole('img')).toHaveAttribute('alt', expect.stringContaining('sampling area'))

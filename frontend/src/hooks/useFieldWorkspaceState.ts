@@ -146,7 +146,7 @@ export function useFieldWorkspaceState({
 
   const refreshStoredFields = useCallback(async () => {
     try {
-      const payload = await apiGet<DemoFieldsResponse>('/api/demo/fields')
+      const payload = await apiGet<DemoFieldsResponse>('/api/fields')
       const nextFields = payload.fields || []
       setStoredFields((current) => [
         ...nextFields,
@@ -212,7 +212,7 @@ export function useFieldWorkspaceState({
     let active = true
     ;(async () => {
       try {
-        const payload = await apiGet<DemoFieldsResponse>('/api/demo/fields')
+        const payload = await apiGet<DemoFieldsResponse>('/api/fields')
         if (!active) return
         setStoredFields([
           ...(payload.fields || []),
@@ -495,7 +495,7 @@ export function useFieldWorkspaceState({
       }
       let saved: StoredField
       if (fieldStorageMode === 'account_workspace') {
-        saved = (await apiPost<DemoFieldSavedResponse>('/api/demo/fields', payload)).field
+        saved = (await apiPost<DemoFieldSavedResponse>('/api/fields', payload)).field
       } else {
         saved = {
           ...draft,
