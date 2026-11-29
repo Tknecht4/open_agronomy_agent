@@ -93,7 +93,7 @@ export const polygonSelfIntersects = (points: FieldPoint[]): boolean => {
 
 export const fieldGeometryIssue = (geometry: FieldGeometry): string | null => {
   if (geometry.kind === 'none') {
-    return 'Add a point or draw a boundary first.'
+    return 'Draw or import a field boundary first.'
   }
   if (geometry.kind === 'geojson') return completeBoundaryIssue(geometry.geojson)
   if (geometry.kind === 'point') {
@@ -231,6 +231,57 @@ export function isSinglePolygonGeometry(geometry: FieldGeometry): boolean {
   return geometry.kind === 'polygon' || (geometry.kind === 'geojson' && geometry.geojson.type === 'Polygon')
 }
 
+export function isBoundaryGeometry(
+  geometry: FieldGeometry,
+): geometry is Extract<FieldGeometry, { kind: 'polygon' | 'geojson' }> {
+  return geometry.kind === 'polygon' || geometry.kind === 'geojson'
+}
+
+export function hasEditableBoundary(
+  geometry: FieldGeometry,
+): geometry is Extract<FieldGeometry, { kind: 'polygon' | 'geojson' }> {
+  return geometry.kind === 'geojson' || (geometry.kind === 'polygon' && geometry.points.length >= 3)
+}
+
+export function fieldBoundaryIssue(geometry: FieldGeometry): string | null {
+  if (geometry.kind === 'point') {
+    return 'Fields require a polygon boundary. Draw or import a boundary to replace this legacy point.'
+  }
+  return fieldGeometryIssue(geometry)
+}
+
 export function sameFieldGeometry(left: FieldGeometry, right: FieldGeometry): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
+}
+
+export type GeometryHistory = {
+  entries: FieldGeometry[]
+  index: number
+}
+
+const MAX_GEOMETRY_HISTORY = 50
+
+export function createGeometryHistory(initial: FieldGeometry): GeometryHistory {
+  return { entries: [structuredClone(initial)], index: 0 }
+}
+
+export function currentGeometryHistory(history: GeometryHistory): FieldGeometry {
+  return history.entries[history.index] ?? { kind: 'none' }
+}
+
+export function pushGeometryHistory(history: GeometryHistory, next: FieldGeometry): GeometryHistory {
+  const current = history.entries[history.index]
+  if (current && sameFieldGeometry(current, next)) return history
+  const entries = [...history.entries.slice(0, history.index + 1), structuredClone(next)].slice(-MAX_GEOMETRY_HISTORY)
+  return { entries, index: entries.length - 1 }
+}
+
+export function undoGeometryHistory(history: GeometryHistory): GeometryHistory {
+  if (history.index <= 0) return history
+  return { ...history, index: history.index - 1 }
+}
+
+export function redoGeometryHistory(history: GeometryHistory): GeometryHistory {
+  if (history.index >= history.entries.length - 1) return history
+  return { ...history, index: history.index + 1 }
 }

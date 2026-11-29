@@ -38,38 +38,89 @@
   pointer-events: none;
 }
 
-.field-vertex-icon.is-first span {
+.leaflet-marker-icon.field-vertex-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 252 / 94%);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 32%);
+  cursor: grab;
+}
+
+.leaflet-marker-icon.field-vertex-icon:active {
+  cursor: grabbing;
+}
+
+.leaflet-marker-icon.field-vertex-icon span {
+  display: block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border: 2px solid #5b430d;
+  border-radius: 999px;
+  background: #ffe07a;
+  transition: transform 0.1s ease, background-color 0.1s ease;
+}
+
+.leaflet-marker-icon.field-vertex-icon:hover span {
+  transform: scale(1.15);
+}
+
+.leaflet-marker-icon.field-vertex-icon.is-first span {
   border-color: #164e3d;
   background: #ffffff;
   box-shadow: 0 0 0 2px #164e3d;
 }
 
-.field-vertex-icon.is-hole span {
+.leaflet-marker-icon.field-vertex-icon.is-hole span {
   border-color: #8b3b24;
   background: #ffd3c4;
 }
 
-.field-midpoint-icon {
-  display: grid;
-  place-items: center;
+.leaflet-marker-icon.field-midpoint-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
   border-radius: 999px;
-  cursor: copy;
+  background: transparent;
+  cursor: grab;
 }
 
-.field-midpoint-icon span {
+.leaflet-marker-icon.field-midpoint-icon:active {
+  cursor: grabbing;
+}
+
+.leaflet-marker-icon.field-midpoint-icon span {
   display: block;
-  width: 9px;
-  height: 9px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: 0;
   border: 2px solid #285546;
   border-radius: 999px;
-  background: rgb(255 255 255 / 88%);
-  opacity: 0.78;
-  transition: transform 0.1s ease, opacity 0.1s ease;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
+  opacity: 0.88;
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
 }
 
-.field-midpoint-icon:hover span {
+.leaflet-marker-icon.field-midpoint-icon:hover span {
   opacity: 1;
   transform: scale(1.25);
+  background: #ffe07a;
+  border-color: #164e3d;
+}
+
+.field-edge-hit-target {
+  cursor: copy;
 }
 
 .leaflet-mode-hint {
@@ -142,6 +193,25 @@
 .map-layer-source > div { padding: 10px; background: #f2f6ed; font-size: 10px; border-radius: 7px; }
 .map-layer-source p { margin: 7px 0; }
 .map-layer-source a { color: #315a40; }
+.map-install-packs-cta { margin: 10px 0 6px; }
+.map-presentation-panel .map-install-packs-button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #285546;
+  border-radius: 7px;
+  background: #eff5e9;
+  color: #234d3c;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.map-presentation-panel .map-install-packs-button:hover {
+  background: #e2ecd9;
+}
 .map-unavailable-layers { margin: 12px 0; color: #82907a; font-size: 10px; }
 .map-unavailable-layers summary { cursor: pointer; }
 .map-unavailable-layers ul { list-style: none; margin: 8px 0; padding: 0; }

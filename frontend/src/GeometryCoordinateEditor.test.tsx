@@ -24,4 +24,22 @@ describe('keyboard geometry editing',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Update vertex'}));expect(screen.getByRole('alert')).toHaveTextContent('Blank is not zero')
     expect(saved()[0][1][0][0]).toBe(-113.598)
   })
+
+  it('displays legacy point safely and builds polygon vertices instead of point geometry', () => {
+    function LegacyPointHarness() {
+      const [geometry, setGeometry] = useState<FieldGeometry>({ kind: 'point', point: { lat: 53.3, lon: -113.6 } })
+      return <><GeometryCoordinateEditor geometry={geometry} onChange={setGeometry} /><output data-testid="value">{JSON.stringify(geometry)}</output></>
+    }
+    render(<LegacyPointHarness />)
+    fireEvent.click(screen.getByText('Edit coordinates with keyboard'))
+    expect(screen.getByText(/Legacy point location/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set point' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Draft latitude'), { target: { value: '53.31' } })
+    fireEvent.change(screen.getByLabelText('Draft longitude'), { target: { value: '-113.61' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add vertex' }))
+    expect(JSON.parse(screen.getByTestId('value').textContent!)).toMatchObject({
+      kind: 'polygon',
+      points: [{ lat: 53.31, lon: -113.61 }],
+    })
+  })
 })

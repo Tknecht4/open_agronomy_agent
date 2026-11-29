@@ -104,7 +104,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
         <dl className="field-facts">
           <div><dt>{season} crop</dt><dd>{field.crop || 'Not confirmed'}{field.legacy_undated_crop && !field.crop ? <small> · Undated: {field.legacy_undated_crop}</small> : null}{field.crop && field.crop_system && field.crop_system !== 'single' && field.crop_system !== 'unknown' ?
             <small> · {({ intercrop: 'Grown together', sequence: 'Grown in sequence', separate_areas: 'Separate areas' })[field.crop_system]}</small> : null}</dd></div>
-          <div><dt>Boundary area</dt><dd>{field.geometry_status === 'point' ? 'Point location' : fieldArea(field.boundary_area_m2, unit)}</dd></div>
+          <div><dt>Boundary area</dt><dd>{field.geometry_status === 'point' ? 'Legacy point (boundary needed)' : fieldArea(field.boundary_area_m2, unit)}</dd></div>
           <div><dt>Farm</dt><dd><select aria-label="Assign field to farm" disabled={busy} value={field.farm_id || ''} onChange={event => void move(event.target.value)}><option value="">Unassigned</option>{farms.filter(farm => !farm.archived).map(farm => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select></dd></div>
           <div><dt>Last record</dt><dd>{field.last_record_at ? displayDate(field.last_record_at) : 'None this season'}</dd></div>
           {field.latest_image ? <div><dt>Latest image</dt><dd>{displayDate(field.latest_image.acquired_at)}{!field.latest_image.current_geometry ? ' · Earlier boundary' : ''}</dd></div> : null}
@@ -112,8 +112,8 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
         {field.mapped_location?.message ? <p className="farm-network-note" role="status">{field.mapped_location.message}</p> : null}
         <div className="field-fact-actions">
           <button type="button" onClick={() => { const saved = field.seasons.find(item => item.season === season); setCrops(saved?.crops?.length ? saved.crops : [{ crop: saved?.crop || '', cultivar: saved?.cultivar || null }]); setCropSystem(saved?.crop_system || 'single'); setPlanting(saved?.planted_at || ''); setHarvest(saved?.harvested_at || ''); setSeasonOpen(true) }}>{field.crop ? 'Edit season' : 'Confirm crop & season'}</button>
-          {field.geometry.kind === 'none' ? <button type="button" onClick={onEdit}>Add location</button> : null}
-          {field.mapped_location?.status === 'conflict' ? <button type="button" onClick={onEdit}>Review location</button> : null}
+          {field.geometry.kind === 'none' || field.geometry.kind === 'point' ? <button type="button" onClick={onEdit}>Add boundary</button> : null}
+          {field.mapped_location?.status === 'conflict' ? <button type="button" onClick={onEdit}>Review boundary</button> : null}
         </div>
         <div className="farm-section-heading"><div><h2>Public sources</h2></div><button type="button" disabled={requestingEnrichment || Boolean(jobId) || field.geometry.kind === 'none'} onClick={() => void refreshContext(['weather', 'soil', 'crop_cover', 'imagery'])}>Refresh sources</button></div>
         <ul className="field-source-rows" aria-label="Source status">
@@ -127,13 +127,13 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
       </> : null}
       {(tab === 'overview' || tab === 'soil') && enrichment ? <p role="status">{enrichment}{jobId ? <button type="button" disabled={requestingEnrichment} onClick={() => void cancelContextRefresh()}>Cancel update</button> : null}</p> : null}
       <Suspense fallback={<p role="status">Opening field section…</p>}>
-        {tab === 'imagery' ? <FieldImageryWorkspace key={field.geometry_revision_id} field={field} allowNetwork={allowNetwork} onAsk={onAsk} onShowImage={onShowImage} /> : null}
+        {tab === 'imagery' ? <FieldImageryWorkspace key={field.geometry_revision_id} field={field} allowNetwork={allowNetwork} onAsk={onAsk} onShowImage={onShowImage} onEditBoundary={onEdit} /> : null}
         {tab === 'soil' ? <>
           <div className="farm-section-heading">
             <h2>Mapped soil</h2>
             <button type="button" disabled={requestingEnrichment || Boolean(jobId) || field.geometry.kind === 'none'} onClick={() => void refreshContext(['soil'])}>Refresh mapped soil</button>
           </div>
-          <p>{field.geometry.kind === 'none' ? 'Add a field location to check mapped soil.' : allowNetwork ? 'Refresh may share the field location with a public soil data provider.' : 'Offline · using saved data and installed sources.'}</p>
+          <p>{field.geometry.kind === 'none' ? 'Add a field boundary to check mapped soil.' : allowNetwork ? 'Refresh may share the field location with a public soil data provider.' : 'Offline · using saved data and installed sources.'}</p>
           <FieldSourceSummary source="soil" result={field.source_status.soil || { availability: 'not_requested', freshness: 'unknown' }} />
           <OfflineTerrainContextPanel key={`${field.geometry_revision_id}:${field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''}`} id={fieldId} m="account_workspace" k={field.geometry.kind} area={field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''} />
           <details className="field-source-details"><summary>Technical regional record</summary><FieldRegionalRecord publicContext={field.public_context} /></details>

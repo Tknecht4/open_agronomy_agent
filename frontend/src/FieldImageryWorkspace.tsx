@@ -134,9 +134,10 @@ function IndexChart({ index, dates, rows, selected, onPick }: {
   </section>
 }
 
-export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onShowImage }: {
+export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onShowImage, onEditBoundary }: {
   field: FieldSummary; allowNetwork: boolean; onShowImage: ShowFieldImage
   onAsk: (question: string, imageryJobId?: string) => void
+  onEditBoundary?: () => void
 }) {
   const [dates, setDates] = useState(() => recentDates(30))
   const [series, setSeries] = useState<Series | null>(null)
@@ -337,7 +338,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
           {seriesId ? <button type="button" className="imagery-cancel" onClick={() => void apiPost<Series>(`/api/imagery-jobs/${encodeURIComponent(seriesId)}/cancel`, {})
             .then(job => { setSeries(job); setRanges(previous => previous.map(item => item.id === job.id ? job : item)); setHistoryVersion(version => version + 1) })
             .catch(cause => setError(readableError(cause)))}>Cancel analysis</button> : null}
-        </> : <button type="submit" className="primary-button" disabled={setup?.status !== 'ready' || !allowNetwork || multipart || field.geometry.kind === 'none'}>Analyze</button>}
+        </> : <button type="submit" className="primary-button" disabled={setup?.status !== 'ready' || !allowNetwork || multipart || field.geometry.kind === 'none' || field.geometry.kind === 'point'}>Analyze</button>}
         {ranges.length > 1 ? <label className="imagery-range-picker"><span>Recent analyses</span><select disabled={locked} value={series?.id || ''} onChange={event => {
           const job = ranges.find(range => range.id === event.target.value)
           if (!job) return
@@ -356,7 +357,8 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
     </div> : null}
     {multipart ? <p role="status">Imagery analysis requires a single field polygon.</p> : null}
     {!allowNetwork ? <p role="status">Connect to analyze a new date range. Saved results remain available.</p> : null}
-    {field.geometry.kind === 'none' ? <p role="status">Save a field location to analyze imagery.</p> : null}
+    {field.geometry.kind === 'none' ? <p role="status">Save a field boundary to analyze imagery.{onEditBoundary ? <> <button type="button" onClick={onEditBoundary}>Add boundary</button></> : null}</p> : null}
+    {field.geometry.kind === 'point' ? <p role="status">This field has a legacy point location. Add a field boundary to run new imagery analyses; historical analyses remain viewable below.{onEditBoundary ? <> <button type="button" onClick={onEditBoundary}>Add boundary</button></> : null}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {series && !locked ? <div role="status">
       {seriesStatus === 'range_too_large' ? 'Too many scenes match this date range. Choose a shorter range.' :

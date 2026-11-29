@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { MapPin, Pencil, Trash2, Upload, X } from 'lucide-react'
+import { Pencil, Redo2, SlidersHorizontal, Trash2, Undo2, Upload } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiUpload } from './api'
 import { boundaryImportFromUpload, type BoundaryImportSnapshot } from './boundaryImport'
 import { readableError, fieldArea } from './farmTypes'
 import {
-  fieldGeometryIssue,
+  fieldBoundaryIssue,
+  hasEditableBoundary,
+  isBoundaryGeometry,
   sameFieldGeometry,
   type FieldGeometry,
   type MapMode,
@@ -73,6 +75,10 @@ export function FieldInlineEditor({
   mode,
   draftGeometry,
   draftStatus,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onModeChange,
   onDraftGeometryChange,
   onDraftStatusChange,
@@ -89,6 +95,10 @@ export function FieldInlineEditor({
   mode: MapMode
   draftGeometry: FieldGeometry
   draftStatus: string
+  canUndo?: boolean
+  canRedo?: boolean
+  onUndo?: () => void
+  onRedo?: () => void
   onModeChange: (mode: MapMode) => void
   onDraftGeometryChange: (geometry: FieldGeometry) => void
   onDraftStatusChange: (status: string) => void
@@ -181,9 +191,12 @@ export function FieldInlineEditor({
       throw new Error('This file contains multiple fields, but their boundaries are unavailable. Import one field at a time.')
     }
     const next = importedFieldGeometry(selected?.geometry || payload.geometry)
+    if (!isBoundaryGeometry(next)) {
+      throw new Error('A polygon boundary is required. Point-only features cannot be used as a field boundary.')
+    }
     uploadedGeometryRef.current = structuredClone(next)
     onDraftGeometryChange(next)
-    onModeChange(next.kind === 'polygon' || next.kind === 'geojson' ? 'edit' : 'point')
+    onModeChange('edit')
     setSelectedFeature(id)
     const label = payload.feature_summaries?.find(feature => feature.id === id)?.label
     setUploadNote(`Imported from ${payload.filename}${label ? ` · ${label}` : ''}. Review on the map before saving.`)
@@ -213,11 +226,12 @@ export function FieldInlineEditor({
     }
   }
 
-  const geometryIssue = draftGeometry.kind === 'none' ? null : fieldGeometryIssue(draftGeometry)
-  const hasPolygonDraft = draftGeometry.kind === 'polygon' || draftGeometry.kind === 'geojson'
+  const hasPolygonDraft = isBoundaryGeometry(draftGeometry)
+  const hasEditablePolygon = hasEditableBoundary(draftGeometry)
+  const geometryIssue = fieldBoundaryIssue(draftGeometry)
   const baselineGeometry = record?.geometry || initialGeometry
   const geometryChanged = !sameFieldGeometry(baselineGeometry, draftGeometry)
-  const canSave = !busy && !loadingRecord && !loadError && Boolean(record) && Boolean(name.trim()) && geometryIssue === null
+  const canSave = !busy && !loadingRecord && !loadError && Boolean(record) && Boolean(name.trim()) && hasEditablePolygon && geometryIssue === null
 
   const save = async () => {
     if (!canSave || !record) return
@@ -227,12 +241,8 @@ export function FieldInlineEditor({
       const selectedSummary = upload?.feature_summaries?.find(feature => feature.id === selectedFeature) || null
       const uploadMatchesDraft = uploadedGeometryRef.current !== null && sameFieldGeometry(uploadedGeometryRef.current, draftGeometry)
       const uploadedBoundaryImport = uploadMatchesDraft ? boundaryImportFromUpload(upload, selectedSummary) : undefined
-      const nextAcres = draftGeometry.kind === 'polygon' || draftGeometry.kind === 'geojson'
-        ? String(Math.round(draftGeometry.acres))
-        : geometryChanged ? '' : record.acres
-      const sourceBoundary = draftGeometry.kind === 'none'
-        ? 'No location or boundary supplied; regional map context and imagery are unavailable.'
-        : record.sourceBoundary || 'User-entered location. Calculated area and regional maps are context, not a survey or field measurement.'
+      const nextAcres = String(Math.round(draftGeometry.acres))
+      const sourceBoundary = record.sourceBoundary || 'User-entered boundary. Calculated area and regional maps are context, not a survey or field measurement.'
       const payload: Record<string, unknown> = {
         name: name.trim(),
         field: {
@@ -245,7 +255,7 @@ export function FieldInlineEditor({
         },
         geometry: draftGeometry,
         regionalContext: geometryChanged ? '' : (record.regionalContext || ''),
-        geoPriors: draftGeometry.kind === 'none' || geometryChanged ? null : (record.geoPriors ?? null),
+        geoPriors: geometryChanged ? null : (record.geoPriors ?? null),
         sourceBoundary,
         expectedUpdatedAt: record.updatedAt || undefined,
       }
@@ -282,12 +292,21 @@ export function FieldInlineEditor({
 
   return (
     <section className="field-inline-editor" aria-label="Edit field and boundary">
-      <div className="field-inline-editor-header">
-        <div>
+      <div className="field-inline-sticky-bar">
+        <div className="field-inline-editor-header">
           <h3>Edit field &amp; boundary</h3>
-          <p>Update the name, pin, or boundary directly on the farm map. Saving creates a new geometry revision.</p>
+        </div>
+        <div className="field-inline-actions">
+          <button type="button" className="primary-button" disabled={!canSave} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+          <button type="button" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
         </div>
       </div>
+
+      <p className="field-inline-intro">Update the field name or refine its boundary directly on the farm map. Saving creates a new geometry revision.</p>
 
       {loadError ? (
         <div role="alert" className="farm-error">
@@ -308,22 +327,28 @@ export function FieldInlineEditor({
         />
       </label>
 
+      {!hasPolygonDraft ? (
+        <div role="status" className="field-inline-legacy-notice">
+          {draftGeometry.kind === 'point'
+            ? `This field has a legacy point location (${draftGeometry.point.lat.toFixed(5)}, ${draftGeometry.point.lon.toFixed(5)}). Fields now require a polygon boundary — draw a boundary on the map or import one to save changes.`
+            : 'This field does not have a polygon boundary yet. Draw a boundary on the map or import one to save changes.'}
+        </div>
+      ) : null}
+
       <div className="field-inline-tools" role="group" aria-label="Boundary editing tools">
         <button
           type="button"
-          disabled={busy}
-          aria-pressed={mode === 'point'}
+          disabled={busy || !hasEditablePolygon}
+          aria-pressed={mode === 'edit'}
           onClick={() => {
             setError('')
-            onModeChange('point')
-            onDraftStatusChange(draftGeometry.kind === 'point'
-              ? 'Click the map or drag the pin to move this field.'
-              : 'Click the map to place a point for this field.')
+            onModeChange('edit')
+            onDraftStatusChange('Drag corners to reshape, drag midpoints or click an edge to add a corner, or right-click / Shift-click a corner to remove it.')
             onFocusMap()
           }}
         >
-          <MapPin size={15} aria-hidden="true" />
-          {draftGeometry.kind === 'point' ? 'Move pin' : 'Place pin'}
+          <SlidersHorizontal size={15} aria-hidden="true" />
+          Edit vertices
         </button>
         <button
           type="button"
@@ -341,20 +366,6 @@ export function FieldInlineEditor({
           <Pencil size={15} aria-hidden="true" />
           Draw new boundary
         </button>
-        <button
-          type="button"
-          disabled={busy || !hasPolygonDraft}
-          aria-pressed={mode === 'edit'}
-          onClick={() => {
-            setError('')
-            onModeChange('edit')
-            onDraftStatusChange('Drag corners to reshape, click midpoints to add a corner, or Shift-click / right-click a corner to remove it.')
-            onFocusMap()
-          }}
-        >
-          <Pencil size={15} aria-hidden="true" />
-          Edit vertices
-        </button>
         <label className="field-inline-upload">
           <Upload size={15} aria-hidden="true" />
           Import boundary
@@ -369,32 +380,46 @@ export function FieldInlineEditor({
             }}
           />
         </label>
-        <button
-          type="button"
-          disabled={busy || draftGeometry.kind === 'none'}
-          onClick={() => {
-            updateManualGeometry({ kind: 'none' })
-            onModeChange('inspect')
-            onDraftStatusChange('Location cleared. Save to store as a data-only field, or choose a new location.')
-          }}
-        >
-          <X size={15} aria-hidden="true" />
-          Clear location
-        </button>
+        {onUndo ? (
+          <button
+            type="button"
+            disabled={busy || !canUndo}
+            onClick={() => {
+              setError('')
+              onUndo()
+            }}
+          >
+            <Undo2 size={15} aria-hidden="true" />
+            Undo
+          </button>
+        ) : null}
+        {onRedo ? (
+          <button
+            type="button"
+            disabled={busy || !canRedo}
+            onClick={() => {
+              setError('')
+              onRedo()
+            }}
+          >
+            <Redo2 size={15} aria-hidden="true" />
+            Redo
+          </button>
+        ) : null}
       </div>
 
       <div className="field-inline-summary" aria-live="polite">
         <strong>
-          {draftGeometry.kind === 'point'
-            ? `Pin · ${draftGeometry.point.lat.toFixed(5)}, ${draftGeometry.point.lon.toFixed(5)}`
-            : draftGeometry.kind === 'polygon'
-              ? `Boundary · ${draftGeometry.points.length} corners · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
-              : draftGeometry.kind === 'geojson'
-                ? `${draftGeometry.geojson.type} boundary · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
-                : 'Location unknown · data only'}
+          {draftGeometry.kind === 'polygon'
+            ? `Boundary · ${draftGeometry.points.length} corners · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
+            : draftGeometry.kind === 'geojson'
+              ? `${draftGeometry.geojson.type} boundary · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
+              : draftGeometry.kind === 'point'
+                ? `Legacy point · ${draftGeometry.point.lat.toFixed(5)}, ${draftGeometry.point.lon.toFixed(5)}`
+                : 'Boundary required'}
         </strong>
         {draftStatus ? <small>{draftStatus}</small> : null}
-        {geometryIssue ? <p role="alert" className="farm-error">{geometryIssue}</p> : null}
+        {geometryIssue && hasPolygonDraft ? <p role="alert" className="farm-error">{geometryIssue}</p> : null}
       </div>
 
       {upload?.feature_summaries && upload.feature_summaries.length > 1 ? (
@@ -423,18 +448,8 @@ export function FieldInlineEditor({
 
       <GeometryCoordinateEditor
         geometry={draftGeometry}
-        pointMode={mode === 'point'}
         onChange={updateManualGeometry}
       />
-
-      <div className="field-inline-actions">
-        <button type="button" className="primary-button" disabled={!canSave} onClick={() => void save()}>
-          {busy ? 'Saving…' : 'Save changes'}
-        </button>
-        <button type="button" disabled={busy} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
 
       <div className="field-inline-danger">
         {!confirmDelete ? (

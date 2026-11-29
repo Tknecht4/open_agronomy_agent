@@ -2,17 +2,43 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import FarmWorkspace from './FarmWorkspace'
 import type { FarmField } from './farmTypes'
+const mockPolygon = {
+  kind: 'polygon' as const,
+  points: [
+    { lat: 53.3, lon: -113.6 },
+    { lat: 53.3, lon: -113.5 },
+    { lat: 53.4, lon: -113.5 },
+  ],
+  acres: 120,
+}
+const updatedMockPolygon = {
+  kind: 'polygon' as const,
+  points: [
+    { lat: 53.31, lon: -113.6 },
+    { lat: 53.3, lon: -113.5 },
+    { lat: 53.4, lon: -113.5 },
+    { lat: 53.4, lon: -113.6 },
+  ],
+  acres: 160,
+}
 vi.mock('./LeafletFieldMap', () => ({
-  LeafletFieldMap: ({ fieldCollection, fieldKey, geometry, mode, onSelectField, onGeometryChange }: {
+  LeafletFieldMap: ({ fieldCollection, fieldKey, geometry, mode, hideCancelAction, onSelectField, onGeometryChange, onManageDataPacks }: {
     fieldCollection: Array<{ id: string; name: string }>
     fieldKey: string
-    geometry: { kind: string }
+    geometry: { kind: string; points?: Array<{ lat: number; lon: number }> }
     mode?: string
+    hideCancelAction?: boolean
     onSelectField?: (id: string) => void
     onGeometryChange?: (value: unknown) => void
-  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind} data-mode={mode}>
+    onManageDataPacks?: () => void
+  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind} data-mode={mode} data-points={geometry.kind === 'polygon' ? geometry.points?.length : 0} data-hide-cancel={hideCancelAction ? 'true' : 'false'}>
     {fieldCollection.map(field => <button key={field.id} onClick={() => onSelectField?.(field.id)}>Map {field.name}</button>)}
-    {mode && mode !== 'inspect' ? <button type="button" onClick={() => onGeometryChange?.({ kind: 'point', point: { lat: 53.5, lon: -113.5 } })}>Move mock point</button> : null}
+    {mode && mode !== 'inspect' ? <button type="button" onClick={() => onGeometryChange?.(updatedMockPolygon)}>Draw mock boundary</button> : null}
+    {mode === 'boundary' ? <button type="button" onClick={() => {
+      const nextPoints = [...(geometry.kind === 'polygon' && geometry.points ? geometry.points : []), { lat: 53.3 + ((geometry.points?.length || 0) * 0.01), lon: -113.6 }]
+      onGeometryChange?.({ kind: 'polygon', points: nextPoints, acres: 0 })
+    }}>Add draft corner</button> : null}
+    {onManageDataPacks ? <button type="button" onClick={onManageDataPacks}>Mock data packs</button> : null}
   </div>,
 }))
 const field = (id:string,name:string,farm:string,located:boolean):FarmField=>({id,name,farm_id:farm,assignment_revision:1,season:2026,crop:null,crop_status:'unknown',season_revision:0,legacy_undated_crop:'Wheat',geometry:located?{kind:'point',point:{lat:53,lon:-113}}:{kind:'none'},geometry_revision_id:'revision',geometry_sha256:'hash',geometry_status:located?'point':'unknown',boundary_area_m2:null,boundary_perimeter_m:null,record_count:0,last_record_at:null,updated_at:'2026-11-05',country:null})
@@ -335,18 +361,20 @@ describe('farm cockpit workflows',()=>{
     expect(screen.queryByText('Add your first farm')).not.toBeInTheDocument()
   })
 
-  it('edits field name and boundary inline on the farm map and refreshes on save', async () => {
+  it('edits field name and boundary inline with one Cancel, sticky Save, undo/redo, and no pin tools', async () => {
     window.history.replaceState(null, '', '#farms?season=2026&field=west')
     const onFieldsChanged = vi.fn()
+    const onManageDataPacks = vi.fn()
     let savedPatch: Record<string, unknown> | null = null
     let currentName = 'West'
+    const polygonWest: FarmField = { ...fields[0], geometry: mockPolygon, geometry_status: 'boundary', boundary_area_m2: 485623 }
     const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       let result: unknown = {}
       if (url === '/api/farms') result = { farms }
-      else if (url.startsWith('/api/farms/overview')) result = { fields: [{ ...fields[0], name: currentName }, fields[1]], coverage: { boundary_area_m2: null } }
-      else if (url.startsWith('/api/fields/west/summary')) result = { ...fields[0], name: currentName, seasons: [], geometry_revisions: [], source_status: {}, public_context: {} }
-      else if (url === '/api/fields') result = { fields: [{ id: 'west', name: currentName, crop: '', region: '', jurisdiction: '', acres: '', concern: '', notes: '', geometry: fields[0].geometry, boundaryImport: { schema_version: 'v1', validity: 'bound' }, updatedAt: '2026-11-05T00:00:00Z' }] }
+      else if (url.startsWith('/api/farms/overview')) result = { fields: [{ ...polygonWest, name: currentName }, fields[1]], coverage: { boundary_area_m2: 485623 } }
+      else if (url.startsWith('/api/fields/west/summary')) result = { ...polygonWest, name: currentName, seasons: [], geometry_revisions: [], source_status: {}, public_context: {} }
+      else if (url === '/api/fields') result = { fields: [{ id: 'west', name: currentName, crop: '', region: '', jurisdiction: '', acres: '120', concern: '', notes: '', geometry: mockPolygon, boundaryImport: { schema_version: 'v1', validity: 'bound' }, updatedAt: '2026-11-05T00:00:00Z' }] }
       else if (url === '/api/fields/west' && init?.method === 'PATCH') {
         savedPatch = JSON.parse(String(init.body))
         currentName = String(savedPatch?.name || currentName)
@@ -355,25 +383,76 @@ describe('farm cockpit workflows',()=>{
       return { ok: true, status: 200, json: async () => result, text: async () => JSON.stringify(result) } as Response
     })
     vi.stubGlobal('fetch', request)
-    render(<FarmWorkspace {...props} onFieldsChanged={onFieldsChanged} />)
+    render(<FarmWorkspace {...props} onFieldsChanged={onFieldsChanged} onManageDataPacks={onManageDataPacks} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mock data packs' }))
+    expect(onManageDataPacks).toHaveBeenCalledOnce()
+
     fireEvent.click(await screen.findByRole('button', { name: 'Edit field' }))
-    expect(await screen.findByRole('region', { name: 'Edit field and boundary' })).toBeInTheDocument()
-    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'point')
+    const editor = await screen.findByRole('region', { name: 'Edit field and boundary' })
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'edit')
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-hide-cancel', 'true')
     expect(within(screen.getByTestId('farm-map')).queryByRole('button', { name: 'Map West' })).not.toBeInTheDocument()
+    // Exactly one Cancel button across the entire workspace while editing, no Back to field details, no pin tools.
+    expect(screen.getAllByRole('button', { name: /cancel/i })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /Back to field details/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Place pin|Move pin|Clear location/i })).not.toBeInTheDocument()
+
     const nameInput = screen.getByLabelText('Field name')
     await waitFor(() => expect(nameInput).toBeEnabled())
     fireEvent.change(nameInput, { target: { value: 'West quarter updated' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Move mock point' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Draw mock boundary' }))
+    expect(within(editor).getByText(/4 corners/)).toBeInTheDocument()
+    fireEvent.click(within(editor).getByRole('button', { name: 'Undo' }))
+    expect(within(editor).getByText(/3 corners/)).toBeInTheDocument()
+    fireEvent.click(within(editor).getByRole('button', { name: 'Redo' }))
+    expect(within(editor).getByText(/4 corners/)).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(savedPatch).not.toBeNull())
     expect(savedPatch).toMatchObject({
       name: 'West quarter updated',
-      geometry: { kind: 'point', point: { lat: 53.5, lon: -113.5 } },
+      geometry: updatedMockPolygon,
       expectedUpdatedAt: '2026-11-05T00:00:00Z',
     })
     expect(savedPatch).not.toHaveProperty('boundaryImport')
     expect(onFieldsChanged).toHaveBeenCalledOnce()
     expect(await screen.findByRole('heading', { level: 2, name: 'West quarter updated' })).toBeInTheDocument()
+  })
+
+  it('handles legacy point fields safely in inline editor and requires a polygon boundary before saving', async () => {
+    window.history.replaceState(null, '', '#farms?season=2026&field=west')
+    const request = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      let result: unknown = {}
+      if (url === '/api/farms') result = { farms }
+      else if (url.startsWith('/api/farms/overview')) result = { fields, coverage: { boundary_area_m2: null } }
+      else if (url.startsWith('/api/fields/west/summary')) result = { ...fields[0], seasons: [], geometry_revisions: [], source_status: {}, public_context: {} }
+      else if (url === '/api/fields') result = { fields: [{ id: 'west', name: 'West', crop: '', region: '', jurisdiction: '', acres: '', concern: '', notes: '', geometry: fields[0].geometry, updatedAt: '2026-11-05T00:00:00Z' }] }
+      return { ok: true, status: 200, json: async () => result, text: async () => JSON.stringify(result) } as Response
+    })
+    vi.stubGlobal('fetch', request)
+    render(<FarmWorkspace {...props} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit field' }))
+    expect(await screen.findByText(/Fields now require a polygon boundary/i)).toBeInTheDocument()
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'boundary')
+    const saveButton = screen.getByRole('button', { name: 'Save changes' })
+    expect(saveButton).toBeDisabled()
+    const editVertices = screen.getByRole('button', { name: 'Edit vertices' })
+    expect(editVertices).toBeDisabled()
+
+    // Placing 1 -> 2 corners then clicking Undo stays in boundary draw mode and keeps Edit vertices disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-points', '2')
+    expect(editVertices).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-points', '1')
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'boundary')
+    expect(editVertices).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Draw mock boundary' }))
+    await waitFor(() => expect(saveButton).toBeEnabled())
+    expect(editVertices).toBeEnabled()
   })
 })
 

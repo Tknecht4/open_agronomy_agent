@@ -2,21 +2,23 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LeafletFieldMap } from './LeafletFieldMap'
-import { MAP_PREFERENCES_KEY } from './mapPresentation'
+import { MAP_CATALOG_CHANGED_EVENT, MAP_PREFERENCES_KEY } from './mapPresentation'
 import { estimatePolygonAcres, type FieldGeometry, type MapMode } from './fieldGeometry'
 
 const leaf = vi.hoisted(() => ({
   maps: [] as any[],
   tiles: [] as any[],
   markers: [] as any[],
+  polylines: [] as any[],
   regions: [] as any[],
   pointTooltips: [] as any[],
 }))
 
 vi.mock('leaflet', () => {
-  const layer = () => ({ setStyle: vi.fn().mockReturnThis(), on: vi.fn().mockReturnThis(), off: vi.fn().mockReturnThis(), addTo: vi.fn().mockReturnThis(), clearLayers: vi.fn(), bindTooltip: vi.fn().mockReturnThis(), bindPopup: vi.fn().mockReturnThis() })
+  const layer = () => ({ setStyle: vi.fn().mockReturnThis(), setLatLngs: vi.fn().mockReturnThis(), on: vi.fn().mockReturnThis(), off: vi.fn().mockReturnThis(), addTo: vi.fn().mockReturnThis(), clearLayers: vi.fn(), bindTooltip: vi.fn().mockReturnThis(), closeTooltip: vi.fn().mockReturnThis(), bindPopup: vi.fn().mockReturnThis() })
   return {
     default: {
+      DomEvent: { stopPropagation: vi.fn() },
       map: () => {
         const events = new Map<string, (event: any) => void>()
         const activeLayers = new Set<any>()
@@ -60,16 +62,37 @@ vi.mock('leaflet', () => {
         marker.bindTooltip = vi.fn((content: any) => { leaf.pointTooltips.push(content); return marker })
         return marker
       },
-      polyline: layer,
+      polyline: (latLngs: any, options?: any) => {
+        const handlers = new Map<string, (event?: any) => void>()
+        const poly = {
+          ...layer(),
+          latLngs,
+          options,
+          on: (name: string, fn: (event?: any) => void) => { handlers.set(name, fn); return poly },
+          fire: (name: string, event?: any) => handlers.get(name)?.(event),
+        }
+        leaf.polylines.push(poly)
+        return poly
+      },
       polygon: layer,
-      divIcon: () => ({}),
+      divIcon: (options: any) => ({ options }),
       marker: (latLng: [number, number], options: any) => {
-        const handlers = new Map<string, () => void>()
+        const handlers = new Map<string, (event?: any) => void>()
+        let currentLatLng = { lat: latLng[0] + 0.01, lng: latLng[1] }
         const marker = {
-          ...layer(), options,
-          on: (name: string, fn: () => void) => { handlers.set(name, fn) },
-          getLatLng: () => ({ lat: latLng[0] + 0.01, lng: latLng[1] }),
-          drag: () => handlers.get('dragend')?.(),
+          ...layer(),
+          latLng,
+          options,
+          on: (name: string, fn: (event?: any) => void) => { handlers.set(name, fn); return marker },
+          getLatLng: () => currentLatLng,
+          setLatLng: (next: { lat: number; lng: number }) => { currentLatLng = next },
+          drag: (target?: { lat: number; lng: number }) => {
+            if (target) currentLatLng = target
+            handlers.get('dragstart')?.()
+            handlers.get('drag')?.()
+            handlers.get('dragend')?.()
+          },
+          click: (event?: any) => handlers.get('click')?.(event),
         }
         leaf.markers.push(marker)
         return marker
@@ -109,6 +132,7 @@ beforeEach(() => {
   leaf.maps.length = 0
   leaf.tiles.length = 0
   leaf.markers.length = 0
+  leaf.polylines.length = 0
   leaf.regions.length = 0
   leaf.pointTooltips.length = 0
   vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => String(url) === '/api/geo/layers' ? catalog : ({ feature_collection: { type: 'FeatureCollection', features: [] } }) })))
@@ -371,9 +395,15 @@ describe('field map interactions', () => {
     }
     const onGeometryChange = vi.fn()
     render(<LeafletFieldMap {...props} fieldKey="imported-holes" mode="edit" geometry={geojsonField} onGeometryChange={onGeometryChange} />)
-    const draggableMarkers = leaf.markers.filter(marker => marker.options.draggable)
-    expect(draggableMarkers).toHaveLength(6)
-    act(() => draggableMarkers[0].drag())
+    const vertexMarkers = leaf.markers.filter(marker => String(marker.options.icon?.options?.className || '').includes('field-vertex-icon'))
+    const midpointMarkers = leaf.markers.filter(marker => String(marker.options.icon?.options?.className || '').includes('field-midpoint-icon'))
+    expect(vertexMarkers).toHaveLength(6)
+    expect(midpointMarkers).toHaveLength(6)
+    expect(vertexMarkers.every(marker => marker.options.draggable)).toBe(true)
+    expect(midpointMarkers.every(marker => marker.options.draggable)).toBe(true)
+    expect(vertexMarkers[0].options.icon.options).toMatchObject({ iconSize: [20, 20], iconAnchor: [10, 10] })
+    expect(midpointMarkers[0].options.icon.options).toMatchObject({ iconSize: [18, 18], iconAnchor: [9, 9] })
+    act(() => vertexMarkers[0].drag())
     expect(onGeometryChange).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'geojson',
       geojson: expect.objectContaining({
@@ -381,6 +411,107 @@ describe('field map interactions', () => {
         coordinates: expect.arrayContaining([hole]),
       }),
     }))
+  })
+
+  it('inserts a vertex in one gesture when dragging a midpoint and on edge click', () => {
+    const onGeometryChange = vi.fn()
+    render(<LeafletFieldMap {...props} fieldKey="edit-field" mode="edit" geometry={polygon} onGeometryChange={onGeometryChange} />)
+    const midpoints = leaf.markers.filter(marker => String(marker.options.icon?.options?.className || '').includes('field-midpoint-icon'))
+    expect(midpoints).toHaveLength(3)
+    act(() => {
+      midpoints[0].drag({ lat: 53.305, lng: -113.55 })
+      midpoints[0].click({ originalEvent: {} })
+    })
+    expect(onGeometryChange).toHaveBeenCalledTimes(1)
+    expect(onGeometryChange.mock.calls[0][0]).toMatchObject({
+      kind: 'polygon',
+      points: [
+        points[0],
+        { lat: 53.305, lon: -113.55 },
+        points[1],
+        points[2],
+      ],
+    })
+
+    const edgeTargets = leaf.polylines.filter(poly => poly.options?.className === 'field-edge-hit-target')
+    expect(edgeTargets).toHaveLength(3)
+    act(() => edgeTargets[1].fire('click', { latlng: { lat: 53.36, lng: -113.5 }, originalEvent: { detail: 1 } }))
+    expect(onGeometryChange).toHaveBeenCalledTimes(2)
+    expect(onGeometryChange.mock.calls[1][0]).toMatchObject({
+      kind: 'polygon',
+      points: [
+        points[0],
+        points[1],
+        { lat: 53.36, lon: -113.5 },
+        points[2],
+      ],
+    })
+  })
+
+  it('supports undo/redo toolbar buttons, keyboard shortcuts, and hiding duplicate cancel', () => {
+    const onUndo = vi.fn()
+    const onRedo = vi.fn()
+    const onCancelDrawing = vi.fn()
+    render(
+      <LeafletFieldMap
+        {...props}
+        mode="edit"
+        geometry={polygon}
+        onGeometryChange={vi.fn()}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        canUndo
+        canRedo
+        onCancelDrawing={onCancelDrawing}
+        hideCancelAction
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Cancel drawing' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo boundary edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Redo boundary edit' }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
+    expect(onRedo).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(onUndo).toHaveBeenCalledTimes(2)
+    expect(onRedo).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows Install map data packs shortcut for uninstalled layers and refreshes on MAP_CATALOG_CHANGED_EVENT', async () => {
+    let installed = false
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url) === '/api/geo/layers') {
+        return {
+          ok: true,
+          json: async () => ({
+            layers: [
+              {
+                id: 'ab_detailed_soil',
+                label: 'Alberta soils',
+                system: 'Soil',
+                source_url: 'https://example.test/soil',
+                color: '#8f6b32',
+                source_mode: 'local_sqlite',
+                available_in_current_mode: installed,
+                installation_status: installed ? 'installed' : 'not_installed',
+              },
+            ],
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ feature_collection: { type: 'FeatureCollection', features: [] } }) }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const onManageDataPacks = vi.fn()
+    render(<LeafletFieldMap {...props} mode="inspect" geometry={empty} onGeometryChange={vi.fn()} onManageDataPacks={onManageDataPacks} />)
+    const installButton = await screen.findByRole('button', { name: 'Install map data packs →' })
+    fireEvent.click(installButton)
+    expect(onManageDataPacks).toHaveBeenCalledOnce()
+
+    installed = true
+    act(() => { window.dispatchEvent(new CustomEvent(MAP_CATALOG_CHANGED_EVENT)) })
+    expect(await screen.findByRole('checkbox', { name: 'Alberta soils' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Install map data packs →' })).not.toBeInTheDocument()
   })
 
 })

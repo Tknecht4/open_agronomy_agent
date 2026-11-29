@@ -4,7 +4,7 @@ import { WorkspaceDialog } from './WorkspaceDialog'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
 import { importedFieldGeometry } from './FieldSetupDialog'
 import { fieldArea, readableError, type Farm } from './farmTypes'
-import type { FieldGeometry } from './fieldGeometry'
+import { isBoundaryGeometry, type FieldGeometry } from './fieldGeometry'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then(m => ({ default: m.LeafletFieldMap })), 'Import map')
 type Feature = { id: string; label: string; acres: number; geometry_type: string; properties: Record<string, unknown>; duplicate: boolean; existing_field_id?: string }
@@ -33,7 +33,11 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
     const issues = new Map<string, string>()
     for (const item of preview?.feature_collection.features || []) {
       try {
-        geometries.set(item.id, importedFieldGeometry(item.geometry))
+        const parsed = importedFieldGeometry(item.geometry)
+        if (!isBoundaryGeometry(parsed)) {
+          throw new Error('A polygon boundary is required. Point-only features cannot be imported as fields.')
+        }
+        geometries.set(item.id, parsed)
       } catch (cause) {
         issues.set(item.id, readableError(cause))
       }
@@ -50,7 +54,8 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
       const invalidIds = new Set<string>()
       for (const item of value.feature_collection.features || []) {
         try {
-          importedFieldGeometry(item.geometry)
+          const parsed = importedFieldGeometry(item.geometry)
+          if (!isBoundaryGeometry(parsed)) invalidIds.add(item.id)
         } catch {
           invalidIds.add(item.id)
         }

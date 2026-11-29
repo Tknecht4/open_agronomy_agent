@@ -1,22 +1,30 @@
+import type { MouseEvent } from 'react'
 import { Layers3, Info, RotateCcw } from 'lucide-react'
 import { BASEMAPS, DEFAULT_MAP_LAYERS, curatedMapLayers, mapLayerLabel, safeSourceUrl, type BasemapStyle, type MapLayerChoice, type MapPreferences } from './mapPresentation'
 
-export function MapPresentationControls({ preferences, onChange, layers, allowNetwork, catalogStatus, layerErrors, visibleCounts, loading, zoomRequired = false, tileError, onRetry, showContextLayers = true }: {
+export function MapPresentationControls({ preferences, onChange, layers, allowNetwork, catalogStatus, layerErrors, visibleCounts, loading, zoomRequired = false, tileError, onRetry, showContextLayers = true, onManageDataPacks }: {
   preferences: MapPreferences; onChange: (value: MapPreferences) => void; layers: MapLayerChoice[]
   allowNetwork: boolean; catalogStatus: 'loading' | 'ready' | 'error'; layerErrors: Record<string, string>
   visibleCounts: Record<string, number>; loading: boolean; zoomRequired?: boolean; tileError: boolean; onRetry: () => void
-  showContextLayers?: boolean
+  showContextLayers?: boolean; onManageDataPacks?: () => void
 }) {
   const curated = curatedMapLayers(layers, allowNetwork)
   const usable = (layer: MapLayerChoice) => layer.available_in_current_mode && (allowNetwork || layer.source_mode === 'local_sqlite')
   const available = curated.filter(usable)
   const unavailable = curated.filter(layer => !usable(layer))
+  const notInstalledCount = unavailable.filter(layer => layer.installation_status === 'not_installed').length
   const activeSelected = preferences.layers.filter(id => available.some(layer => layer.id === id))
   const toggleLayer = (id: string) => onChange({ ...preferences, layers: activeSelected.includes(id)
     ? activeSelected.filter(item => item !== id) : [...activeSelected, id].slice(0, 4) })
   const reset = () => onChange(showContextLayers
     ? { style: 'satellite', layers: DEFAULT_MAP_LAYERS, opacity: 35 }
     : { ...preferences, style: 'satellite' })
+  const handleManageDataPacks = (event: MouseEvent<HTMLButtonElement>) => {
+    const menu = event.currentTarget.closest<HTMLDetailsElement>('details.map-presentation')
+    if (menu) menu.open = false
+    if (onManageDataPacks) onManageDataPacks()
+    else window.location.hash = '#sources?tab=packs'
+  }
   return <details className="map-presentation" data-workspace-menu>
     <summary aria-label={showContextLayers ? 'Map appearance and layers' : 'Map display style'} title={showContextLayers ? 'Choose a basemap and mapped context' : 'Choose a basemap style'}>
       <Layers3 size={17} /><span>{showContextLayers ? 'Map & layers' : 'Map style'}</span>
@@ -44,6 +52,13 @@ export function MapPresentationControls({ preferences, onChange, layers, allowNe
             {preferences.layers.includes(layer.id) ? <small className={layerErrors[layer.id] ? 'map-layer-error' : ''}>{layerErrors[layer.id] ? layerErrors[layer.id] : zoomRequired ? 'Zoom in for detailed context' : loading ? 'Loading…' : (visibleCounts[layer.id] || 0) > 0 ? `${visibleCounts[layer.id]} in view` : 'No match in view'}</small> : null}
           </div>)}
         </div>
+        {notInstalledCount > 0 ? (
+          <div className="map-install-packs-cta">
+            <button type="button" className="map-install-packs-button" onClick={handleManageDataPacks}>
+              Install map data packs →
+            </button>
+          </div>
+        ) : null}
         {unavailable.length ? <details className="map-unavailable-layers"><summary>{unavailable.length} other layers</summary><ul>{unavailable.map(layer => <li key={layer.id}><span>{mapLayerLabel(layer)}</span><small>{layer.installation_status === 'integrity_failed' ? 'Source integrity failed · repair installation' : layer.installation_status === 'not_installed' ? 'Not installed' : !allowNetwork && layer.source_mode !== 'local_sqlite' ? 'Offline · connection required' : 'Source unavailable'}</small></li>)}</ul></details> : null}
         {activeSelected.length ? <label className="map-opacity">Layer shading <input type="range" min="10" max="70" value={preferences.opacity} onChange={event => onChange({ ...preferences, opacity: Number(event.target.value) })} /></label> : null}
         <footer><span>Context, not field measurements.</span><button type="button" className="map-small-action" onClick={onRetry}>Retry sources</button></footer>
