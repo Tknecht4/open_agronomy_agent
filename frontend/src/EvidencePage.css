@@ -71,6 +71,9 @@
 .data-next-step a { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: #43693b; }
 
 .adapter-readiness-list, .credential-preflight-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.adapter-smoke-checks { display: grid; gap: 4px; margin-top: 4px; }
+.adapter-smoke-checks p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 0; font-size: 11px; color: var(--muted); }
+.adapter-readiness-boundary { margin: 4px 0 0; font-size: 11px; color: var(--muted); line-height: 1.45; }
 .credential-preflight-list article > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .credential-preflight-list code, .credential-command-list code { display: block; padding: 6px 8px; border-radius: 5px; background: #f2f5f1; font-size: 11px; overflow-x: auto; }
 .credential-command-list { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }

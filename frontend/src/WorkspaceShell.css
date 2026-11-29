@@ -116,6 +116,7 @@ body {
 .workspace-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .workspace-topbar > div { min-width: 0; }
 .workspace-topbar h1 { font-family: inherit; font-size: clamp(25px, 2.4vw, 30px); line-height: 1.15; font-weight: 650; letter-spacing: -.025em; margin: 0; }
+.eyebrow, .panel-kicker { display: block; color: #61705c; font-size: 11px; letter-spacing: .08em; font-weight: 650; text-transform: uppercase; }
 .workspace-shell .workspace-topbar .primary-button { width: auto; flex-shrink: 0; color: #285546; background: #fff; border-color: #dce4d9; }
 
 /* Offline terrain context & field record transfer */
@@ -207,8 +208,9 @@ body {
 .workspace-shell .leaflet-mode-hint, .workspace-dialog .leaflet-mode-hint { position: static; flex: 0 0 auto; max-width: none; width: 100%; padding: 10px 12px; border: 0; border-top: 1px solid #dfe5d8; border-radius: 0; box-shadow: none; background: #fff; font-size: 11px; font-weight: 500; gap: 8px; }
 .workspace-shell .leaflet-mode-hint button, .workspace-dialog .leaflet-mode-hint button { min-height: 40px; padding: 8px 12px; font-size: 11px; }
 .workspace-shell .leaflet-offline-label, .workspace-dialog .leaflet-offline-label { max-width: 130px; font-size: 10px; padding: 6px 9px; font-weight: 500; box-shadow: none; }
-.field-vertex-icon { background: #fff; border: 2px solid #285546; border-radius: 50%; box-shadow: 0 1px 4px #00000033; }
-.regional-layer-tooltip { font-size: 12px; }
+.field-vertex-icon { display: grid; place-items: center; border-radius: 999px; background: rgb(255 255 252 / 92%); box-shadow: 0 2px 8px rgb(0 0 0 / 28%); }
+.field-vertex-icon span { display: block; width: 12px; height: 12px; border: 2px solid #5b430d; border-radius: 999px; background: #ffe07a; }
+.leaflet-tooltip.regional-layer-tooltip { max-width: 240px; white-space: normal; overflow-wrap: break-word; font-size: 12px; }
 .map-loading { display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .geometry-coordinate-editor { padding: 10px 16px; border-top: 1px solid #dce3dc; max-height: 250px; overflow: auto; background: #fff; }
 .geometry-coordinate-editor summary { cursor: pointer; font-size: 14px; font-weight: 600; }

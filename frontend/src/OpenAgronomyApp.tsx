@@ -233,11 +233,13 @@ export function OpenAgronomyApp() {
     },
     onFieldsRecovered: fieldState.applyRecoveredFields,
   })
+  const triggerRuntimeRecoveryRef = useRef(triggerRuntimeRecovery)
+  triggerRuntimeRecoveryRef.current = triggerRuntimeRecovery
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const checkRuntime = () => {
-      if (runtime.runtimeAccess === 'unavailable') triggerRuntimeRecovery()
+      if (runtime.runtimeAccess === 'unavailable') triggerRuntimeRecoveryRef.current()
     }
     window.addEventListener('offline', runtime.markRuntimeUnavailable)
     window.addEventListener('online', checkRuntime)
@@ -245,7 +247,7 @@ export function OpenAgronomyApp() {
       window.removeEventListener('offline', runtime.markRuntimeUnavailable)
       window.removeEventListener('online', checkRuntime)
     }
-  }, [runtime.runtimeAccess, isAnalyzing]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runtime.runtimeAccess, runtime.markRuntimeUnavailable])
 
   useEffect(() => {
     if (typeof window === 'undefined') return

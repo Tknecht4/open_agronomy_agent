@@ -94,6 +94,10 @@ export function useFieldWorkspaceState({
   activeConversationKeyRef.current = activeFieldConversationKey
   const activeFieldRecordUpdatedAtRef = useRef(activeFieldRecordUpdatedAt)
   activeFieldRecordUpdatedAtRef.current = activeFieldRecordUpdatedAt
+  const storedFieldsRef = useRef(storedFields)
+  storedFieldsRef.current = storedFields
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
   const regionalLookupRequestRef = useRef(0)
   const nasaPowerRequestRef = useRef(0)
 
@@ -171,12 +175,38 @@ export function useFieldWorkspaceState({
             ? { ...updated.geometry, acres: estimatePolygonAcres(updated.geometry.points) }
             : updated.geometry)
           setGeoPriors(updated.geoPriors || null)
+        } else {
+          const previous = storedFieldsRef.current.find((item) => (item.field_context_id || item.id) === currentId)
+          if (previous?.storageMode !== 'device') {
+            leaveSubmissionView()
+            regionalLookupRequestRef.current += 1
+            activeFieldRef.current = ''
+            persistActiveStoredFieldId('')
+            setActiveFieldContextId('')
+            setActiveFieldRecordUpdatedAt('')
+            setQuestionSeason(null)
+            const generalKey = selectedConversation('general')
+            const generalSession = sessionForField(sessionsRef.current, generalKey)
+            setActiveFieldConversationKey(generalKey)
+            setSessionId(generalSession?.session_id || '')
+            setTurns(generalSession?.turns || [])
+            setEvidenceTurnId('')
+            setMessage('')
+            setFieldName('')
+            setField({ ...emptyFieldProfile })
+            setFieldGeometry(emptyGeometry)
+            setTempPointDraft(null)
+            setIsPickingTempPoint(false)
+            setGeoPriors(null)
+            setNasaPower({ status: 'idle' })
+            setBoundaryStatus('The selected field was deleted. Select another field or ask a general question.')
+          }
         }
       }
     } catch (cause) {
       setError(String(cause))
     }
-  }, [setError])
+  }, [leaveSubmissionView, setError, setEvidenceTurnId, setMessage, setSessionId, setTurns])
 
   useEffect(() => {
     let active = true
