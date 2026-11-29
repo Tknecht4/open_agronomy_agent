@@ -6,6 +6,7 @@ export type MapLayerChoice = {
 export type MapPreferences = { style: BasemapStyle; layers: string[]; opacity: number }
 export const MAP_PREFERENCES_KEY = 'open-agronomy-agent.map-presentation.v1'
 export const MAP_PREFERENCES_CHANGED_EVENT = 'open-agronomy-agent:map-preferences-changed'
+export const MAP_CATALOG_CHANGED_EVENT = 'open-agronomy:map-catalog-changed'
 export const DEFAULT_MAP_LAYERS: string[] = []
 const LEGACY_DEFAULT_MAP_LAYERS = new Set(['canada_ecozones', 'nrcs_mlra', 'epa_l3_us'])
 const MAP_PREFERENCES_VERSION = 3
@@ -81,6 +82,14 @@ export function subscribeMapPreferences(listener: (preferences: MapPreferences) 
   return () => {
     window.removeEventListener(MAP_PREFERENCES_CHANGED_EVENT, onLocal)
     window.removeEventListener('storage', onStorage)
+  }
+}
+
+export function subscribeMapCatalogChanged(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener(MAP_CATALOG_CHANGED_EVENT, listener)
+  return () => {
+    window.removeEventListener(MAP_CATALOG_CHANGED_EVENT, listener)
   }
 }
 

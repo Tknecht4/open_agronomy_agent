@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  createGeometryHistory,
+  currentGeometryHistory,
   editableBoundaryRings,
   estimatePolygonAcres,
+  fieldBoundaryIssue,
   fieldGeometryIssue,
+  isBoundaryGeometry,
   isSinglePolygonGeometry,
   polygonSelfIntersects,
+  pushGeometryHistory,
+  redoGeometryHistory,
   sameFieldGeometry,
+  undoGeometryHistory,
   updateBoundaryRing,
   type FieldGeometry,
 } from './fieldGeometry'
@@ -72,5 +79,29 @@ describe('field geometry validity', () => {
       acres: 1,
     }
     expect(fieldGeometryIssue(bowTieGeoJson)).toMatch(/edges cross/i)
+  })
+
+  it('requires polygon boundaries via fieldBoundaryIssue and manages undo/redo history', () => {
+    const legacyPoint: FieldGeometry = { kind: 'point', point: rectangle[0] }
+    const validPoly: FieldGeometry = { kind: 'polygon', points: rectangle, acres: estimatePolygonAcres(rectangle) }
+    const movedPoly: FieldGeometry = {
+      kind: 'polygon',
+      points: [{ lat: 49.865, lon: -99.965 }, ...rectangle.slice(1)],
+      acres: estimatePolygonAcres([{ lat: 49.865, lon: -99.965 }, ...rectangle.slice(1)]),
+    }
+    expect(isBoundaryGeometry(legacyPoint)).toBe(false)
+    expect(isBoundaryGeometry(validPoly)).toBe(true)
+    expect(fieldBoundaryIssue(legacyPoint)).toMatch(/require a polygon boundary/i)
+    expect(fieldBoundaryIssue(validPoly)).toBeNull()
+
+    let history = createGeometryHistory(validPoly)
+    history = pushGeometryHistory(history, validPoly)
+    expect(history.entries).toHaveLength(1)
+    history = pushGeometryHistory(history, movedPoly)
+    expect(history.index).toBe(1)
+    history = undoGeometryHistory(history)
+    expect(currentGeometryHistory(history)).toEqual(validPoly)
+    history = redoGeometryHistory(history)
+    expect(currentGeometryHistory(history)).toEqual(movedPoly)
   })
 })

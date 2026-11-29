@@ -322,8 +322,31 @@
 .imagery-record-actions { margin-top: 6px; }
 
 /* Inline field and boundary editing in the Farm left column. */
-.field-inline-editor { display: grid; gap: 14px; padding: 4px 0 12px; }
-.field-inline-editor-header p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.field-inline-editor { display: grid; gap: 14px; padding: 0 0 12px; }
+.field-inline-sticky-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 6px 0 10px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--farm-line);
+}
+.field-inline-editor-header h3 { margin: 0; }
+.field-inline-intro { margin: 0; font-size: 13px; color: var(--muted); }
+.field-inline-legacy-notice {
+  padding: 10px 12px;
+  border-left: 3px solid var(--phase6-color-caution);
+  border-radius: 0 6px 6px 0;
+  background: var(--wash);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
 .field-inline-name, .field-inline-feature-select { display: grid; gap: 6px; font-size: 13px; font-weight: 500; }
 .field-inline-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .field-inline-tools button,
