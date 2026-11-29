@@ -48,6 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--frontend", action="store_true", help="launch npm dev server for the frontend")
     parser.add_argument("--frontend-dir", default="frontend")
     parser.add_argument("--field-services-root", type=Path, help="private state directory containing the installed administrative pack and imagery environment")
+    parser.add_argument("--app-data-dir", type=Path, default=None, help="managed per-user app data directory for durable spatial packs (defaults outside checkout)")
     parser.add_argument("--frontend-port", type=int, default=5173)
     parser.add_argument(
         "--field-lan",
@@ -239,6 +240,7 @@ def main() -> int:
 
     settings = build_settings(
         db_path=Path(args.db_path),
+        app_data_dir=args.app_data_dir,
         imagery_worker_python=imagery_python,
         imagery_cache_root=imagery_cache,
         artifact_root=Path(args.artifact_root),

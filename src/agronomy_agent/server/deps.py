@@ -21,7 +21,9 @@ from agronomy_agent.paths import repo_path
 from agronomy_agent.server import auth as server_auth
 from agronomy_agent.server.rate_limit import FixedWindowRateLimiter
 from agronomy_agent.server.services.attachment_scanner import LocalAttachmentScanner
+from agronomy_agent.server.services.geospatial_service import refresh_local_layers
 from agronomy_agent.server.services.model_installation import ModelInstallation
+from agronomy_agent.server.services.spatial_pack_manager import SpatialPackManager
 from agronomy_agent.server.settings import ServerSettings, make_corpus_audit_id
 from agronomy_agent.server.storage.db import TraceStore
 from agronomy_agent.knowledge_updates import read_activation, validate_activation_freshness
@@ -200,6 +202,18 @@ class AppContext:
     job_execution: dict[str, Any]
     ephemeral_private_scanner: LocalAttachmentScanner = field(default_factory=LocalAttachmentScanner)
     local_pairing_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    spatial_pack_manager: SpatialPackManager | None = None
+
+    def __post_init__(self) -> None:
+        app_data_dir = self.settings.resolved_app_data_dir
+        if self.spatial_pack_manager is None:
+            self.spatial_pack_manager = SpatialPackManager(app_data_dir=app_data_dir)
+        refresh_local_layers(app_data_dir=app_data_dir)
+
+    def get_spatial_pack_manager(self) -> SpatialPackManager:
+        if self.spatial_pack_manager is None:
+            self.spatial_pack_manager = SpatialPackManager(app_data_dir=self.settings.resolved_app_data_dir)
+        return self.spatial_pack_manager
 
     def resolve_user(self, request: Request) -> dict[str, Any]:
         return server_auth.resolve_local_user(self.store, self.settings, request)
