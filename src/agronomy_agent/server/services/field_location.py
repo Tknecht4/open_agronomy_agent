@@ -56,7 +56,16 @@ _ADMIN_LAYERS = {
 
 def _pack_root() -> Path | None:
     raw = os.getenv("AGRONOMY_AGENT_ADMINISTRATIVE_PACK_ROOT")
-    return Path(raw).expanduser() if raw else None
+    if raw:
+        return Path(raw).expanduser()
+    from agronomy_agent.server.services.geospatial_service import get_managed_app_data_dir
+
+    app_data_dir = get_managed_app_data_dir()
+    if app_data_dir is not None:
+        managed = app_data_dir / "spatial-packs" / "field-location-v1"
+        if managed.is_dir():
+            return managed
+    return None
 
 
 def _candidates(layer_id: str, field_shape: Any, root: Path | None) -> tuple[dict[str, Any], list[tuple[dict, Any]]]:

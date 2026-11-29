@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 
 from agronomy_agent.server.deps import AppContext
 from agronomy_agent.server.services.geospatial_service import (
@@ -16,6 +16,13 @@ from agronomy_agent.server.services.geospatial_service import (
     official_layer_status,
     parse_boundary_upload,
     query_region_layers,
+)
+from agronomy_agent.server.services.spatial_pack_manager import (
+    SpatialPackConflictError,
+    SpatialPackInstallError,
+    SpatialPackNotFoundError,
+    SpatialPackOfflineError,
+    SpatialPackUnmanagedError,
 )
 
 
@@ -151,6 +158,56 @@ def register_geo_routes(app: FastAPI, ctx: AppContext) -> None:
     @app.get("/api/geo/layers")
     async def public_geo_layer_catalog() -> dict[str, Any]:
         return layer_catalog(network_mode=ctx.settings.network_mode)
+
+    @app.get("/api/geo/packs")
+    def list_spatial_packs() -> dict[str, Any]:
+        return ctx.get_spatial_pack_manager().list_packs(network_mode=ctx.settings.network_mode)
+
+    @app.post("/api/geo/packs/{profile_id}/install", status_code=202)
+    def install_spatial_pack(
+        profile_id: str,
+        request: Request,
+        background: BackgroundTasks,
+    ) -> dict[str, Any]:
+        ctx.resolve_user(request)
+        manager = ctx.get_spatial_pack_manager()
+        try:
+            started, pack = manager.start_install(
+                profile_id,
+                network_mode=ctx.settings.network_mode,
+            )
+        except SpatialPackNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (
+            SpatialPackOfflineError,
+            SpatialPackConflictError,
+            SpatialPackUnmanagedError,
+            SpatialPackInstallError,
+        ) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if started:
+            background.add_task(manager.run_install, profile_id)
+        return {"status": "installing", "pack": pack}
+
+    @app.post("/api/geo/packs/{profile_id}/verify")
+    def verify_spatial_pack(profile_id: str, request: Request) -> dict[str, Any]:
+        ctx.resolve_user(request)
+        manager = ctx.get_spatial_pack_manager()
+        try:
+            return manager.verify_pack(profile_id)
+        except SpatialPackNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/geo/packs/{profile_id}")
+    def remove_spatial_pack(profile_id: str, request: Request) -> dict[str, Any]:
+        ctx.resolve_user(request)
+        manager = ctx.get_spatial_pack_manager()
+        try:
+            return manager.remove_pack(profile_id)
+        except SpatialPackNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (SpatialPackConflictError, SpatialPackUnmanagedError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/geo/regions")
     async def public_geo_regions(bbox: str, layers: str | None = None) -> dict[str, Any]:
