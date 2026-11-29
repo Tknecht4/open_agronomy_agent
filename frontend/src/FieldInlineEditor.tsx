@@ -5,6 +5,7 @@ import { boundaryImportFromUpload, type BoundaryImportSnapshot } from './boundar
 import { readableError, fieldArea } from './farmTypes'
 import {
   fieldBoundaryIssue,
+  geometryAreaM2,
   hasEditableBoundary,
   isBoundaryGeometry,
   sameFieldGeometry,
@@ -65,8 +66,6 @@ type BoundaryUploadPayload = {
   feature_collection?: { type: 'FeatureCollection'; features: UploadGeoFeature[] }
 }
 
-const ACRES_TO_M2 = 4046.8564224
-
 export function FieldInlineEditor({
   fieldId,
   initialName,
@@ -126,9 +125,9 @@ export function FieldInlineEditor({
     setLoadingRecord(true)
     setLoadError('')
     try {
-      const payload = await apiGet<{ fields?: StoredFieldRecord[] }>('/api/fields')
+      const payload = await apiGet<{ field?: StoredFieldRecord }>(`/api/fields/${encodeURIComponent(fieldId)}`)
       if (!mountedRef.current) return
-      const match = (payload.fields || []).find(item => (item.field_context_id || item.id) === fieldId)
+      const match = payload.field
       if (!match) {
         setLoadError('This field record was not found in the local workspace. Reload the farm list and try again.')
         return
@@ -306,7 +305,7 @@ export function FieldInlineEditor({
         </div>
       </div>
 
-      <p className="field-inline-intro">Update the field name or refine its boundary directly on the farm map. Saving creates a new geometry revision.</p>
+      <p className="field-inline-intro">Update the field name or refine its boundary directly on the farm map.</p>
 
       {loadError ? (
         <div role="alert" className="farm-error">
@@ -411,9 +410,9 @@ export function FieldInlineEditor({
       <div className="field-inline-summary" aria-live="polite">
         <strong>
           {draftGeometry.kind === 'polygon'
-            ? `Boundary · ${draftGeometry.points.length} corners · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
+            ? `Boundary · ${draftGeometry.points.length} corners · ${fieldArea(geometryAreaM2(draftGeometry), unit)}`
             : draftGeometry.kind === 'geojson'
-              ? `${draftGeometry.geojson.type} boundary · ${fieldArea(draftGeometry.acres * ACRES_TO_M2, unit)}`
+              ? `${draftGeometry.geojson.type} boundary · ${fieldArea(geometryAreaM2(draftGeometry), unit)}`
               : draftGeometry.kind === 'point'
                 ? `Legacy point · ${draftGeometry.point.lat.toFixed(5)}, ${draftGeometry.point.lon.toFixed(5)}`
                 : 'Boundary required'}
@@ -449,6 +448,7 @@ export function FieldInlineEditor({
       <GeometryCoordinateEditor
         geometry={draftGeometry}
         onChange={updateManualGeometry}
+        externalHistory
       />
 
       <div className="field-inline-danger">

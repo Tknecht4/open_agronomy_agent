@@ -61,7 +61,7 @@ export function MapPresentationControls({ preferences, onChange, layers, allowNe
         ) : null}
         {unavailable.length ? <details className="map-unavailable-layers"><summary>{unavailable.length} other layers</summary><ul>{unavailable.map(layer => <li key={layer.id}><span>{mapLayerLabel(layer)}</span><small>{layer.installation_status === 'integrity_failed' ? 'Source integrity failed · repair installation' : layer.installation_status === 'not_installed' ? 'Not installed' : !allowNetwork && layer.source_mode !== 'local_sqlite' ? 'Offline · connection required' : 'Source unavailable'}</small></li>)}</ul></details> : null}
         {activeSelected.length ? <label className="map-opacity">Layer shading <input type="range" min="10" max="70" value={preferences.opacity} onChange={event => onChange({ ...preferences, opacity: Number(event.target.value) })} /></label> : null}
-        <footer><span>Context, not field measurements.</span><button type="button" className="map-small-action" onClick={onRetry}>Retry sources</button></footer>
+        <footer><button type="button" className="map-small-action" onClick={onRetry}>Retry sources</button></footer>
       </> : null}
     </aside>
   </details>

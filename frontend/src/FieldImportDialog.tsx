@@ -14,6 +14,35 @@ type Receipt = { features: Array<{ feature_id: string; field_id: string; status:
 const isDefiniteNonCommitRejection = (cause: unknown): boolean =>
   cause instanceof ApiError && [400, 403, 404, 413, 422].includes(cause.status)
 
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+
+const formatAttributeValue = (value: unknown): string => {
+  if (value === null || value === undefined || value === '') return '—'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString() : '—'
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(formatAttributeValue).join(', ')
+  return Object.entries(asObject(value)).map(([k, v]) => `${k}: ${formatAttributeValue(v)}`).join('; ')
+}
+
+function CoordinateReferenceSummary({ value }: { value: unknown }) {
+  const crs = asObject(value)
+  const source = typeof crs.source_crs === 'string' ? crs.source_crs : typeof crs.crs === 'string' ? crs.crs : ''
+  const target = typeof crs.target_crs === 'string' ? crs.target_crs : ''
+  const reprojected = typeof crs.reprojected === 'boolean' ? crs.reprojected : null
+  const entries = Object.entries(crs).filter(([, item]) => item !== null && item !== undefined && item !== '')
+  if (!entries.length) return <p>Standard WGS84 latitude/longitude.</p>
+  return <dl className="readable-details">
+    {source ? <div><dt>Source CRS</dt><dd>{source}</dd></div> : null}
+    {target ? <div><dt>Saved CRS</dt><dd>{target}</dd></div> : null}
+    {reprojected !== null ? <div><dt>Reprojected</dt><dd>{reprojected ? 'Yes' : 'No'}</dd></div> : null}
+    {entries.filter(([key]) => !['source_crs', 'crs', 'target_crs', 'reprojected'].includes(key)).map(([key, item]) => (
+      <div key={key}><dt>{key.replace(/_/g, ' ')}</dt><dd>{formatAttributeValue(item)}</dd></div>
+    ))}
+  </dl>
+}
+
 export default function FieldImportDialog({ farms, initialFarm, allowNetwork, onClose, onSaved }: {
   farms: Farm[]; initialFarm: string; allowNetwork: boolean; onClose: () => void; onSaved: () => void
 }) {
@@ -94,7 +123,7 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
     {error ? <p role="alert" className="farm-error">{error}</p> : null}
     {receipt ? <div className="farm-form"><h3>Import saved</h3><p>{receipt.features.filter(item => item.status === 'created').length} fields created. {receipt.features.filter(item => item.status === 'duplicate_skipped').length} existing boundaries skipped.</p><p>Source attributes and complete boundaries were retained. Confirm crops in each field’s season details.</p><button type="button" className="primary-button" onClick={onClose}>View fields</button></div> : <div className="farm-form">
       <p>Review each feature, select the fields to save, and choose a farm. Holes and multipart boundaries stay intact. Source crop attributes remain unconfirmed.</p>
-      <label>Boundary file<input data-dialog-initial-focus type="file" accept=".geojson,.json,.gpkg,.zip" disabled={locked} onChange={event => { void upload(event.target.files?.[0]); event.target.value = '' }} /></label>
+      <label>Boundary file <small>Accepted formats: .geojson, .zip (Shapefile), .gpkg</small><input data-dialog-initial-focus type="file" accept=".geojson,.json,.gpkg,.zip" disabled={locked} onChange={event => { void upload(event.target.files?.[0]); event.target.value = '' }} /></label>
       {busy ? <p role="status">{preview ? 'Saving reviewed fields…' : 'Reading boundaries…'}</p> : null}
       {preview ? <>
         <label>Assign to farm<select value={farmId} disabled={locked} onChange={event => setFarmId(event.target.value)}><option value="">Unassigned</option>{farms.filter(item => !item.archived).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
@@ -102,12 +131,16 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
         {preview.warnings.filter(warning => !warning.includes('selected by default')).map(warning => <p key={warning}>{warning}</p>)}
         <div className="farm-table-scroll"><table className="farm-field-table"><thead><tr><th>Include</th><th>Field name</th><th>Boundary</th><th>Source attributes</th></tr></thead><tbody>{preview.features.map(item => {
           const featureIssue = parsedFeatures.issues.get(item.id)
-          return <tr key={item.id}><td><input type="checkbox" aria-label={`Import ${item.label}`} checked={Boolean(selected[item.id]) && !featureIssue} disabled={locked || item.duplicate || Boolean(featureIssue)} onChange={event => setSelected({ ...selected, [item.id]: event.target.checked })} />{item.duplicate ? <small>Duplicate</small> : featureIssue ? <small role="alert">{featureIssue}</small> : null}</td><td><input aria-label={`Name for ${item.label}`} value={names[item.id]} maxLength={160} disabled={locked || Boolean(featureIssue)} onChange={event => setNames({ ...names, [item.id]: event.target.value })} /></td><td>{item.geometry_type}<small>{fieldArea(item.acres == null ? null : item.acres * 4046.8564224)}</small></td><td><details><summary>Review attributes</summary><pre>{JSON.stringify(item.properties, null, 2)}</pre></details></td></tr>
+          const attributeEntries = Object.entries(item.properties || {}).filter(([, value]) => value !== null && value !== undefined && value !== '')
+          return <tr key={item.id}><td><input type="checkbox" aria-label={`Import ${item.label}`} checked={Boolean(selected[item.id]) && !featureIssue} disabled={locked || item.duplicate || Boolean(featureIssue)} onChange={event => setSelected({ ...selected, [item.id]: event.target.checked })} />{item.duplicate ? <small>Duplicate</small> : featureIssue ? <small role="alert">{featureIssue}</small> : null}</td><td><input aria-label={`Name for ${item.label}`} value={names[item.id]} maxLength={160} disabled={locked || Boolean(featureIssue)} onChange={event => setNames({ ...names, [item.id]: event.target.value })} /></td><td>{item.geometry_type}<small>{fieldArea(item.acres == null ? null : item.acres * 4046.8564224)}</small></td><td>{attributeEntries.length ? <details><summary>Review attributes ({attributeEntries.length})</summary><dl className="readable-details">{attributeEntries.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{formatAttributeValue(value)}</dd></div>)}</dl></details> : <small>No source attributes</small>}</td></tr>
         })}</tbody></table></div>
-        <div className="farm-map"><Suspense fallback={<p>Loading import map…</p>}><LeafletFieldMap mode="inspect" showContextLayers={false} scenarioId="boundary-import" fieldKey={preview.id} fieldLabel="Selected imports" geometry={{ kind: 'none' }} fieldCollection={fields} collectionKey={preview.id} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} /></Suspense></div>
-        <details><summary>Coordinate reference</summary><pre>{JSON.stringify(preview.coordinate_reference, null, 2)}</pre></details>
-        <button type="button" className="primary-button" disabled={busy || !fields.length || preview.features.some(item => selected[item.id] && !parsedFeatures.issues.has(item.id) && !names[item.id]?.trim())} onClick={() => void commit()}>{attempted.current ? 'Retry the same save' : `Save ${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`}</button>
-      </> : null}
+        <div className="farm-map"><Suspense fallback={<p>Loading import map…</p>}><LeafletFieldMap mode="inspect" showContextLayers={false} scrollWheelZoom={false} scenarioId="boundary-import" fieldKey={preview.id} fieldLabel="Selected imports" geometry={{ kind: 'none' }} fieldCollection={fields} collectionKey={preview.id} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} /></Suspense></div>
+        <details><summary>Coordinate reference</summary><CoordinateReferenceSummary value={preview.coordinate_reference} /></details>
+        <footer>
+          <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="primary-button" disabled={busy || !fields.length || preview.features.some(item => selected[item.id] && !parsedFeatures.issues.has(item.id) && !names[item.id]?.trim())} onClick={() => void commit()}>{attempted.current ? 'Retry the same save' : `Save ${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`}</button>
+        </footer>
+      </> : <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button></footer>}
     </div>}
   </WorkspaceDialog>
 }

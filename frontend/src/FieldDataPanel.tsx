@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { apiGet, apiPost } from './api'
 import './FieldDataPanel.css'
 
@@ -37,8 +37,6 @@ type Preview = {
   mapping_suggestion?: Partial<Mapping>
 }
 type ImportManifest = Record<string, unknown> & { import_id?: string; id?: string }
-type Provider = Record<string, unknown> & { id?: string; provider_id?: string; name?: string; label?: string }
-type Scene = Record<string, unknown>
 type QueryOperation = 'rows' | 'count' | 'mean' | 'sum' | 'unique'
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -80,21 +78,25 @@ function manifestId(manifest: ImportManifest): string {
   return asText(manifest.import_id || manifest.id)
 }
 
-function providerId(provider: Provider): string {
-  return asText(provider.provider_id || provider.id)
-}
-
-function providerAccess(provider: Provider): string {
-  return asText(provider.access || provider.access_mode || provider.authentication || provider.status).toLowerCase()
-}
-
-function needsAccount(provider: Provider): boolean {
-  return provider.account_required === true || /account|credential|authenticated/.test(providerAccess(provider))
-}
-
 function sourceSummary(value: unknown): string {
   const source = asObject(value)
   return asText(source.title || source.name || source.url || value)
+}
+
+function readableRowLocators(locators: unknown): string[] {
+  if (!Array.isArray(locators)) return []
+  return locators
+    .map((entry) => {
+      const item = asObject(entry)
+      const rowNum = item.record ?? item.row ?? item.row_number ?? item.line
+      const sheet = asText(item.sheet)
+      if (rowNum !== undefined && rowNum !== null && rowNum !== '') {
+        return sheet ? `${sheet}, row ${asText(rowNum)}` : `Row ${asText(rowNum)}`
+      }
+      const pairs = Object.entries(item).filter(([, v]) => v !== null && v !== undefined && v !== '')
+      return pairs.map(([k, v]) => `${k.replace(/_/g, ' ')} ${asText(v)}`).join(', ')
+    })
+    .filter(Boolean)
 }
 
 function TablePreview({ columns, rows, limit = PREVIEW_ROWS }: { columns: string[]; rows: Record<string, unknown>[]; limit?: number }) {
@@ -108,18 +110,10 @@ function TablePreview({ columns, rows, limit = PREVIEW_ROWS }: { columns: string
 
 export function FieldDataPanel({
   fieldContextId,
-  imageryReady = true,
-  geometryKind = 'polygon',
-  geometryKey = '',
   onAskQuestion,
-  showImagery = true,
 }: {
   fieldContextId: string
-  imageryReady?: boolean
-  geometryKind?: 'none' | 'point' | 'polygon' | 'geojson'
-  geometryKey?: string
   onAskQuestion?: (question: string) => void
-  showImagery?: boolean
 }) {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [columns, setColumns] = useState<ColumnMapping[]>([])
@@ -127,9 +121,8 @@ export function FieldDataPanel({
   const [recordKey, setRecordKey] = useState<string[]>([])
   const [source, setSource] = useState({ title: '', url: '', license: '', citation: '' })
   const [encoding, setEncoding] = useState('utf-8-sig')
-  const [reviewed, setReviewed] = useState(false)
   const [imports, setImports] = useState<ImportManifest[]>([])
-  const [importsState, setImportsState] = useState('Loading committed imports…')
+  const [importsState, setImportsState] = useState('Loading saved tables…')
   const [selectedImport, setSelectedImport] = useState('')
   const [operation, setOperation] = useState<QueryOperation>('rows')
   const [queryColumn, setQueryColumn] = useState('')
@@ -137,38 +130,8 @@ export function FieldDataPanel({
   const [queryFilterValue, setQueryFilterValue] = useState('')
   const [queryResult, setQueryResult] = useState<Record<string, unknown> | null>(null)
   const [queryState, setQueryState] = useState('')
-  const [providers, setProviders] = useState<Provider[]>([])
-  const [providerState, setProviderState] = useState('Loading imagery sources…')
-  const [networkMode, setNetworkMode] = useState('')
-  const [selectedProvider, setSelectedProvider] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [scenes, setScenes] = useState<Scene[]>([])
-  const [imageryState, setImageryState] = useState('')
-  const [busy, setBusy] = useState<'preview' | 'commit' | 'query' | 'imagery' | ''>('')
+  const [busy, setBusy] = useState<'preview' | 'commit' | 'query' | ''>('')
   const [dataError, setDataError] = useState('')
-  const imageryRequestRef = useRef(0)
-  const [pointSearchSupport, setPointSearchSupport] = useState<'checking' | 'supported' | 'unsupported' | 'error'>('checking')
-  const point = geometryKind === 'point'
-  const canSearchImagery = imageryReady && geometryKind !== 'none' && (!point || pointSearchSupport === 'supported')
-
-  useEffect(() => {
-    if (!point) return
-    let active = true
-    setPointSearchSupport('checking')
-    void apiGet<{ sampling_modes?: string[] }>(`/api/fields/${encodeURIComponent(fieldContextId)}/imagery/analytics`)
-      .then(result => { if (active) setPointSearchSupport(result.sampling_modes?.includes('point_pixel') ? 'supported' : 'unsupported') })
-      .catch(() => { if (active) setPointSearchSupport('error') })
-    return () => { active = false }
-  }, [fieldContextId, point])
-
-  useEffect(() => {
-    imageryRequestRef.current += 1
-    setScenes([])
-    setImageryState('')
-    setBusy((current) => current === 'imagery' ? '' : current)
-    return () => { imageryRequestRef.current += 1 }
-  }, [fieldContextId, geometryKey, geometryKind, imageryReady, selectedProvider, startDate, endDate])
 
   useEffect(() => {
     let active = true
@@ -178,31 +141,17 @@ export function FieldDataPanel({
     setImports([])
     setSelectedImport('')
     setQueryResult(null)
-    setScenes([])
     setDataError('')
-    setImportsState('Loading committed imports…')
-    setProviderState('Loading imagery sources…')
+    setImportsState('Loading saved tables…')
     void apiGet<{ imports: ImportManifest[] }>(`/api/fields/${encodeURIComponent(fieldContextId)}/data`)
       .then((result) => {
         if (!active) return
         const next = Array.isArray(result.imports) ? result.imports : []
         setImports(next)
         setSelectedImport(manifestId(next[0] || {}))
-        setImportsState(next.length ? `${next.length} committed import${next.length === 1 ? '' : 's'}.` : 'No committed tables for this field.')
+        setImportsState(next.length ? `${next.length} saved table${next.length === 1 ? '' : 's'}.` : 'No saved tables for this field.')
       })
-      .catch((error) => { if (active) setImportsState(`Could not load imports: ${readableError(error)}`) })
-    void apiGet<{ providers?: Provider[]; network_mode?: string } | Provider[]>('/api/imagery/providers')
-      .then((result) => {
-        if (!active) return
-        const next = Array.isArray(result) ? result : result.providers || []
-        const mode = Array.isArray(result) ? '' : asText(result.network_mode)
-        setNetworkMode(mode)
-        setProviders(next)
-        const anonymous = next.find((provider) => !needsAccount(provider))
-        setSelectedProvider(providerId(anonymous || next[0] || {}))
-        setProviderState(next.length ? mode === 'offline' ? 'Scene search is paused while network access is off.' : '' : 'No imagery sources are available.')
-      })
-      .catch((error) => { if (active) setProviderState(`Could not load imagery sources: ${readableError(error)}`) })
+      .catch((error) => { if (active) setImportsState(`Could not load tables: ${readableError(error)}`) })
     return () => { active = false }
   }, [fieldContextId])
 
@@ -211,7 +160,6 @@ export function FieldDataPanel({
     event.target.value = ''
     if (!file) return
     setPreview(null)
-    setReviewed(false)
     setDataError('')
     if (file.size > MAX_FILE_BYTES) {
       setDataError('This file exceeds the 8 MiB preview limit. Choose a smaller export.')
@@ -262,15 +210,14 @@ export function FieldDataPanel({
       if (updated.value_scope !== 'record' && updated.aggregation === 'sum') updated.aggregation = 'none'
       return updated
     }))
-    setReviewed(false)
   }
 
   const commit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!preview || !reviewed) return
+    if (!preview) return
     setDataError('')
     if (!source.title.trim()) {
-      setDataError('Enter a source title before committing this table.')
+      setDataError('Enter a source title before saving this table.')
       return
     }
     const selectedFilters = filters.filter((filter) => filter.column && filter.value !== '')
@@ -304,7 +251,6 @@ export function FieldDataPanel({
       setSelectedImport(manifestId(result.import || {}))
       setImportsState('Table committed to this field.')
       setPreview(null)
-      setReviewed(false)
     } catch (error) {
       setDataError(`Commit failed; the preview remains available: ${readableError(error)}`)
     } finally {
@@ -316,7 +262,7 @@ export function FieldDataPanel({
     event.preventDefault()
     if (!selectedImport) return
     setQueryResult(null)
-    setQueryState('Running a deterministic table query…')
+    setQueryState('Running table query…')
     setBusy('query')
     try {
       const result = await apiPost<Record<string, unknown>>(
@@ -329,7 +275,7 @@ export function FieldDataPanel({
         },
       )
       setQueryResult(result)
-      setQueryState('Query complete. Values are from the committed table.')
+      setQueryState('Query complete.')
     } catch (error) {
       setQueryState(`Query failed: ${readableError(error)}`)
     } finally {
@@ -337,42 +283,7 @@ export function FieldDataPanel({
     }
   }
 
-  const searchImagery = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!canSearchImagery || busy !== '' || !selectedProvider || !startDate || !endDate) return
-    if (endDate < startDate) {
-      setImageryState('End date must be on or after start date.')
-      return
-    }
-    setScenes([])
-    setImageryState('Searching scene metadata…')
-    setBusy('imagery')
-    const requestId = ++imageryRequestRef.current
-    try {
-      const result = await apiPost<Record<string, unknown>>(
-        `/api/fields/${encodeURIComponent(fieldContextId)}/imagery/search`,
-        { provider_id: selectedProvider, start_date: startDate, end_date: endDate, limit: 10 },
-      )
-      const found = result.scenes || result.features || result.items
-      const next = Array.isArray(found) ? found as Scene[] : []
-      if (requestId !== imageryRequestRef.current) return
-      setScenes(next)
-      const resultStatus = asText(result.status)
-      setImageryState(next.length
-        ? `${next.length} scene${next.length === 1 ? '' : 's'} found.`
-        : resultStatus === 'blocked_offline' ? 'Scene search is paused while network access is off.'
-          : resultStatus === 'not_configured' ? 'This source requires an account and project setup.'
-            : resultStatus === 'unavailable' ? 'The imagery source is unavailable right now.'
-              : asText(result.message) || 'No scenes found in this window.')
-    } catch (error) {
-      if (requestId === imageryRequestRef.current) setImageryState(`Imagery search unavailable: ${readableError(error)}`)
-    } finally {
-      if (requestId === imageryRequestRef.current) setBusy('')
-    }
-  }
-
   const selectedManifest = imports.find((item) => manifestId(item) === selectedImport)
-  const selectedProviderDetails = providers.find((item) => providerId(item) === selectedProvider)
   const selectedColumnSpecs = Array.isArray(selectedManifest?.columns) ? selectedManifest.columns.map(asObject) : []
   const mappedColumns = Array.isArray(selectedManifest?.columns)
     ? selectedManifest.columns.map((item) => asText(asObject(item).column)).filter(Boolean)
@@ -386,7 +297,7 @@ export function FieldDataPanel({
     ? queryValue.toLocaleString(undefined, { maximumSignificantDigits: 10 })
     : Array.isArray(queryValue) ? queryValue.map(asText).join(', ') : asText(queryValue)
   const querySource = queryRecord.source || selectedManifest?.source
-  const queryLocators = queryRecord.rowlocators || queryRecord.locators || queryRecord.row_locators || queryRecord.source_locators
+  const locatorLabels = readableRowLocators(queryRecord.rowlocators || queryRecord.locators || queryRecord.row_locators || queryRecord.source_locators)
   const questionFromReceipt = () => {
     const receiptOperation = asText(queryRecord.operation)
     const receiptImport = asText(queryRecord.import_id)
@@ -401,9 +312,7 @@ export function FieldDataPanel({
   }
   const receiptQuestion = questionFromReceipt()
 
-  return <details className="workspace-disclosure field-data-panel">
-    <summary>{showImagery ? 'Field tables and imagery' : 'Field tables'}</summary>
-    <p>Import a field table after reviewing its columns and source.{showImagery ? ' Scene searches return imagery metadata.' : ''}</p>
+  return <div className="field-data-panel">
     <section aria-label="Field table import">
       <h3>Import a table</h3>
       <label>Text encoding
@@ -418,23 +327,23 @@ export function FieldDataPanel({
       {dataError ? <p role="alert">{dataError}</p> : null}
       {preview ? <form onSubmit={(event) => void commit(event)}>
         <h4>Review {preview.profile.filename}</h4>
-        <p>{preview.profile.row_count} rows · {preview.profile.columns.length} columns · source hash {preview.profile.content_sha256.slice(0, 12)}</p>
+        <p>{preview.profile.row_count} rows · {preview.profile.columns.length} columns</p>
         {preview.profile.warnings?.map((warning, index) => <p className="field-data-warning" key={index}>{warning}</p>)}
         <TablePreview columns={preview.profile.columns} rows={previewTableRows} />
-        <p>Choose exact field or year values when an export includes more than this field. Only matching rows will be committed.</p>
+        <p>Choose exact field or year values when an export includes more than this field. Only matching rows will be saved.</p>
         {filters.map((filter, index) => <div className="field-data-filter" key={index}>
           <label>Filter column
-            <select value={filter.column} onChange={(event) => { setFilters((current) => current.map((item, position) => position === index ? { ...item, column: event.target.value } : item)); setReviewed(false) }}>
+            <select value={filter.column} onChange={(event) => setFilters((current) => current.map((item, position) => position === index ? { ...item, column: event.target.value } : item))}>
               <option value="">Choose column</option>{preview.profile.columns.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <label>Exact value <input value={filter.value} onChange={(event) => { setFilters((current) => current.map((item, position) => position === index ? { ...item, value: event.target.value } : item)); setReviewed(false) }} /></label>
-          <button type="button" onClick={() => { setFilters((current) => current.filter((_, position) => position !== index)); setReviewed(false) }}>Remove filter</button>
+          <label>Exact value <input value={filter.value} onChange={(event) => setFilters((current) => current.map((item, position) => position === index ? { ...item, value: event.target.value } : item))} /></label>
+          <button type="button" onClick={() => setFilters((current) => current.filter((_, position) => position !== index))}>Remove filter</button>
         </div>)}
-        <button type="button" onClick={() => { setFilters((current) => [...current, { column: '', value: '' }]); setReviewed(false) }}>Add exact-value filter</button>
+        <button type="button" onClick={() => setFilters((current) => [...current, { column: '', value: '' }])}>Add exact-value filter</button>
         <fieldset><legend>Record identity columns</legend>
           <p>Select columns that identify a row, such as a sample ID or date.</p>
-          <div className="field-data-checks">{preview.profile.columns.map((name) => <label key={name}><input type="checkbox" checked={recordKey.includes(name)} onChange={(event) => { setRecordKey((current) => event.target.checked ? [...current, name] : current.filter((item) => item !== name)); setReviewed(false) }} />{name}</label>)}</div>
+          <div className="field-data-checks">{preview.profile.columns.map((name) => <label key={name}><input type="checkbox" checked={recordKey.includes(name)} onChange={(event) => setRecordKey((current) => event.target.checked ? [...current, name] : current.filter((item) => item !== name))} />{name}</label>)}</div>
         </fieldset>
         <div className="field-data-table-scroll"><table className="field-data-mapping">
           <caption>Review each column; aggregation starts at none.</caption>
@@ -450,28 +359,26 @@ export function FieldDataPanel({
           </tr>)}</tbody>
         </table></div>
         <div className="field-data-source">
-          <label>Source title <input required value={source.title} onChange={(event) => { setSource({ ...source, title: event.target.value }); setReviewed(false) }} /></label>
-          <label>Source URL (optional) <input type="url" value={source.url} onChange={(event) => { setSource({ ...source, url: event.target.value }); setReviewed(false) }} /></label>
-          <label>License (if known) <input value={source.license} onChange={(event) => { setSource({ ...source, license: event.target.value }); setReviewed(false) }} /></label>
-          <label>Citation (optional) <input value={source.citation} onChange={(event) => { setSource({ ...source, citation: event.target.value }); setReviewed(false) }} /></label>
+          <label>Source title <input required value={source.title} onChange={(event) => setSource({ ...source, title: event.target.value })} /></label>
+          <label>Source URL (optional) <input type="url" value={source.url} onChange={(event) => setSource({ ...source, url: event.target.value })} /></label>
+          <label>License (if known) <input value={source.license} onChange={(event) => setSource({ ...source, license: event.target.value })} /></label>
+          <label>Citation (optional) <input value={source.citation} onChange={(event) => setSource({ ...source, citation: event.target.value })} /></label>
         </div>
-        <small>Source details are supplied by you; importing does not verify ownership or reuse rights.</small>
-        <label className="field-data-review"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />I reviewed the field filters, value scope, aggregation, and source.</label>
-        <button type="submit" disabled={busy !== '' || !reviewed || !source.title.trim()}>{busy === 'commit' ? 'Committing…' : 'Commit reviewed table'}</button>
+        <button type="submit" disabled={busy !== '' || !source.title.trim()}>{busy === 'commit' ? 'Saving…' : 'Commit reviewed table'}</button>
       </form> : null}
     </section>
     <section aria-label="Committed field tables">
-      <h3>Committed tables</h3>
+      <h3>Saved tables</h3>
       <p role="status">{importsState}</p>
       {imports.length ? <ul className="field-data-imports">{imports.map((item) => <li key={manifestId(item)}>
         <strong>{sourceSummary(item.source) || asText(item.filename) || manifestId(item)}</strong>
-        <span>{asText(item.row_count)} rows · {asText(item.filename)} · source hash {asText(item.source_sha256).slice(0, 12)}</span>
+        <span>{asText(item.row_count)} rows · {asText(item.filename)}</span>
       </li>)}</ul> : null}
       {imports.length ? <form onSubmit={(event) => void runQuery(event)}>
         <label>Table <select value={selectedImport} onChange={(event) => { setSelectedImport(event.target.value); setQueryColumn(''); setQueryFilterColumn(''); setQueryFilterValue(''); setQueryResult(null) }}>{imports.map((item) => <option key={manifestId(item)} value={manifestId(item)}>{sourceSummary(item.source) || asText(item.filename) || manifestId(item)}</option>)}</select></label>
         <label>Query <select value={operation} onChange={(event) => { setOperation(event.target.value as QueryOperation); setQueryColumn(''); setQueryResult(null) }}><option value="rows">Rows</option><option value="count">Count</option><option value="mean">Mean</option><option value="sum">Sum</option><option value="unique">Unique</option></select></label>
         {operation !== 'count' ? <label>Column {operation === 'rows' ? '(optional)' : ''}<select value={queryColumn} onChange={(event) => setQueryColumn(event.target.value)}><option value="">{operation === 'rows' ? 'All columns' : 'Choose column'}</option>{mappedColumns.filter((name) => operation === 'rows' || selectedColumnSpecs.find((item) => item.column === name)?.aggregation === operation).map((name) => <option key={name} value={name}>{name}</option>)}</select></label> : null}
-        <div className="field-data-filter"><label>Exact filter column (optional) <select value={queryFilterColumn} onChange={(event) => { setQueryFilterColumn(event.target.value); setQueryFilterValue('') }}><option value="">All committed rows</option>{mappedColumns.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <div className="field-data-filter"><label>Exact filter column (optional) <select value={queryFilterColumn} onChange={(event) => { setQueryFilterColumn(event.target.value); setQueryFilterValue('') }}><option value="">All saved rows</option>{mappedColumns.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
           {queryFilterColumn ? <label>Exact filter value <input value={queryFilterValue} onChange={(event) => setQueryFilterValue(event.target.value)} /></label> : null}</div>
         <button type="submit" disabled={busy !== '' || !selectedImport || (operation !== 'rows' && operation !== 'count' && !queryColumn) || Boolean(queryFilterColumn && !queryFilterValue)}>{busy === 'query' ? 'Querying…' : 'Run table query'}</button>
       </form> : null}
@@ -482,45 +389,12 @@ export function FieldDataPanel({
         {queryTableRows.length ? <TablePreview columns={Object.keys(queryTableRows[0])} rows={queryTableRows} limit={25} /> : null}
         <p>Selected rows: {asText(queryRecord.selected_row_count ?? 'unknown')}{queryRecord.truncated ? ' · output truncated' : ''}{queryRecord.unit ? ` · ${asText(queryRecord.unit)}` : ''}{queryRecord.value_scope ? ` · ${asText(queryRecord.value_scope).replace(/_/g, ' ')} value` : ''}</p>
         {querySource ? <p><strong>Source:</strong> {sourceSummary(querySource)}</p> : null}
-        {queryLocators ? <details><summary>Source row provenance</summary><p><strong>Row locators:</strong> {JSON.stringify(queryLocators)}</p></details> : null}
+        {locatorLabels.length ? <details><summary>Source rows ({locatorLabels.length})</summary><p>{locatorLabels.slice(0, 25).join(' · ')}{locatorLabels.length > 25 ? ` · +${locatorLabels.length - 25} more` : ''}</p></details> : null}
         <p>Missing: {asText(queryRecord.missing_count ?? queryRecord.missing ?? 'unknown')} · Nonnumeric: {asText(queryRecord.invalid_count ?? queryRecord.nonnumeric_count ?? 'unknown')}</p>
         {onAskQuestion && receiptQuestion && !Object.keys(asObject(queryRecord.filters)).length ? <button type="button" onClick={() => onAskQuestion(receiptQuestion)}>Ask about this result</button> : null}
-        {Object.keys(asObject(queryRecord.filters)).length ? <p>Filtered results remain in this query panel; conversational queries currently use the full committed selection.</p> : null}
       </div> : null}
     </section>
-    <section hidden={!showImagery} aria-label="Field imagery scenes">
-      <h3>Imagery scenes</h3>
-      {!imageryReady || geometryKind === 'none' ? <p>Save the current location or boundary before searching imagery. Unknown geometry stays unavailable.</p> : null}
-      {point ? <p>Search scenes at the saved location. This is independent of the analysis radius; scene cloud cover does not describe the sampled pixel.</p> : null}
-      {point && pointSearchSupport !== 'supported' ? <p role="status">{pointSearchSupport === 'checking' ? 'Checking point scene-search support…' : pointSearchSupport === 'error' ? 'Point scene-search support could not be checked.' : 'Point scene search is not supported by this runtime.'}</p> : null}
-      <p role="status">{providerState}</p>
-      {providers.length ? <form onSubmit={(event) => void searchImagery(event)}>
-        <label>Imagery source <select value={selectedProvider} onChange={(event) => setSelectedProvider(event.target.value)}>{providers.map((provider) => <option key={providerId(provider)} value={providerId(provider)}>{asText(provider.label || provider.name || providerId(provider))}{needsAccount(provider) ? ' · account required' : ' · public access'}</option>)}</select></label>
-        {selectedProviderDetails ? <div className="field-data-provider-details">
-          <p>{needsAccount(selectedProviderDetails) ? 'Account and project setup required.' : 'Public scene discovery.'}{networkMode === 'offline' ? ' Network access is off.' : ''}</p>
-          <p>Source: {asText(selectedProviderDetails.source) || 'unknown'}</p>
-          <p>Rights: {asText(selectedProviderDetails.rights) || 'check provider terms'}</p>
-          <p>Available: {Array.isArray(selectedProviderDetails.capabilities) && selectedProviderDetails.capabilities.length
-            ? selectedProviderDetails.capabilities.map((item) => asText(item).replace(/_/g, ' ')).join(', ')
-            : 'source setup required'}</p>
-          <p>{asText(selectedProviderDetails.limitations)}</p>
-        </div> : null}
-        <div className="field-data-dates"><label>Start date <input type="date" required value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label><label>End date <input type="date" required value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label></div>
-        <button type="submit" disabled={!canSearchImagery || busy !== '' || !selectedProvider || !startDate || !endDate}>{busy === 'imagery' ? 'Searching…' : 'Search scenes'}</button>
-      </form> : null}
-      {imageryState ? <p role="status">{imageryState}</p> : null}
-      {canSearchImagery && scenes.length ? <ul className="field-data-scenes">{scenes.map((scene, index) => {
-        const properties = asObject(scene.properties)
-        const cloud = scene.scene_cloud_percent ?? scene.cloud_cover ?? properties['eo:cloud_cover']
-        return <li key={asText(scene.id) || index}>
-          <strong>{asText(scene.title || scene.id || `Scene ${index + 1}`)}</strong>
-          <span>Acquired: {asText(scene.acquired_at || scene.datetime || properties.datetime || scene.date) || 'unknown'}</span>
-          <span>Scene cloud: {cloud === undefined || cloud === null ? 'unknown' : `${asText(cloud)}%`} · {point ? 'sample' : 'field'} cloud: unknown</span>
-          {scene.license ? <span>License: {asText(scene.license)}</span> : null}
-        </li>
-      })}</ul> : null}
-    </section>
-  </details>
+  </div>
 }
 
 export default FieldDataPanel

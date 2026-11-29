@@ -36,9 +36,9 @@ const readScope = () => {
   }
 }
 
-export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddField, onEditField: _onEditField, onAsk, onGeneralQuestion, onFieldsImported, onFieldsChanged, onManageDataPacks }: {
+export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddField, onAsk, onGeneralQuestion, onFieldsImported, onFieldsChanged, onManageDataPacks }: {
   mode: 'farms' | 'records'; allowNetwork: boolean; refreshKey: string
-  onAddField: (farmId: string | null) => void; onEditField?: (fieldId: string) => void
+  onAddField: (farmId: string | null) => void
   onAsk: (fieldId: string, question?: string, season?: number, imageryJobId?: string) => void; onGeneralQuestion: () => void
   onFieldsImported: () => void; onFieldsChanged?: () => void; onManageDataPacks?: () => void
 }) {
@@ -449,6 +449,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
                 onGeometryChange={editingField ? pushEditGeometry : () => {}} onStatusChange={editingField ? setEditStatus : () => {}}
                 onFinishBoundary={editingField ? () => setEditMode('edit') : undefined}
                 hideCancelAction={editingField}
+                hideUndoRedoActions={editingField}
                 onUndo={editingField ? undoEditGeometry : undefined}
                 onRedo={editingField ? redoEditGeometry : undefined}
                 canUndo={editingField ? canUndoEdit : false}
@@ -482,7 +483,10 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
         <label>Farm name<input data-dialog-initial-focus value={farmName} onChange={event => setFarmName(event.target.value)} maxLength={160} required /></label>
         {editFarm ? <label><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />Archive farm (move its fields first)</label> : null}
         {error ? <p role="alert">{error}</p> : null}
-        <button type="submit" className="primary-button" disabled={saving || !farmName.trim()}>{saving ? 'Saving…' : editFarm ? 'Save farm' : 'Create farm'}</button>
+        <footer>
+          <button type="button" disabled={saving} onClick={() => setNewFarm(false)}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={saving || !farmName.trim()}>{saving ? 'Saving…' : editFarm ? 'Save farm' : 'Create farm'}</button>
+        </footer>
       </form>
     </WorkspaceDialog> : null}
   </section>

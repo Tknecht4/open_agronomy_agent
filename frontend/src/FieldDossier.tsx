@@ -8,12 +8,14 @@ import { displayDate } from './fieldLabels'
 import { FieldSourceSummary, sourceStateLabel as stateLabel } from './FieldSourceSummary'
 import { FieldBoundaryTechnicalDetails, FieldRegionalRecord } from './FieldTechnicalDetails'
 
-const OfflineTerrainContextPanel = lazy(() => import('./OfflineTerrainContextPanel'), 'Terrain context')
 const FieldDataPanel = lazy(() => import('./FieldDataPanel'), 'Field tables')
 const FieldImageryWorkspace = lazy(() => import('./FieldImageryWorkspace'), 'Imagery')
 const FarmRecords = lazy(() => import('./FarmRecords'), 'Field records')
-const tabs = [['overview', 'Overview'], ['imagery', 'Imagery'], ['soil', 'Soil & terrain'], ['records', 'Records'], ['tables', 'Data tables']] as const
+const tabs = [['overview', 'Overview'], ['imagery', 'Imagery'], ['soil', 'Soil'], ['records', 'Records'], ['tables', 'Data tables']] as const
 const isActiveContextJob = (status: string) => status === 'queued' || status === 'running'
+
+type LocationSuggestion = { id: string; country: string; province: string; confirmable?: boolean }
+type LocationSuggestionsPayload = { status?: string; candidates?: LocationSuggestion[] }
 
 
 export default function FieldDossier({ field, summaryError, fieldId, season, tab, farms, allowNetwork, unit, onTab, onChanged, onEdit, onAsk, onShowImage }: {
@@ -31,7 +33,44 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
   const [enrichment, setEnrichment] = useState('')
   const [requestingEnrichment, setRequestingEnrichment] = useState(false)
   const [jobId, setJobId] = useState('')
+  const [locationSuggestion, setLocationSuggestion] = useState<{ id: string; country: string; province: string } | null>(null)
+  const [confirmingLocation, setConfirmingLocation] = useState(false)
   const latestJob = field?.latest_context_job
+  const locationConfirmed = Boolean(field?.location_confirmation || (field?.country && field?.confirmed_facts?.province_state))
+  useEffect(() => {
+    if (!field || field.geometry.kind === 'none' || locationConfirmed) {
+      setLocationSuggestion(null)
+      return
+    }
+    let active = true
+    apiGet<LocationSuggestionsPayload>(`/api/fields/${encodeURIComponent(fieldId)}/location-suggestions`)
+      .then(result => {
+        if (!active) return
+        const candidate = result?.status === 'suggested' && Array.isArray(result.candidates)
+          ? result.candidates.find(item => item && item.confirmable && typeof item.id === 'string' && typeof item.province === 'string' && typeof item.country === 'string')
+          : null
+        setLocationSuggestion(candidate ? { id: candidate.id, country: candidate.country, province: candidate.province } : null)
+      })
+      .catch(() => { if (active) setLocationSuggestion(null) })
+    return () => { active = false }
+  }, [fieldId, field?.geometry.kind, field?.geometry_revision_id, field?.updated_at, locationConfirmed])
+  const confirmLocation = async () => {
+    if (!field || !locationSuggestion || confirmingLocation) return
+    setConfirmingLocation(true)
+    setError('')
+    try {
+      await apiPost(`/api/fields/${encodeURIComponent(fieldId)}/confirm-location`, {
+        suggestion_id: locationSuggestion.id,
+        expected_updated_at: field.updated_at,
+      })
+      setLocationSuggestion(null)
+      onChanged()
+    } catch (cause) {
+      setError(readableError(cause))
+    } finally {
+      setConfirmingLocation(false)
+    }
+  }
   useEffect(() => {
     if (latestJob && isActiveContextJob(latestJob.status)) {
       setJobId(latestJob.id)
@@ -111,6 +150,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
         </dl>
         {field.mapped_location?.message ? <p className="farm-network-note" role="status">{field.mapped_location.message}</p> : null}
         <div className="field-fact-actions">
+          {locationSuggestion ? <button type="button" className="primary-button" disabled={busy || confirmingLocation} onClick={() => void confirmLocation()}>{confirmingLocation ? 'Confirming…' : `Confirm ${locationSuggestion.province}, ${locationSuggestion.country}`}</button> : null}
           <button type="button" onClick={() => { const saved = field.seasons.find(item => item.season === season); setCrops(saved?.crops?.length ? saved.crops : [{ crop: saved?.crop || '', cultivar: saved?.cultivar || null }]); setCropSystem(saved?.crop_system || 'single'); setPlanting(saved?.planted_at || ''); setHarvest(saved?.harvested_at || ''); setSeasonOpen(true) }}>{field.crop ? 'Edit season' : 'Confirm crop & season'}</button>
           {field.geometry.kind === 'none' || field.geometry.kind === 'point' ? <button type="button" onClick={onEdit}>Add boundary</button> : null}
           {field.mapped_location?.status === 'conflict' ? <button type="button" onClick={onEdit}>Review boundary</button> : null}
@@ -120,8 +160,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
           {Object.entries(field.source_status).map(([source, result]) => <li key={source}><span>{({ weather: 'Weather', soil: 'Mapped soil', crop_cover: 'Crop cover', imagery: 'Imagery' })[source] || source}</span><span>{stateLabel(result.refresh_status || result.availability)}</span></li>)}
         </ul>
         <details className="field-source-details"><summary>Sources &amp; boundary details</summary>
-          {allowNetwork ? <p className="farm-network-note">Refreshing shares the field location with the selected public providers.</p> : null}
-          <div className="field-source-summaries">{Object.entries(field.source_status).map(([source, result]) => <FieldSourceSummary key={source} source={source} result={result} />)}</div>
+          <div className="field-source-summaries">{Object.entries(field.source_status).filter(([source]) => source !== 'soil').map(([source, result]) => <FieldSourceSummary key={source} source={source} result={result} />)}</div>
           <FieldBoundaryTechnicalDetails field={field} />
         </details>
       </> : null}
@@ -133,13 +172,12 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
             <h2>Mapped soil</h2>
             <button type="button" disabled={requestingEnrichment || Boolean(jobId) || field.geometry.kind === 'none'} onClick={() => void refreshContext(['soil'])}>Refresh mapped soil</button>
           </div>
-          <p>{field.geometry.kind === 'none' ? 'Add a field boundary to check mapped soil.' : allowNetwork ? 'Refresh may share the field location with a public soil data provider.' : 'Offline · using saved data and installed sources.'}</p>
+          {field.geometry.kind === 'none' ? <p>Add a field boundary to check mapped soil.</p> : !allowNetwork ? <p className="farm-network-note">Offline · using saved data and installed sources.</p> : null}
           <FieldSourceSummary source="soil" result={field.source_status.soil || { availability: 'not_requested', freshness: 'unknown' }} />
-          <OfflineTerrainContextPanel key={`${field.geometry_revision_id}:${field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''}`} id={fieldId} m="account_workspace" k={field.geometry.kind} area={field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''} />
-          <details className="field-source-details"><summary>Technical regional record</summary><FieldRegionalRecord publicContext={field.public_context} /></details>
+          <details className="field-source-details"><summary>Regional soil record</summary><FieldRegionalRecord publicContext={field.public_context} /></details>
         </> : null}
         {tab === 'records' ? <FarmRecords key={`${fieldId}:${season}`} fieldId={fieldId} fields={[field]} season={season} onChanged={onChanged} /> : null}
-        {tab === 'tables' ? <FieldDataPanel fieldContextId={fieldId} geometryKey={field.geometry_revision_id} geometryKind={field.geometry.kind} imageryReady={false} showImagery={false} onAskQuestion={onAsk} /> : null}
+        {tab === 'tables' ? <FieldDataPanel fieldContextId={fieldId} onAskQuestion={onAsk} /> : null}
       </Suspense>
     </>}
     {seasonOpen && field ? <WorkspaceDialog title={`Confirm ${season} season`} busy={busy} onClose={() => { if (!busy) setSeasonOpen(false) }}><form className="farm-form" onSubmit={event => { event.preventDefault(); void saveSeason() }}>{crops.map((item, index) => <fieldset key={index}><legend>Crop {index + 1}</legend><label>Crop<input data-dialog-initial-focus={index === 0 ? true : undefined} aria-label={`Crop ${index + 1}`} value={item.crop} maxLength={120} onChange={event => setCrops(rows => rows.map((row, at) => at === index ? { ...row, crop: event.target.value } : row))} /></label><label>Cultivar (optional)<input aria-label={`Cultivar ${index + 1}`} value={item.cultivar || ''} maxLength={120} onChange={event => setCrops(rows => rows.map((row, at) => at === index ? { ...row, cultivar: event.target.value } : row))} /></label>{crops.length > 1 ? <button type="button" onClick={() => setCrops(rows => rows.filter((_, at) => at !== index))}>Remove crop {index + 1}</button> : null}</fieldset>)}<button type="button" disabled={crops.length >= 12} onClick={() => { setCrops(rows => [...rows, { crop: '', cultivar: null }]); if (cropSystem === 'single') setCropSystem('unknown') }}>Add another crop</button>{crops.length > 1 ? <label>How do the crops share this field?<select value={cropSystem} onChange={event => setCropSystem(event.target.value as CropSystem)}><option value="unknown">Choose when known</option><option value="intercrop">Intercrop / mixture grown together</option><option value="sequence">Grown in sequence</option><option value="separate_areas">Separate parts of the field</option></select></label> : null}<h3>Season dates</h3><label>Planted (optional)<input type="date" value={planting} onChange={event => setPlanting(event.target.value)} /></label><label>Harvested (optional)<input type="date" min={planting || undefined} value={harvest} onChange={event => setHarvest(event.target.value)} /></label>{error ? <p role="alert">{error}</p> : null}<button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save season'}</button></form></WorkspaceDialog> : null}

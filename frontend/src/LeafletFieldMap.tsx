@@ -19,6 +19,7 @@ import {
 import {
   boundaryPoints,
   editableBoundaryRings,
+  estimateCompleteBoundaryAcres,
   estimatePolygonAcres,
   fieldGeometryGeoJson,
   fieldGeometryIssue,
@@ -74,6 +75,8 @@ type LeafletFieldMapProps = {
   onFinishBoundary?: () => void
   onCancelDrawing?: () => void
   hideCancelAction?: boolean
+  hideUndoRedoActions?: boolean
+  scrollWheelZoom?: boolean
   onUndo?: () => void
   onRedo?: () => void
   canUndo?: boolean
@@ -118,6 +121,17 @@ const toLatLng = (point: FieldPoint): L.LatLngTuple => [point.lat, point.lon]
 
 const pointLabel = (point: FieldPoint) => `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`
 
+const applyMarkerAccessibility = (marker: L.Marker, label: string) => {
+  const apply = () => {
+    const element = marker.getElement?.()
+    if (!element) return
+    element.setAttribute('aria-label', label)
+    element.setAttribute('role', 'button')
+  }
+  marker.on('add', apply)
+  apply()
+}
+
 export function LeafletFieldMap({
   mode,
   scenarioId,
@@ -131,6 +145,8 @@ export function LeafletFieldMap({
   onFinishBoundary,
   onCancelDrawing,
   hideCancelAction = false,
+  hideUndoRedoActions = false,
+  scrollWheelZoom = true,
   onUndo,
   onRedo,
   canUndo = false,
@@ -307,6 +323,7 @@ export function LeafletFieldMap({
     const map = L.map(containerRef.current, {
       zoomControl: false,
       attributionControl: true,
+      scrollWheelZoom,
     }).setView(view.center, view.zoom)
     ensureMapPanes(map)
     L.control.zoom({ position: 'bottomright' }).addTo(map)
@@ -586,16 +603,19 @@ export function LeafletFieldMap({
       const fieldTooltip = document.createElement('span')
       fieldTooltip.textContent = fieldLabel || 'Field point'
       if (mode === 'point') {
+        const pinLabel = 'Field location pin'
         const pinMarker = L.marker(toLatLng(geometry.point), {
           ...editPane,
           draggable: true,
+          title: pinLabel,
           icon: L.divIcon({
             className: 'field-vertex-icon is-first',
-            html: '<span></span>',
+            html: '<span aria-hidden="true"></span>',
             iconSize: [20, 20],
             iconAnchor: [10, 10],
           }),
         })
+        applyMarkerAccessibility(pinMarker, pinLabel)
         pinMarker.bindTooltip(fieldTooltip, { permanent: false })
         pinMarker.addTo(layer)
         pinMarker.on('dragend', () => {
@@ -630,7 +650,7 @@ export function LeafletFieldMap({
     if (geometry.kind === 'geojson') {
       const hasHoles = rings.some(ring => ring.isHole)
       const isMultipart = geometry.geojson.type === 'MultiPolygon'
-      const areaLabel = `${geometry.acres.toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · ${isMultipart ? 'multipart boundary' : hasHoles ? 'boundary with holes' : 'boundary estimate'}`
+      const areaLabel = `${estimateCompleteBoundaryAcres(geometry.geojson).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · ${isMultipart ? 'multipart boundary' : hasHoles ? 'boundary with holes' : 'boundary estimate'}`
       geoJsonPreviewLayer = L.layerGroup().addTo(layer)
       const geoLayer = L.geoJSON(geometry.geojson as GeoJSON.Geometry, {
         ...fieldsPane,
@@ -671,16 +691,19 @@ export function LeafletFieldMap({
     if (mode === 'boundary' && geometry.kind === 'polygon') {
       geometry.points.forEach((point, index) => {
         const isClosableFirst = index === 0 && geometry.points.length >= 3 && !drawingFinishedRef.current
+        const cornerLabel = isClosableFirst ? 'Boundary corner 1 (click to close boundary)' : `Boundary corner ${index + 1}`
         const marker = L.marker(toLatLng(point), {
           ...editPane,
           draggable: false,
+          title: cornerLabel,
           icon: L.divIcon({
             className: isClosableFirst ? 'field-vertex-icon is-first' : 'field-vertex-icon',
-            html: '<span></span>',
+            html: '<span aria-hidden="true"></span>',
             iconSize: [20, 20],
             iconAnchor: [10, 10],
           }),
         })
+        applyMarkerAccessibility(marker, cornerLabel)
         if (isClosableFirst) {
           marker.bindTooltip('Click to close boundary', { direction: 'top' })
           marker.on('click', (event?: L.LeafletMouseEvent) => {
@@ -759,16 +782,19 @@ export function LeafletFieldMap({
           lat: (point.lat + nextPoint.lat) / 2,
           lon: (point.lon + nextPoint.lon) / 2,
         }
+        const midpointLabel = `Add corner between corner ${index + 1} and corner ${((index + 1) % ring.points.length) + 1}`
         const midMarker = L.marker(toLatLng(midpoint), {
           ...editPane,
           draggable: true,
+          title: midpointLabel,
           icon: L.divIcon({
             className: 'field-midpoint-icon',
-            html: '<span></span>',
+            html: '<span aria-hidden="true"></span>',
             iconSize: [18, 18],
             iconAnchor: [9, 9],
           }),
         })
+        applyMarkerAccessibility(midMarker, midpointLabel)
         let draggedMidpoint = false
         midMarker.bindTooltip('Drag or click to add corner', { direction: 'top' })
         midMarker.on('dragstart', () => {
@@ -825,16 +851,19 @@ export function LeafletFieldMap({
     // 3. Render corner vertex handles on top.
     rings.forEach(ring => {
       ring.points.forEach((point, index) => {
+        const vertexLabel = `${ring.isHole ? 'Hole corner' : 'Boundary corner'} ${index + 1} (drag to move, right-click or Shift-click to remove)`
         const marker = L.marker(toLatLng(point), {
           ...editPane,
           draggable: true,
+          title: vertexLabel,
           icon: L.divIcon({
             className: ring.isHole ? 'field-vertex-icon is-hole' : 'field-vertex-icon',
-            html: '<span></span>',
+            html: '<span aria-hidden="true"></span>',
             iconSize: [20, 20],
             iconAnchor: [10, 10],
           }),
         })
+        applyMarkerAccessibility(marker, vertexLabel)
         marker.addTo(layer)
         marker.on('drag', () => {
           const nextLatLng = marker.getLatLng()
@@ -1050,11 +1079,11 @@ export function LeafletFieldMap({
                   : 'Drag corners to reshape · drag midpoints or click an edge to add · right-click or Shift-click a corner to delete.'}
           {mode === 'boundary' && !drawingFinished ? (
             <span className="leaflet-drawing-actions">
-              <button type="button" aria-label="Undo corner" onClick={undoLastVertex} disabled={geometry.kind !== 'polygon' || geometry.points.length === 0}>Undo</button>
+              {!hideUndoRedoActions ? <button type="button" aria-label="Undo corner" onClick={undoLastVertex} disabled={geometry.kind !== 'polygon' || geometry.points.length === 0}>Undo</button> : null}
               <button type="button" aria-label="Finish boundary" onClick={finishBoundary} disabled={geometry.kind !== 'polygon' || geometry.points.length < 3}>Finish</button>
             </span>
           ) : null}
-          {mode === 'edit' && (onUndo || onRedo) ? (
+          {!hideUndoRedoActions && mode === 'edit' && (onUndo || onRedo) ? (
             <span className="leaflet-drawing-actions">
               {onUndo ? <button type="button" aria-label="Undo boundary edit" onClick={onUndo} disabled={!canUndo}>Undo</button> : null}
               {onRedo ? <button type="button" aria-label="Redo boundary edit" onClick={onRedo} disabled={!canRedo}>Redo</button> : null}

@@ -8,8 +8,18 @@ const decimalCoordinate = (raw: string): number | null => {
   return Number.isFinite(value) ? value : null
 }
 
-/** Keyboard path to the same draft boundary geometry used by the map, with bounded undo. */
-export function GeometryCoordinateEditor({ geometry, onChange }: { geometry: FieldGeometry; onChange: (value: FieldGeometry) => void }) {
+/** Keyboard path to the same draft boundary geometry used by the map, with optional standalone undo. */
+export function GeometryCoordinateEditor({
+  geometry,
+  onChange,
+  externalHistory = false,
+  inWizard = false,
+}: {
+  geometry: FieldGeometry
+  onChange: (value: FieldGeometry) => void
+  externalHistory?: boolean
+  inWizard?: boolean
+}) {
   const [part, setPart] = useState(0), [ring, setRing] = useState(0), [vertex, setVertex] = useState(0)
   const [lat, setLat] = useState(''), [lon, setLon] = useState(''), [error, setError] = useState('')
   const history = useRef<FieldGeometry[]>([structuredClone(geometry)]), position = useRef(0), replay = useRef(false)
@@ -21,12 +31,13 @@ export function GeometryCoordinateEditor({ geometry, onChange }: { geometry: Fie
   const selected = points[Math.min(vertex, Math.max(0, points.length - 1))]
   useEffect(() => { setLat(selected ? String(selected.lat) : ''); setLon(selected ? String(selected.lon) : '') }, [selected?.lat, selected?.lon, vertex, safePart, safeRing])
   useEffect(() => {
+    if (externalHistory) return
     if (replay.current) { replay.current = false; return }
     if (JSON.stringify(history.current[position.current]) !== JSON.stringify(geometry)) {
       history.current = [...history.current.slice(0,position.current + 1), structuredClone(geometry)].slice(-50)
       position.current = history.current.length - 1; refresh(v => v + 1)
     }
-  }, [geometry])
+  }, [geometry, externalHistory])
   const restore = (delta: number) => { position.current += delta; replay.current = true; onChange(structuredClone(history.current[position.current])); refresh(v => v + 1) }
   const apply = (action: 'replace' | 'add' | 'remove') => {
     try {
@@ -51,7 +62,7 @@ export function GeometryCoordinateEditor({ geometry, onChange }: { geometry: Fie
     } catch(cause) { setError((cause as Error).message) }
   }
   return <details className="geometry-coordinate-editor"><summary>Edit coordinates with keyboard</summary>
-    <p>Edits update the map boundary draft. Review it, then save or cancel. Coordinates use WGS84 latitude and longitude.</p>
+    <p>Edits update the map boundary draft. {inWizard ? 'Review it, then continue.' : 'Review it, then save or cancel.'} Coordinates use WGS84 latitude and longitude.</p>
     {geometry.kind === 'point' ? <p role="status">Legacy point location ({geometry.point.lat.toFixed(5)}, {geometry.point.lon.toFixed(5)}). Add at least three boundary vertices below, or draw/import a boundary on the map.</p> : null}
     <div className="geometry-coordinate-controls">
       {polygons ? <><label>Polygon<select value={safePart} onChange={e => {setPart(Number(e.target.value));setRing(0);setVertex(0)}}>{polygons.map((_,i)=><option key={i} value={i}>Part {i+1}</option>)}</select></label><label>Ring<select value={safeRing} onChange={e=>{setRing(Number(e.target.value));setVertex(0)}}>{polygons[safePart]?.map((_,i)=><option key={i} value={i}>{i ? `Hole ${i}` : 'Outer boundary'}</option>)}</select></label></> : null}
@@ -60,7 +71,7 @@ export function GeometryCoordinateEditor({ geometry, onChange }: { geometry: Fie
       {points.length ? <button type="button" onClick={()=>apply('replace')}>Update vertex</button> : null}
       <button type="button" onClick={()=>apply('add')}>{points.length ? 'Add vertex after' : 'Add vertex'}</button>
       <button type="button" disabled={!points.length} onClick={()=>apply('remove')}>Remove vertex</button>
-      <button type="button" disabled={position.current === 0} onClick={()=>restore(-1)}>Undo coordinate edit</button><button type="button" disabled={position.current >= history.current.length-1} onClick={()=>restore(1)}>Redo coordinate edit</button>
+      {!externalHistory ? <><button type="button" disabled={position.current === 0} onClick={()=>restore(-1)}>Undo coordinate edit</button><button type="button" disabled={position.current >= history.current.length-1} onClick={()=>restore(1)}>Redo coordinate edit</button></> : null}
     </div>{error ? <p role="alert">{error}</p> : null}
   </details>
 }

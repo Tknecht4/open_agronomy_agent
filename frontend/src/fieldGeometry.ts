@@ -17,24 +17,53 @@ export const validFieldPoint = (point: FieldPoint): boolean =>
   Number.isFinite(point.lat) && Number.isFinite(point.lon) &&
   point.lat >= -90 && point.lat <= 90 && point.lon >= -180 && point.lon <= 180
 
-export const estimatePolygonAcres = (points: FieldPoint[]): number => {
+const WGS84_A = 6_378_137.0
+const WGS84_F = 1 / 298.257223563
+const WGS84_E2 = 2 * WGS84_F - WGS84_F * WGS84_F
+const WGS84_E = Math.sqrt(WGS84_E2)
+const ACRES_PER_M2 = 1 / 4046.8564224
+const INV_SQRT3 = 1 / Math.sqrt(3)
+
+const authalicFactor = (latRad: number): number => {
+  const sinLat = Math.sin(latRad)
+  const eSin = WGS84_E * sinLat
+  return (1 - WGS84_E2) * (sinLat / (1 - eSin * eSin) - (1 / (2 * WGS84_E)) * Math.log((1 - eSin) / (1 + eSin)))
+}
+
+/** Ellipsoidal WGS84 polygon area in square metres (matches pyproj Geod WGS84). */
+export const estimatePolygonAreaM2 = (points: FieldPoint[]): number => {
   if (points.length < 3 || points.some((point) => !validFieldPoint(point))) {
     return 0
   }
-  const meanLat = points.reduce((sum, point) => sum + point.lat, 0) / points.length
-  const metersPerDegreeLat = 111_320
-  const metersPerDegreeLon = Math.cos((meanLat * Math.PI) / 180) * 111_320
-  const projected = points.map((point) => ({
-    x: point.lon * metersPerDegreeLon,
-    y: point.lat * metersPerDegreeLat,
-  }))
-  const squareMeters = Math.abs(
-    projected.reduce((sum, point, index) => {
-      const next = projected[(index + 1) % projected.length]
-      return sum + point.x * next.y - next.x * point.y
-    }, 0) / 2,
-  )
-  return squareMeters / 4046.8564224
+  const toRad = Math.PI / 180
+  let total = 0
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index]
+    const next = points[(index + 1) % points.length]
+    const dLon = (next.lon - current.lon) * toRad
+    if (dLon === 0) continue
+    const lat1 = current.lat * toRad
+    const lat2 = next.lat * toRad
+    const mid = 0.5 * (lat1 + lat2)
+    const half = 0.5 * (lat2 - lat1) * INV_SQRT3
+    total += dLon * 0.5 * (authalicFactor(mid - half) + authalicFactor(mid + half))
+  }
+  return Math.abs(total) * (WGS84_A * WGS84_A) * 0.5
+}
+
+export const estimatePolygonAcres = (points: FieldPoint[]): number =>
+  estimatePolygonAreaM2(points) * ACRES_PER_M2
+
+export const geometryAreaM2 = (geometry: FieldGeometry): number | null => {
+  if (geometry.kind === 'polygon') {
+    const m2 = estimatePolygonAreaM2(geometry.points)
+    return m2 > 0 ? m2 : null
+  }
+  if (geometry.kind === 'geojson') {
+    const acres = estimateCompleteBoundaryAcres(geometry.geojson)
+    return acres > 0 ? acres * 4046.8564224 : null
+  }
+  return null
 }
 
 const orientation = (a: FieldPoint, b: FieldPoint, c: FieldPoint): number =>

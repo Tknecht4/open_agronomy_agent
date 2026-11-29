@@ -5,7 +5,6 @@ import RecordEntryDialog from './RecordEntryDialog'
 import { RecordDetails, recordLabel, type SavedRecord } from './RecordDetails'
 import type { FarmField } from './farmTypes'
 
-vi.mock('./FieldRecordTransfer', () => ({ FieldRecordTransfer: () => null }))
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 const originalId = '550e8400-e29b-41d4-a716-446655440000'
 const savedId = '550e8400-e29b-41d4-a716-446655440001'
@@ -40,6 +39,10 @@ describe('record reading and intake', () => {
     render(<FarmRecords fields={[{ id: 'west', name: 'West' }, { id: 'east', name: 'East' }] as FarmField[]} season={2026} />)
     fireEvent.click(screen.getByRole('button', { name: 'Add record' }))
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Choose a field' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add record' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Field' }), { target: { value: 'east' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add record' })
@@ -460,10 +463,11 @@ describe('record reading and intake', () => {
     ['field_kit', 'Field kit'], ['lab_report', 'Lab report'],
     ['imported_lab_report', 'Imported lab report'], ['user_transcribed_lab_report', 'Transcribed from a lab report'],
     [undefined, 'Source not recorded'],
-  ])('describes measurement source %s without inventing provenance', (source, label) => {
+  ])('describes measurement source %s without inventing provenance or dumping raw JSON', (source, label) => {
     const event = { ...record, payload: { ...record.payload, measurement: { ...(record.payload.measurement as object), source_quality: source } } }
-    render(<RecordDetails event={event} season={2026} />)
-    expect(screen.getByText(`${label}; values have not been independently verified.`)).toBeInTheDocument()
+    const { container } = render(<RecordDetails event={event} season={2026} />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(container.querySelector('pre')).toBeNull()
   })
 
   it('formats machine-generated captions without rewriting grower prose or immutable records', () => {

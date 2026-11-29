@@ -50,21 +50,22 @@ const sampleField = (): FieldSummary => ({
 })
 
 describe('FieldTechnicalDetails', () => {
-  it('renders readable boundary, import, and revision facts without raw JSON', () => {
+  it('renders readable boundary, import, and revision facts without raw JSON or hashes', () => {
     const { container } = render(<FieldBoundaryTechnicalDetails field={sampleField()} />)
     expect(container.querySelector('pre')).toBeNull()
     expect(screen.getByText('Saskatchewan, CA')).toBeVisible()
     expect(screen.getByText('north-quarter.geojson')).toBeVisible()
     expect(screen.getByText(/EPSG:4326/)).toBeVisible()
-    expect(screen.getByText('bbbbbbbbbbbb')).toBeVisible()
+    expect(screen.getByText('Current boundary')).toBeVisible()
+    expect(screen.queryByText('bbbbbbbbbbbb')).not.toBeInTheDocument()
   })
 
-  it('renders readable regional context matches without raw JSON', () => {
+  it('renders readable regional context matches without raw JSON or jargon', () => {
     const field = sampleField()
     const { container } = render(<FieldRegionalRecord publicContext={field.public_context} />)
     expect(container.querySelector('pre')).toBeNull()
     expect(screen.getByText('Weyburn Loam')).toBeVisible()
     expect(screen.getByText(/Drainage: Well drained/)).toBeVisible()
-    expect(screen.getByText('Regional screening context only.')).toBeVisible()
+    expect(screen.queryByText('Evidence role')).not.toBeInTheDocument()
   })
 })

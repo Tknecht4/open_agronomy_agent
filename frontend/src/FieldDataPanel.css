@@ -1,14 +1,10 @@
 .field-data-panel {
-  margin-top: 10px;
+  display: grid;
+  gap: 16px;
 }
 
-.field-data-panel > p,
-.field-data-panel > section {
-  margin: 12px;
-}
-
-.field-data-panel section {
-  padding-top: 10px;
+.field-data-panel > section + section {
+  padding-top: 14px;
   border-top: 1px solid #d8e1d3;
 }
 
@@ -83,7 +79,6 @@
 }
 
 .field-data-checks,
-.field-data-dates,
 .field-data-source,
 .field-data-filter {
   display: grid;
@@ -91,8 +86,7 @@
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
 }
 
-.field-data-panel .field-data-checks label,
-.field-data-panel .field-data-review {
+.field-data-panel .field-data-checks label {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -127,18 +121,4 @@
   display: block;
   color: #526258;
   font-size: 12px;
-}
-
-.field-data-scenes {
-  display: grid;
-  gap: 8px;
-  padding-left: 18px;
-}
-
-.field-data-provider-details p {
-  margin: 5px 0;
-}
-
-.field-data-scenes li span {
-  display: block;
 }

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { apiGet } from './api'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { readableError, type FarmField } from './farmTypes'
-import { FieldRecordTransfer } from './FieldRecordTransfer'
 import { displayDate, readableLabel } from './fieldLabels'
 import { RecordDetails, RecordMeasurement, recordLabel, unknownRecordTime, type SavedRecord } from './RecordDetails'
 import RecordEntryDialog, { hasUnconfirmedRecordDraft } from './RecordEntryDialog'
@@ -80,10 +79,12 @@ export default function FarmRecords({ fields = [], fieldId, farmId, season, onOp
       <span>{offset + 1}–{offset + records.events.length} of {records.total}</span>
       {records.next_offset != null ? <button type="button" onClick={() => setOffset(records.next_offset!)}>Next records</button> : null}
     </nav> : null}
-    {fieldId ? <FieldRecordTransfer fieldContextId={fieldId} onImported={saved} /> : null}
     {choosingField ? <WorkspaceDialog title="Choose a field" onClose={() => setChoosingField(false)}><form className="farm-form" onSubmit={event => { event.preventDefault(); if (chosenField) { setChoosingField(false); setEntry({ fieldId: chosenField }) } }}>
       <label>Field<select data-dialog-initial-focus required value={chosenField} onChange={event => setChosenField(event.target.value)}><option value="">Choose a field</option>{fields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}</select></label>
-      <button className="primary-button" type="submit" disabled={!chosenField}>Continue</button>
+      <footer>
+        <button type="button" onClick={() => setChoosingField(false)}>Cancel</button>
+        <button className="primary-button" type="submit" disabled={!chosenField}>Continue</button>
+      </footer>
     </form></WorkspaceDialog> : null}
     {entry ? <RecordEntryDialog key={`${entry.fieldId}:${season}:${entry.record?.id || 'new'}`} fieldId={entry.fieldId} fieldName={fields.find(field => field.id === entry.fieldId)?.name} season={season} initialRecord={entry.record} recoveryOnly={Boolean(entry.record?.corrected_by)} onSaved={saved} onClose={() => setEntry(null)} /> : null}
   </section>

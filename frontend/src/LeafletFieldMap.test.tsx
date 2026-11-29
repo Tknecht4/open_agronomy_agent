@@ -401,6 +401,8 @@ describe('field map interactions', () => {
     expect(midpointMarkers).toHaveLength(6)
     expect(vertexMarkers.every(marker => marker.options.draggable)).toBe(true)
     expect(midpointMarkers.every(marker => marker.options.draggable)).toBe(true)
+    expect(vertexMarkers.every(marker => typeof marker.options.title === 'string' && marker.options.title.length > 0)).toBe(true)
+    expect(midpointMarkers.every(marker => typeof marker.options.title === 'string' && marker.options.title.includes('Add corner'))).toBe(true)
     expect(vertexMarkers[0].options.icon.options).toMatchObject({ iconSize: [20, 20], iconAnchor: [10, 10] })
     expect(midpointMarkers[0].options.icon.options).toMatchObject({ iconSize: [18, 18], iconAnchor: [9, 9] })
     act(() => vertexMarkers[0].drag())
@@ -475,6 +477,31 @@ describe('field map interactions', () => {
     fireEvent.keyDown(screen.getByRole('application'), { key: 'z', ctrlKey: true, shiftKey: true })
     expect(onUndo).toHaveBeenCalledTimes(2)
     expect(onRedo).toHaveBeenCalledTimes(2)
+  })
+
+  it('hides duplicate bottom-bar undo/redo buttons when hideUndoRedoActions is true while keeping keyboard shortcuts', () => {
+    const onUndo = vi.fn()
+    const onRedo = vi.fn()
+    render(
+      <LeafletFieldMap
+        {...props}
+        mode="edit"
+        geometry={polygon}
+        onGeometryChange={vi.fn()}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        canUndo
+        canRedo
+        hideUndoRedoActions
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Undo boundary edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Redo boundary edit' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Context, not field measurements.')).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(onUndo).toHaveBeenCalledTimes(1)
+    expect(onRedo).toHaveBeenCalledTimes(1)
   })
 
   it('shows Install map data packs shortcut for uninstalled layers and refreshes on MAP_CATALOG_CHANGED_EVENT', async () => {

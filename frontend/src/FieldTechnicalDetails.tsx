@@ -38,7 +38,7 @@ export function FieldBoundaryTechnicalDetails({ field }: { field: FieldSummary }
           <div>
             <dt>Location confirmation</dt>
             <dd>
-              {readableLabel(asText(confirmation.status) || 'recorded')}
+              {readableLabel(asText(confirmation.status) || 'confirmed')}
               {asText(confirmation.confirmed_at) ? ` · ${displayDate(asText(confirmation.confirmed_at))}` : ''}
               {asText(confirmation.note) ? <small>{asText(confirmation.note)}</small> : null}
             </dd>
@@ -51,27 +51,25 @@ export function FieldBoundaryTechnicalDetails({ field }: { field: FieldSummary }
             <dd>
               <strong>{asText(importReceipt?.filename) || asText(boundaryImport.filename) || 'Imported boundary'}</strong>
               {asText(selectedFeature?.label) ? ` · ${asText(selectedFeature?.label)}` : ''}
-              {asText(crs?.source_crs) ? ` · CRS ${asText(crs?.source_crs)}` : ''}
-              {asText(boundaryImport.validity) ? ` · ${readableLabel(asText(boundaryImport.validity))}` : ''}
+              {asText(crs?.source_crs) ? ` · ${asText(crs?.source_crs)}` : ''}
             </dd>
           </div>
         ) : null}
 
         <div>
-          <dt>Geometry revisions</dt>
+          <dt>Boundary history</dt>
           <dd>
             {revisions.length ? (
               <ul className="field-revision-list">
                 {revisions.slice(0, 5).map((rev, index) => (
                   <li key={rev.id}>
-                    <span>{index === 0 ? 'Current' : 'Earlier'}</span>
+                    <span>{index === 0 ? 'Current boundary' : 'Earlier boundary'}</span>
                     <span>{displayDate(rev.created_at, true)}</span>
-                    <code>{rev.geometry_sha256.slice(0, 12)}</code>
                   </li>
                 ))}
-                {revisions.length > 5 ? <li>+{revisions.length - 5} earlier revision{revisions.length - 5 === 1 ? '' : 's'}</li> : null}
+                {revisions.length > 5 ? <li>+{revisions.length - 5} earlier update{revisions.length - 5 === 1 ? '' : 's'}</li> : null}
               </ul>
-            ) : 'No saved boundary revisions'}
+            ) : 'No saved boundary updates'}
           </dd>
         </div>
       </dl>
@@ -91,29 +89,24 @@ export function FieldRegionalRecord({ publicContext }: { publicContext: FieldSum
   const layerStatuses = Array.isArray(regional?.official_layer_status)
     ? regional.official_layer_status.map(asRecord).filter((item): item is UnknownRecord => Boolean(item))
     : []
-  const disclaimer = asText(regional?.disclaimer)
 
   return (
     <div className="field-technical-details">
-      <dl className="field-technical-list">
-        <div>
-          <dt>Evidence role</dt>
-          <dd>{readableLabel(publicContext?.role || 'regional_prior')} · {readableLabel(publicContext?.freshness || 'unknown')}</dd>
-        </div>
-        {lineage && asText(lineage.fetched_at) ? (
+      {lineage && asText(lineage.fetched_at) ? (
+        <dl className="field-technical-list">
           <div>
             <dt>Last checked</dt>
             <dd>{displayDate(asText(lineage.fetched_at), true)}</dd>
           </div>
-        ) : null}
-      </dl>
+        </dl>
+      ) : null}
 
       {intersections.length ? (
         <ul className="field-regional-matches">
           {intersections.slice(0, 6).map((item, idx) => (
             <li key={`${asText(item.layer_id)}-${asText(item.code)}-${idx}`}>
               <strong>{asText(item.name) || asText(item.code) || 'Regional match'}</strong>
-              <span>{[asText(item.system), asText(item.code), asText(item.source_scale_label) || asText(item.source_scale_range)].filter(Boolean).join(' · ')}</span>
+              <span>{[asText(item.system), asText(item.source_scale_label) || asText(item.source_scale_range)].filter(Boolean).join(' · ')}</span>
               {asText(item.soil_summary) ? <small>{asText(item.soil_summary)}</small> : null}
               {asText(item.drainage_class) || asText(item.capability_class) ? (
                 <small>{[asText(item.drainage_class) ? `Drainage: ${asText(item.drainage_class)}` : '', asText(item.capability_class) ? `Capability: ${asText(item.capability_class)}` : ''].filter(Boolean).join(' · ')}</small>
@@ -126,7 +119,7 @@ export function FieldRegionalRecord({ publicContext }: { publicContext: FieldSum
           {candidates.slice(0, 6).map((item, idx) => (
             <li key={`${asText(item.system)}-${asText(item.code)}-${idx}`}>
               <strong>{asText(item.name) || asText(item.code)}</strong>
-              <span>{[asText(item.system), asText(item.code)].filter(Boolean).join(' · ')}</span>
+              <span>{asText(item.system)}</span>
             </li>
           ))}
         </ul>
@@ -143,8 +136,6 @@ export function FieldRegionalRecord({ publicContext }: { publicContext: FieldSum
           ))}
         </div>
       ) : null}
-
-      {disclaimer ? <small className="field-technical-note">{disclaimer}</small> : null}
     </div>
   )
 }

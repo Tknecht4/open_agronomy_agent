@@ -20,8 +20,8 @@ const samplePolygon = {
 }
 
 vi.mock('./LeafletFieldMap', () => ({
-  LeafletFieldMap: ({ geometry, mode, onGeometryChange }: { geometry: { kind: string; point?: { lon: number }; points?: Array<{ lat: number; lon: number }> }; mode: string; onGeometryChange: (value: unknown) => void }) =>
-    <div data-testid="mock-map" data-mode={mode} data-kind={geometry.kind} data-lon={geometry.kind === 'point' ? geometry.point?.lon : geometry.points?.[0]?.lon} data-points={geometry.kind === 'polygon' ? geometry.points?.length : 0}>
+  LeafletFieldMap: ({ geometry, mode, scrollWheelZoom, hideUndoRedoActions, onGeometryChange }: { geometry: { kind: string; point?: { lon: number }; points?: Array<{ lat: number; lon: number }> }; mode: string; scrollWheelZoom?: boolean; hideUndoRedoActions?: boolean; onGeometryChange: (value: unknown) => void }) =>
+    <div data-testid="mock-map" data-mode={mode} data-kind={geometry.kind} data-scroll-wheel={String(scrollWheelZoom)} data-hide-undo={String(hideUndoRedoActions)} data-lon={geometry.kind === 'point' ? geometry.point?.lon : geometry.points?.[0]?.lon} data-points={geometry.kind === 'polygon' ? geometry.points?.length : 0}>
       <button type="button" disabled={mode === 'inspect'} onClick={() => onGeometryChange(samplePolygon)}>Draw map boundary</button>
       <button type="button" disabled={mode !== 'boundary'} onClick={() => {
         const nextPoints = [...(geometry.kind === 'polygon' && geometry.points ? geometry.points : []), { lat: 53.3 + ((geometry.points?.length || 0) * 0.01), lon: -113.6 }]
@@ -54,9 +54,17 @@ describe('new field setup', () => {
   it('starts in boundary draw mode without pin or data-only options and requires a valid boundary', async () => {
     openWizard()
     moveToLocation()
-    expect(await screen.findByTestId('mock-map')).toHaveAttribute('data-mode', 'boundary')
+    const map = await screen.findByTestId('mock-map')
+    expect(map).toHaveAttribute('data-mode', 'boundary')
+    expect(map).toHaveAttribute('data-scroll-wheel', 'false')
+    expect(map).toHaveAttribute('data-hide-undo', 'true')
     expect(screen.queryByRole('button', { name: /Place a pin/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /No location yet/i })).not.toBeInTheDocument()
+    // Single unified Undo/Redo in wizard Step 2 (no competing coordinate undo/redo buttons)
+    fireEvent.click(screen.getByText('Edit coordinates with keyboard'))
+    expect(screen.getByText(/Review it, then continue/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /undo/i })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /redo/i })).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Draw map boundary' }))
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()

@@ -108,4 +108,15 @@ describe('field geometry validity', () => {
     history = redoGeometryHistory(history)
     expect(currentGeometryHistory(history)).toEqual(movedPoly)
   })
+
+  it('computes WGS84 ellipsoidal geodesic area matching backend pyproj Geod', () => {
+    const edmontonParcel = [
+      { lat: 53.5, lon: -113.6 },
+      { lat: 53.5, lon: -113.588 },
+      { lat: 53.5071, lon: -113.588 },
+      { lat: 53.5071, lon: -113.6 },
+    ]
+    // pyproj.Geod(ellps="WGS84") gives 155.4763 ac (planar approx gave 155.1742 ac).
+    expect(estimatePolygonAcres(edmontonParcel)).toBeCloseTo(155.4763, 3)
+  })
 })

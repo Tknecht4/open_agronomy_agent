@@ -42,4 +42,20 @@ describe('keyboard geometry editing',()=>{
       points: [{ lat: 53.31, lon: -113.61 }],
     })
   })
+
+  it('hides duplicate internal undo/redo buttons when externalHistory is true and adjusts wizard copy', () => {
+    const onChange = () => {}
+    render(
+      <GeometryCoordinateEditor
+        geometry={{ kind: 'none' }}
+        onChange={onChange}
+        externalHistory
+        inWizard
+      />,
+    )
+    fireEvent.click(screen.getByText('Edit coordinates with keyboard'))
+    expect(screen.getByText(/Review it, then continue/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo coordinate edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Redo coordinate edit' })).not.toBeInTheDocument()
+  })
 })

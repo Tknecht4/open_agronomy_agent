@@ -4,7 +4,7 @@ import { importedFieldGeometry } from './FieldSetupDialog'
 import { FieldImageryAnalyticsPanel, type ImageryJob } from './FieldImageryAnalyticsPanel'
 import type { FieldSummary } from './farmTypes'
 import { readableError } from './farmTypes'
-import { displayDate } from './fieldLabels'
+import { displayDate, imagerySourceLabel } from './fieldLabels'
 import type { ImageryOverlay, ShowFieldImage } from './ImageryMapPreview'
 import { sourceStateLabel } from './FieldSourceSummary'
 
@@ -317,6 +317,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
   const result = series?.current_geometry ? series.result : undefined
   const rows = result?.scenes || []
   const locked = submitting || Boolean(seriesId)
+  const checkingSetup = setup === null && !setupError
   const seriesStatus = result?.status
   const exclusions = result?.exclusions
   const coverageLimit = result?.minimum_usable_fraction != null ? pct(result.minimum_usable_fraction) : ''
@@ -338,7 +339,9 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
           {seriesId ? <button type="button" className="imagery-cancel" onClick={() => void apiPost<Series>(`/api/imagery-jobs/${encodeURIComponent(seriesId)}/cancel`, {})
             .then(job => { setSeries(job); setRanges(previous => previous.map(item => item.id === job.id ? job : item)); setHistoryVersion(version => version + 1) })
             .catch(cause => setError(readableError(cause)))}>Cancel analysis</button> : null}
-        </> : <button type="submit" className="primary-button" disabled={setup?.status !== 'ready' || !allowNetwork || multipart || field.geometry.kind === 'none' || field.geometry.kind === 'point'}>Analyze</button>}
+        </> : checkingSetup ? (
+          <span role="status" className="farm-network-note">Loading imagery…</span>
+        ) : <button type="submit" className="primary-button" disabled={setup?.status !== 'ready' || !allowNetwork || multipart || field.geometry.kind === 'none' || field.geometry.kind === 'point'}>Analyze</button>}
         {ranges.length > 1 ? <label className="imagery-range-picker"><span>Recent analyses</span><select disabled={locked} value={series?.id || ''} onChange={event => {
           const job = ranges.find(range => range.id === event.target.value)
           if (!job) return
@@ -387,7 +390,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
           if (row) pick(row)
           else { setSelected(null); clearImage() }
         }}><option value="">Choose an acquisition</option>{rows.map(scene => <option key={scene.scene_id} value={scene.scene_id}>
-          {acquired(scene)} · {sensor(scene)} · {scene.scene_id.match(/T\d{2}[A-Z]{3}/)?.[0] || scene.scene_id}
+          {acquired(scene)} · {sensor(scene)}
         </option>)}</select></label>
       </> : null}
     </div> : null}
@@ -413,7 +416,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
       <h3>Image history</h3>
       <div className="farm-scene-list">{history.map(job => <button type="button" key={job.id} aria-pressed={retained?.id === job.id}
         onClick={() => { clearImage(); setRetained(job); setSelected(null); setRecordStatus('') }}>
-        <strong>{displayDate(job.result?.source?.acquired_at || job.request.start_date)}</strong>
+        <strong>{displayDate(job.result?.source?.acquired_at || job.request.start_date)} · {imagerySourceLabel(job.request.provider_id)}</strong>
         <span>{job.status === 'completed' ? job.result?.status === 'empty_valid_area' ? 'No usable pixels' : 'Ready' : sourceStateLabel(job.status)} · {job.current_geometry ? 'Current boundary' : 'Historical boundary'}</span>
       </button>)}</div>
     </section> : null}
@@ -425,7 +428,7 @@ export default function FieldImageryWorkspace({ field, allowNetwork, onAsk, onSh
       {recordStatus ? <p role="status">{recordStatus}</p> : null}
       {!retained.current_geometry ? <p role="status">Analysis for a historical boundary</p> : null}
       <FieldImageryAnalyticsPanel key={retained.id} fieldContextId={field.id} geometry={importedFieldGeometry(retained.geometry)}
-        geometryKey={retained.geometry_revision_id} imageryReady={retained.current_geometry} embedded
+        geometryKey={retained.geometry_revision_id} imageryReady={retained.current_geometry} allowNetwork={allowNetwork}
         onShowImage={retained.current_geometry ? onShowImage : undefined} retainedJobId={retained.id}
         onJobChanged={() => setHistoryVersion(version => version + 1)} selection={{
           providerId: retained.request.provider_id, sceneId: retained.request.scene_id || '', startDate: retained.request.start_date,

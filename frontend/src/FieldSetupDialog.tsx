@@ -11,6 +11,7 @@ import {
   estimatePolygonAcres,
   fieldBoundaryIssue,
   fieldGeometryIssue,
+  geometryAreaM2,
   hasEditableBoundary,
   isBoundaryGeometry,
   pushGeometryHistory,
@@ -24,6 +25,7 @@ import {
 } from './fieldGeometry'
 import { ApiError, apiUpload } from './api'
 import type { Farm } from './farmTypes'
+import './FarmWorkspace.css'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then(module => ({ default: module.LeafletFieldMap })), 'Field map')
 export type NewFieldDraft = {
@@ -71,7 +73,7 @@ export const importedFieldGeometry = (value: BoundaryResponse['geometry']): Fiel
 const isDefiniteNonCommitRejection = (cause: unknown): boolean =>
   cause instanceof ApiError && [400, 403, 404, 413, 422].includes(cause.status)
 
-export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion: _previousRegion, farms, initialFarmId }: {
+export function FieldSetupDialog({ onClose, onSave, allowNetwork, farms, initialFarmId }: {
   onClose: () => void; onSave: (draft: NewFieldDraft) => Promise<void>; allowNetwork: boolean;
   previousRegion?: { region: string; jurisdiction: string };
   farms?: Farm[];
@@ -224,7 +226,7 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
     }
     setStep(step + 1)
   }
-  return <WorkspaceDialog title="Add a field" onClose={requestClose} busy={busy} wide>
+  return <WorkspaceDialog title="Add a field" className="field-setup-dialog" onClose={requestClose} busy={busy} wide>
     <ol className="setup-steps" aria-label="Field setup progress">
       {['Name & crop', 'Boundary', 'Review'].map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined} className={step === index ? 'active' : step > index ? 'complete' : ''}>
         <span>{step > index ? <Check size={14} /> : index + 1}</span>{label}
@@ -233,8 +235,10 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
       {error ? <p role="alert" className="inline-error">{error}</p> : null}
       {confirmDiscard ? <div className="setup-discard-confirm" role="alertdialog" aria-label="Discard field draft?">
         <p>Discard this field draft? Your entries and unsaved boundary will be lost.</p>
-        <button type="button" autoFocus onClick={() => setConfirmDiscard(false)}>Keep editing</button>
-        <button type="button" onClick={onClose}>Discard draft</button>
+        <div className="setup-discard-actions">
+          <button type="button" autoFocus onClick={() => setConfirmDiscard(false)}>Keep editing</button>
+          <button type="button" onClick={onClose}>Discard draft</button>
+        </div>
       </div> : null}
       {step === 0 ? <div className="setup-details">
         <div><span className="eyebrow">New field</span><h3>Field details</h3><p>Start with a name and crop, then draw or import the field boundary.</p></div>
@@ -260,13 +264,13 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
           <button type="button" disabled={busy || !canUndo} onClick={undoGeometry}><Undo2 size={16} /> Undo</button>
           <button type="button" disabled={busy || !canRedo} onClick={redoGeometry}><Redo2 size={16} /> Redo</button>
         </div>
-        <div className="setup-map"><Suspense fallback={<p>Loading map…</p>}><LeafletFieldMap fieldKey="new-field-wizard" viewportKey="new-field-wizard" showContextLayers={false} mode={busy ? 'inspect' : mode} scenarioId="new-field" fieldLabel={name || 'New field'} geometry={geometry}
+        <div className="setup-map"><Suspense fallback={<p>Loading map…</p>}><LeafletFieldMap fieldKey="new-field-wizard" viewportKey="new-field-wizard" showContextLayers={false} scrollWheelZoom={false} mode={busy ? 'inspect' : mode} scenarioId="new-field" fieldLabel={name || 'New field'} geometry={geometry}
           regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={setManualGeometry} onStatusChange={setStatus} allowNetwork={allowNetwork}
-          onFinishBoundary={() => setMode('edit')} hideCancelAction
+          onFinishBoundary={() => setMode('edit')} hideCancelAction hideUndoRedoActions
           onUndo={undoGeometry} onRedo={redoGeometry} canUndo={canUndo} canRedo={canRedo}
           onCancelDrawing={() => { setManualGeometry({ kind: 'none' }); setMode('boundary') }} /></Suspense></div>
         <p role="status" className="setup-map-status">{status}</p>
-        <GeometryCoordinateEditor geometry={geometry} onChange={setManualGeometry} />
+        <GeometryCoordinateEditor geometry={geometry} onChange={setManualGeometry} externalHistory inWizard />
         {upload?.feature_summaries && upload.feature_summaries.length > 1 ? <label>Field in this file<select value={selectedFeature} onChange={event => { try { chooseFeature(upload, event.target.value); setError('') } catch (cause) { setError((cause as Error).message) } }}>{upload.feature_summaries.map(feature => <option key={feature.id} value={feature.id}>{feature.label}</option>)}</select></label> : null}
         {uploadNote ? <p className="prefill-note">{uploadNote}</p> : null}
         {upload?.warnings?.map(warning => <p key={warning} className="prefill-note">{warning}</p>)}
@@ -276,7 +280,7 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
           {activeFarms.length ? <div><dt>Farm</dt><dd>{activeFarms.find(item => item.id === farmId)?.name || 'Unassigned'}</dd></div> : null}
           <div><dt>Crop for {season}</dt><dd>{crop || 'Not specified'}</dd></div>
           <div><dt>Boundary</dt><dd>{geometry.kind === 'polygon' ? `${geometry.points.length} boundary corners` : geometry.kind === 'geojson' ? `${geometry.geojson.type} · complete imported boundary` : 'Boundary required'}</dd></div>
-          {hasPolygon ? <div><dt>Area</dt><dd>{Math.round(geometry.acres).toLocaleString()} acres</dd></div> : null}</dl>
+          {hasPolygon ? <div><dt>Area</dt><dd>{Math.round((geometryAreaM2(geometry) ?? 0) / 4046.8564224).toLocaleString()} acres</dd></div> : null}</dl>
         {uploadNote ? <p className="prefill-note">{uploadNote}</p> : null}
       </div> : null}
     </div>
