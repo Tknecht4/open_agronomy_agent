@@ -69,7 +69,7 @@ describe('FormattedAnswer', () => {
 
     fireEvent.click(screen.getByText('Context used'))
     expect(screen.getByText(/These map and public-source values/)).toBeVisible()
-    fireEvent.click(screen.getByRole('link', { name: 'View sources and freshness' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View sources and freshness' }))
     expect(onReviewEvidence).toHaveBeenCalledOnce()
   })
 })

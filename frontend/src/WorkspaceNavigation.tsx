@@ -3,7 +3,7 @@ import { BookOpen, Database, Menu, MessageSquareText, Sprout } from 'lucide-reac
 import type { FieldAnswerCapability } from './fieldRuntimeAvailability'
 import { WorkspaceDialog } from './WorkspaceDialog'
 
-export type WorkspacePage = 'farms' | 'records' | 'analyze' | 'evidence' | 'sources' | 'privacy' | 'about'
+export type WorkspacePage = 'farms' | 'records' | 'analyze' | 'sources' | 'privacy' | 'about'
 
 export function WorkspaceNavigation({ page, onNavigate, answerCapability, mobile }: {
   page: WorkspacePage
@@ -29,7 +29,6 @@ export function WorkspaceNavigation({ page, onNavigate, answerCapability, mobile
     <div className="workspace-navigation-divider" />
     <nav className="workspace-navigation" aria-label="Review">
       <button type="button" aria-current={page === 'sources' ? 'page' : undefined} onClick={() => choose('sources')}><Database size={18} aria-hidden="true" />Data management</button>
-      <button type="button" aria-current={page === 'evidence' ? 'page' : undefined} onClick={() => choose('evidence')}><BookOpen size={18} aria-hidden="true" />Evidence</button>
     </nav>
     <footer className="workspace-navigation-footer">
       <div className={`workspace-runtime-state ${answerCapability.state}`}><span className="runtime-state-dot" aria-hidden="true" /><span>{answerCapability.badge}</span></div>

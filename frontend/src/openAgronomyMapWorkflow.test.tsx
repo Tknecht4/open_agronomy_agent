@@ -822,13 +822,34 @@ describe('Open Agronomy map upload workflow', () => {
     expect(within(navigation).getByRole('button', { name: 'Questions' })).toHaveAttribute('aria-current', 'page')
     const review = screen.getByRole('navigation', { name: 'Review' })
     const reviewButtons = within(review).getAllByRole('button')
-    expect(reviewButtons.map(button => button.textContent)).toEqual(['Data management', 'Evidence'])
+    expect(reviewButtons.map(button => button.textContent)).toEqual(['Data management'])
+    expect(within(review).queryByRole('button', { name: 'Evidence' })).not.toBeInTheDocument()
     const information = screen.getByRole('navigation', { name: 'Information' })
     expect(within(information).getByRole('button', { name: 'Privacy' })).toBeVisible()
     expect(within(information).getByRole('button', { name: 'About' })).toBeVisible()
-    fireEvent.click(within(review).getByRole('button', { name: 'Evidence' }))
-    expect(await screen.findByRole('heading', { name: 'Behind the answer' })).toBeInTheDocument()
-    expect(within(review).getByRole('button', { name: 'Evidence' })).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(within(review).getByRole('button', { name: 'Data management' }))
+    expect(await screen.findByRole('heading', { name: 'Data management' })).toBeInTheDocument()
+    expect(within(review).getByRole('button', { name: 'Data management' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('redirects legacy #evidence links into Questions and omits temporary-point actions', async () => {
+    window.location.hash = '#evidence'
+    installFetchMock()
+    render(<OpenAgronomyApp />)
+
+    expect(await screen.findByRole('heading', { name: 'Questions' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Questions' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('button', { name: 'Use a temporary point' })).not.toBeInTheDocument()
+  })
+
+  it('opens Data management directly on the Map data packs tab from #sources?tab=packs', async () => {
+    window.location.hash = '#sources?tab=packs'
+    installFetchMock()
+    render(<OpenAgronomyApp />)
+
+    expect(await screen.findByRole('heading', { name: 'Data management' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Map data packs' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: 'Map data packs' })).toBeVisible()
   })
 
   it('opens Farms from an old Benchmarks bookmark without requesting benchmark data', async () => {
@@ -1119,7 +1140,7 @@ describe('Open Agronomy map upload workflow', () => {
     )
     fireEvent.click(within(answerText.closest('article') as HTMLElement).getByRole('button', { name: /Sources & checks/i }))
     expect(screen.getByRole('dialog', { name: 'Sources & checks' })).toBeInTheDocument()
-    expect(screen.getByText('Crop stress')).toHaveAttribute('title', 'fertility_diagnostic')
+    expect(await screen.findByText('Crop stress')).toHaveAttribute('title', 'fertility_diagnostic')
     expect(screen.getByText('Moderate')).toHaveAttribute('title', 'medium')
     expect(screen.getAllByText('6 retrieved').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('1 linked').length).toBeGreaterThanOrEqual(1)
@@ -2589,47 +2610,26 @@ describe('production answer origin and publicity wording', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sources & checks/ }))
     expect(screen.getAllByText('1 retrieved').length).toBeGreaterThan(0)
     expect(screen.getByText('Provincial guidance retrieved')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('Technical receipt & export', { selector: 'summary' }))
+    fireEvent.click(screen.getByText('Technical receipt', { selector: 'summary' }))
     expect(screen.getByText(/No source IDs recorded in this answer’s coverage receipt/)).toBeInTheDocument()
     expect(screen.queryByText('No local source retrieved')).not.toBeInTheDocument()
     expect(screen.queryByText('Applied guidance used')).not.toBeInTheDocument()
     expect(screen.queryByText('1 used')).not.toBeInTheDocument()
   })
 
-  it('copies and downloads the same final fallback distinction through the actual consumer', async () => {
+  it('preserves final fallback lineage in the inline Sources & checks dialog without mutating the turn', async () => {
     const turn = publicityTurn('conservative'), before = JSON.stringify(turn)
     installPublicitySavedTurn(turn)
-    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
-    const create = Object.getOwnPropertyDescriptor(URL, 'createObjectURL'), revoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
-    const writeText = vi.fn(async (_text: string) => {}), createObjectURL = vi.fn((_blob: Blob) => 'blob:owned-test')
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    try {
-      render(<OpenAgronomyApp />)
-      await screen.findByText(turn.answer)
-      fireEvent.click(screen.getByRole('button', { name: /Sources & checks/ }))
-      fireEvent.click(screen.getByText('Technical receipt & export', { selector: 'summary' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Copy review report' }))
-      await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
-      expect(writeText.mock.calls[0][0]).toContain('Final response origin: Verifier conservative fallback')
-      fireEvent.click(screen.getByRole('button', { name: 'Download .md' }))
-      expect(createObjectURL).toHaveBeenCalledOnce()
-      const markdown = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject
-        reader.readAsText(createObjectURL.mock.calls[0][0] as Blob)
-      })
-      expect(markdown).toContain('Final response origin: Verifier conservative fallback')
-      expect(markdown).toContain('Execution: Model call recorded')
-      expect(markdown).not.toContain('Final response origin: Configured model response')
-      expect(JSON.stringify(turn)).toBe(before)
-    } finally {
-      click.mockRestore()
-      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard); else Reflect.deleteProperty(navigator, 'clipboard')
-      if (create) Object.defineProperty(URL, 'createObjectURL', create); else Reflect.deleteProperty(URL, 'createObjectURL')
-      if (revoke) Object.defineProperty(URL, 'revokeObjectURL', revoke); else Reflect.deleteProperty(URL, 'revokeObjectURL')
-    }
+    render(<OpenAgronomyApp />)
+    await screen.findByText(turn.answer)
+    fireEvent.click(screen.getByRole('button', { name: /Sources & checks/ }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Sources & checks' }))
+    fireEvent.click(dialog.getByText('Technical receipt', { selector: 'summary' }))
+    expect(dialog.getByText(/Verifier conservative fallback · Model call recorded/)).toBeVisible()
+    expect(dialog.queryByText(/Configured model response/)).not.toBeInTheDocument()
+    expect(dialog.queryByRole('button', { name: 'Copy review report' })).not.toBeInTheDocument()
+    expect(dialog.queryByRole('button', { name: 'Download .md' })).not.toBeInTheDocument()
+    expect(JSON.stringify(turn)).toBe(before)
   })
 })
 

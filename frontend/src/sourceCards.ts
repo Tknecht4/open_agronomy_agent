@@ -61,7 +61,7 @@ const formatNumber = (value: number): string => {
   return value.toFixed(2).replace(/\.?0+$/, '')
 }
 
-export const formatToolName = (name: string | undefined): string =>
+const formatToolName = (name: string | undefined): string =>
   (asString(name) || 'Unknown tool')
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
@@ -167,7 +167,7 @@ export const buildSourceCheckSummary = (
   }
 }
 
-export const structuredEvidenceCards = (turn: Turn | null): StructuredEvidenceCard[] => {
+const structuredEvidenceCards = (turn: Turn | null): StructuredEvidenceCard[] => {
   const structured = turn?.trace?.structured_answer
   const cards = structured?.evidence_cards?.length ? structured.evidence_cards : structured?.evidence || []
   return cards.filter((card): card is StructuredEvidenceCard => Boolean(card && typeof card === 'object'))

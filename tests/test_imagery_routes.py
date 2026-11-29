@@ -69,6 +69,7 @@ def test_authenticated_analysis_preview_and_cache_integrity(runtime, monkeypatch
     assert "cache_files" not in result.json()
     assert str(settings.imagery_cache_root) not in result.text
     url = result.json()["preview_url"]
+    assert url.startswith(f"/api/fields/{field_id}/imagery/analyses/")
     image = client.get(url, headers=OWNER)
     assert image.status_code == 200 and image.content == b"fixture PNG"
     assert image.headers["cache-control"] == "private, no-store"

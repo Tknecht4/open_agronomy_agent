@@ -12,7 +12,7 @@ import type { RetrievedDoc, SessionRecord, ToolInvocation, Turn } from './types'
 
 export type DemoMode = 'mock' | 'agronomic_rag' | 'baseline'
 
-export type NasaPowerMetric = {
+type NasaPowerMetric = {
   days?: number
   mean?: number
   sum?: number
@@ -83,14 +83,14 @@ export type RegionalIntersection = {
   soil_summary?: string
 }
 
-export type GeoFeature = {
+type GeoFeature = {
   type: 'Feature'
   id?: string
   geometry: { type: string; coordinates: unknown }
   properties?: Record<string, unknown>
 }
 
-export type GeoFeatureCollection = {
+type GeoFeatureCollection = {
   type: 'FeatureCollection'
   features: GeoFeature[]
 }
@@ -276,7 +276,7 @@ export type DemoFieldSavedResponse = {
   field: StoredField
 }
 
-export type KnowledgeCoverageBoundary = {
+type KnowledgeCoverageBoundary = {
   jurisdiction: string
   status: string
   requires_prompt_boundary?: boolean | null
@@ -301,7 +301,7 @@ export type SampleProfile = FieldProfile & {
   initialGeometry?: FieldGeometry
 }
 
-export const APP_PAGES: Page[] = ['farms', 'records', 'analyze', 'evidence', 'sources', 'privacy', 'about']
+const APP_PAGES: Page[] = ['farms', 'records', 'analyze', 'sources', 'privacy', 'about']
 export const emptyGeometry: FieldGeometry = { kind: 'none' }
 export const emptyFieldProfile: FieldProfile = {
   crop: '',
@@ -388,6 +388,8 @@ export const pageHash = (page: Page): string => `#${page}`
 export const pageFromHash = (hash: string): Page => {
   const [path, params] = hash.replace(/^#\/?/, '').split('?')
   const candidate = path.split(/[/&]/)[0]
+  // Legacy #evidence links route into Questions (per-turn Sources & checks stays inline).
+  if (candidate === 'evidence') return 'analyze'
   // Legacy #fields and #field-editor links route cleanly into Farms.
   if (candidate === 'fields' || candidate === 'field-editor' || (candidate === 'records' && new URLSearchParams(params).get('field'))) {
     return 'farms'
@@ -689,23 +691,4 @@ export const primaryRegionalCandidate = (priors: GeoPriors | null): GeoPriorCand
     candidate => candidate.code && candidate.code.toUpperCase() !== 'UNKNOWN' && candidate.system.toLowerCase() !== 'unknown',
   )
   return candidates.find((candidate) => /soil/i.test(`${candidate.system} ${candidate.name} ${candidate.code}`)) || candidates[0] || null
-}
-
-export const copyTextToClipboard = async (text: string): Promise<void> => {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', 'true')
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const copied = document.execCommand('copy')
-  textarea.remove()
-  if (!copied) {
-    throw new Error('clipboard copy is unavailable in this browser')
-  }
 }

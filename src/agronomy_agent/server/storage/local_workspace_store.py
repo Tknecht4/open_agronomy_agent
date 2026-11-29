@@ -109,35 +109,6 @@ class LocalWorkspaceStoreMixin:
         with self._cursor() as cursor:
             cursor.execute("UPDATE phase6_auth_sessions SET last_seen_at = ? WHERE id = ?", (_now(), session_id))
 
-    def revoke_phase6_auth_session(self, *, session_id: str, revoked_by_user_id: str) -> dict[str, Any]:
-        now = _now()
-        with self._cursor() as cursor:
-            row = cursor.execute(
-                "SELECT * FROM phase6_auth_sessions WHERE id = ? AND revoked_at IS NULL",
-                (session_id,),
-            ).fetchone()
-            if not row:
-                return {"revoked_at": None, "revoked_count": 0, "session": None}
-            cursor.execute("UPDATE phase6_auth_sessions SET revoked_at = ? WHERE id = ?", (now, session_id))
-            session = self._normalize_phase6_auth_session(dict(row))
-            cursor.execute(
-                """
-                INSERT INTO phase4_audit_events(
-                    id, actor_user_id, event_type, target_type, target_id, payload, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    self._new_uuid(),
-                    revoked_by_user_id,
-                    "auth.session_revoked",
-                    "auth_session",
-                    session["id"],
-                    _as_json({"user_id": session["user_id"], "revoked_all": False}),
-                    now,
-                ),
-            )
-        return {"revoked_at": now, "revoked_count": 1, "session": session}
-
     def _normalize_phase6_auth_session(self, raw: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": raw["id"],

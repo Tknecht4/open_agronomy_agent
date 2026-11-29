@@ -90,7 +90,7 @@
 .answer-origin-details, .answer-context-disclosure { font-size: 12px; color: var(--muted); }
 .answer-origin-details > summary, .answer-context-disclosure > summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .answer-origin-details > p, .answer-context-disclosure p { margin: 6px 0; line-height: 1.5; }
-.answer-context-disclosure a { color: #285546; font-size: 12px; }
+.answer-context-disclosure .text-button { padding: 4px 0; min-height: 32px; color: #285546; font-size: 12px; }
 .answer-source-button { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; padding: 6px 10px; min-height: 36px; color: #456552; background: #f8faf6; border: 1px solid #dfe7dd; border-radius: 6px; font-size: 12px; }
 
 /* Stream progress */

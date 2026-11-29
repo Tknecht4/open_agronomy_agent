@@ -83,8 +83,6 @@ export function useFieldWorkspaceState({
   const [fieldName, setFieldName] = useState('')
   const [scenarioId, setScenarioId] = useState('')
   const [fieldGeometry, setFieldGeometry] = useState<FieldGeometry>(emptyGeometry)
-  const [tempPointDraft, setTempPointDraft] = useState<FieldGeometry | null>(null)
-  const [isPickingTempPoint, setIsPickingTempPoint] = useState(false)
   const [geoPriors, setGeoPriors] = useState<GeoPriors | null>(null)
   const [nasaPower, setNasaPower] = useState<NasaPowerState>({ status: 'idle' })
   const [boundaryStatus, setBoundaryStatus] = useState('Add a location when your question needs one.')
@@ -111,7 +109,6 @@ export function useFieldWorkspaceState({
 
   const activeScenario: SampleProfile = sampleProfiles.find((sample) => sample.id === scenarioId)
     || { ...emptyFieldProfile, id: '', name: '', mlra: '', geometry: 'Location not set' }
-  const mapGeometry = tempPointDraft || fieldGeometry
   const committedWeatherPoint = fieldWeatherPoint(fieldGeometry)
   const geometryReady = isUsableFieldGeometry(fieldGeometry)
   const savedField = storedFields.find((stored) => (stored.field_context_id || stored.id) === activeFieldContextId)
@@ -119,9 +116,6 @@ export function useFieldWorkspaceState({
   const primaryGeoCandidate = primaryRegionalCandidate(geoPriors)
   const officialIntersections = geoPriors?.regional_intersections || []
   const officialLayerStatus = geoPriors?.official_layer_status || []
-  const activeArea = (fieldGeometry.kind === 'polygon' || fieldGeometry.kind === 'geojson')
-    ? String(Math.round(fieldGeometry.acres))
-    : field.acres
 
   const questionContextKind: QuestionContextKind = activeFieldContextId
     ? savedField?.storageMode === 'device' ? 'device' : 'saved'
@@ -203,8 +197,6 @@ export function useFieldWorkspaceState({
             setFieldName('')
             setField({ ...emptyFieldProfile })
             setFieldGeometry(emptyGeometry)
-            setTempPointDraft(null)
-            setIsPickingTempPoint(false)
             setGeoPriors(null)
             setNasaPower({ status: 'idle' })
             setBoundaryStatus('The selected field was deleted. Select another field or ask a general question.')
@@ -278,8 +270,6 @@ export function useFieldWorkspaceState({
       && !(Number.isFinite(stored.geometry.acres) && stored.geometry.acres > 0)
       ? { ...stored.geometry, acres: estimatePolygonAcres(stored.geometry.points) }
       : stored.geometry)
-    setTempPointDraft(null)
-    setIsPickingTempPoint(false)
     const storedPriors = stored.geoPriors || null
     setGeoPriors(storedPriors && stored.storageMode !== 'account_workspace' ? deviceRegionalPriors(storedPriors) : storedPriors)
     setBoundaryStatus(`Loaded ${stored.name}.`)
@@ -327,8 +317,6 @@ export function useFieldWorkspaceState({
     setFieldName(scenario.name)
     setBoundaryStatus('Sample boundary loaded.')
     setFieldGeometry(geometryForScenario(scenario))
-    setTempPointDraft(null)
-    setIsPickingTempPoint(false)
     setGeoPriors(null)
     setMessage(defaultQuestion(scenario))
   }, [leaveSubmissionView, savingField, sessions, setEvidenceTurnId, setMessage, setSessionId, setTurns])
@@ -353,8 +341,6 @@ export function useFieldWorkspaceState({
     setFieldName('')
     setField({ ...emptyFieldProfile })
     setFieldGeometry(emptyGeometry)
-    setTempPointDraft(null)
-    setIsPickingTempPoint(false)
     setGeoPriors(null)
     setNasaPower({ status: 'idle' })
     setBoundaryStatus('No field selected. Add a location when your question needs one.')
@@ -445,36 +431,6 @@ export function useFieldWorkspaceState({
     }
   }, [committedWeatherPoint, networkMode])
 
-  // Temporary point picker for ad-hoc Questions without a saved field.
-  const beginTemporaryPoint = useCallback(() => {
-    if (isAnalyzing || activeFieldContextId) return
-    setIsPickingTempPoint(true)
-    setTempPointDraft(fieldGeometry.kind === 'point' ? fieldGeometry : emptyGeometry)
-    setBoundaryStatus('Click the map to place a temporary point for this question.')
-  }, [activeFieldContextId, fieldGeometry, isAnalyzing])
-
-  const onTemporaryPointChange = useCallback((geometry: FieldGeometry) => {
-    if (!isPickingTempPoint) return
-    setTempPointDraft(geometry)
-    setBoundaryStatus('Temporary point selected. Apply point or cancel.')
-  }, [isPickingTempPoint])
-
-  const cancelTemporaryPoint = useCallback(() => {
-    setTempPointDraft(null)
-    setIsPickingTempPoint(false)
-    setBoundaryStatus('Temporary point cancelled.')
-  }, [])
-
-  const applyTemporaryPoint = useCallback(async () => {
-    if (!tempPointDraft || tempPointDraft.kind !== 'point') return
-    const pointGeometry = tempPointDraft
-    setFieldGeometry(pointGeometry)
-    setTempPointDraft(null)
-    setIsPickingTempPoint(false)
-    setBoundaryStatus('Temporary point set for this question.')
-    await lookupRegionalContext(pointGeometry)
-  }, [lookupRegionalContext, tempPointDraft])
-
   const createFieldFromDraft = useCallback(async (draft: NewFieldDraft) => {
     if (!fieldsHydrated) throw new Error('Field storage is still connecting. Please wait before saving.')
     setSavingField(true)
@@ -545,9 +501,6 @@ export function useFieldWorkspaceState({
     scenarioId,
     activeScenario,
     fieldGeometry,
-    mapGeometry,
-    isPickingTempPoint,
-    tempPointDraft,
     geoPriors,
     nasaPower,
     boundaryStatus,
@@ -565,7 +518,6 @@ export function useFieldWorkspaceState({
     primaryGeoCandidate,
     officialIntersections,
     officialLayerStatus,
-    activeArea,
     committedWeatherPoint,
     geometryReady,
     questionContextKind,
@@ -580,10 +532,6 @@ export function useFieldWorkspaceState({
     createFieldFromDraft,
     lookupRegionalContext,
     requestNasaPower,
-    beginTemporaryPoint,
-    onTemporaryPointChange,
-    cancelTemporaryPoint,
-    applyTemporaryPoint,
     loadActiveStoredFieldId,
   }
 }

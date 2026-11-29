@@ -98,7 +98,7 @@ export function AnswerContextDisclosure({
         <p>
           These map and public-source values informed this turn as regional or gridded context. They are not field measurements.
         </p>
-        <a href="#evidence" onClick={event => { event.preventDefault(); onReviewEvidence() }}>View sources and freshness</a>
+        <button type="button" className="text-button" onClick={onReviewEvidence}>View sources and freshness</button>
       </div>
     </details>
   )

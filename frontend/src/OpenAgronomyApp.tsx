@@ -13,12 +13,6 @@ import {
 } from './offlineStorageRepair'
 import type { PrivateKnowledgeInspection } from './PrivateKnowledgePanel'
 import { QuestionsWorkspace } from './QuestionsWorkspace'
-import { buildReviewerExportMarkdown, reviewerExportFilename } from './reviewerExport'
-import {
-  buildSourceCheckSummary,
-  buildTraceToolGroups,
-  mapContextEvidenceCards,
-} from './sourceCards'
 import { useWorkspaceMenus } from './useWorkspaceMenus'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { WorkspaceNavigation, type WorkspacePage as Page } from './WorkspaceNavigation'
@@ -26,19 +20,13 @@ import { recoverableLazy as lazy, WorkspaceSectionBoundary } from './WorkspaceSe
 import './FieldRecords.css'
 import {
   conversationLabels,
-  copyTextToClipboard,
   currentHashPage,
-  fallbackAdapterReadiness,
   fieldGeometryToGeoJson,
   freshConversationKey,
-  geometrySummary,
   pageHash,
-  publicToolCards,
   sessionContextValue,
   storedFieldConversationKey,
-  topDocs,
   type DemoMode,
-  type PublicAdapterReadiness,
 } from './agronomyAppTypes'
 
 export { AnswerContextDisclosure, answerModelLineageView, FormattedAnswer } from './AnswerRendering'
@@ -46,7 +34,7 @@ export { AnswerContextDisclosure, answerModelLineageView, FormattedAnswer } from
 const FarmWorkspace = lazy(() => import('./FarmWorkspace'), 'Farm workspace')
 const FieldMapInsights = lazy(() => import('./FieldMapInsights').then(module => ({ default: module.FieldMapInsights })), 'Field insights')
 const FieldSetupDialog = lazy(() => import('./FieldSetupDialog').then(module => ({ default: module.FieldSetupDialog })), 'Field setup')
-const EvidencePage = lazy(() => import('./EvidencePage'), 'Evidence')
+const AnswerSourcesDialog = lazy(() => import('./AnswerSourcesDialog'), 'Sources & checks')
 const SourcesPage = lazy(() => import('./SourcesPage'), 'Data management')
 const OpenAgronomyInfoPages = lazy(() => import('./OpenAgronomyInfoPages'), 'Information page')
 
@@ -57,7 +45,6 @@ export function OpenAgronomyApp() {
   const [status, setStatus] = useState('Ready')
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [privateKnowledge, setPrivateKnowledge] = useState<PrivateKnowledgeInspection[]>([])
-  const [adapterReadiness, setAdapterReadiness] = useState<PublicAdapterReadiness>(fallbackAdapterReadiness)
   const [offlineStorageRepair, setOfflineStorageRepair] = useState<Phase6OfflineStorageRepairDetail | null>(null)
   const [mapInsightsOpen, setMapInsightsOpen] = useState(false)
   const [mapAnalysisLayers, setMapAnalysisLayers] = useState<string[]>([])
@@ -277,20 +264,6 @@ export function OpenAgronomyApp() {
   }, [fieldState.newFieldOpen, fieldState.fieldStorageMode])
 
   useEffect(() => {
-    if (page !== 'evidence' && !evidenceOpen) return
-    let active = true
-    ;(async () => {
-      try {
-        const readiness = await apiGet<PublicAdapterReadiness>('/api/tools/public-adapter-readiness')
-        if (active) setAdapterReadiness(readiness)
-      } catch {
-        if (active) setAdapterReadiness(fallbackAdapterReadiness)
-      }
-    })()
-    return () => { active = false }
-  }, [page, evidenceOpen])
-
-  useEffect(() => {
     const conversation = conversationThreadRef.current
     if (!conversation) return
     if (runtime.turns.length > observedTurnCountRef.current) completedTurnPendingRef.current = true
@@ -313,12 +286,6 @@ export function OpenAgronomyApp() {
 
   const latestTurn = runtime.turns[runtime.turns.length - 1] || null
   const evidenceTurn = runtime.turns.find((turn) => turn.turn_id === runtime.evidenceTurnId) || latestTurn
-  const evidenceDocs = topDocs(evidenceTurn)
-  const evidenceRetrievedDocCount = evidenceTurn?.trace?.retrieved_docs?.length || 0
-  const evidenceLiveToolCards = publicToolCards(evidenceTurn)
-  const evidenceMapCards = mapContextEvidenceCards(evidenceTurn)
-  const evidenceSourceSummary = buildSourceCheckSummary(evidenceLiveToolCards, evidenceMapCards)
-  const evidenceTraceGroups = buildTraceToolGroups(evidenceTurn, evidenceMapCards)
 
   const scopedSessions = (scope: string) => runtime.sessions.filter((session) => {
     const key = sessionContextValue(session, 'field_conversation_key')
@@ -343,81 +310,6 @@ export function OpenAgronomyApp() {
     navigateToPage('farms', scope)
   }
 
-  const reviewerExportMarkdown = (generatedAt: string): string | null => {
-    if (!evidenceTurn) return null
-    return buildReviewerExportMarkdown({
-      generatedAt,
-      field: {
-        crop: fieldState.field.crop,
-        region: fieldState.field.region,
-        jurisdiction: fieldState.field.jurisdiction,
-        acres: fieldState.activeArea,
-        concern: fieldState.field.concern,
-        notes: fieldState.field.notes,
-        geometrySummary: geometrySummary(fieldState.fieldGeometry),
-        regionalContext: fieldState.officialIntersections.map(
-          (item) => `${item.system} ${item.code}: ${item.name} (${Math.round(item.coverage_estimate * 100)}% field coverage estimate)`,
-        ),
-        sourceBoundary: fieldState.fieldGeometry.kind === 'none'
-          ? 'No location or boundary supplied; regional map context is unavailable.'
-          : fieldState.geoPriors?.disclaimer || 'Map and public-source context are decision-support priors, not field truth.',
-      },
-      turn: evidenceTurn,
-      docs: evidenceDocs,
-      graphHits: evidenceTurn.trace?.graph_hits || [],
-      publicTools: evidenceLiveToolCards,
-      mapEvidenceCards: evidenceMapCards,
-    })
-  }
-
-  const copyReviewerReport = async () => {
-    const generatedAt = new Date().toISOString()
-    const report = reviewerExportMarkdown(generatedAt)
-    if (!report) {
-      setStatus('Ask a question before exporting a review report.')
-      return
-    }
-    try {
-      await copyTextToClipboard(report)
-      setStatus('Reviewer report copied to clipboard')
-    } catch (err) {
-      setStatus('Copy failed')
-      setError(String((err as Error).message || err))
-    }
-  }
-
-  const downloadReviewerReport = () => {
-    const generatedAt = new Date().toISOString()
-    const report = reviewerExportMarkdown(generatedAt)
-    if (!report || !evidenceTurn) {
-      setStatus('Ask a question before exporting a review report.')
-      return
-    }
-    const blob = new Blob([report], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = reviewerExportFilename(evidenceTurn, generatedAt)
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    setStatus('Reviewer report downloaded')
-  }
-
-  const evidenceProps = {
-    latestTurn: evidenceTurn,
-    docs: evidenceDocs,
-    liveToolCards: evidenceLiveToolCards,
-    mapEvidenceCards: evidenceMapCards,
-    retrievedDocCount: evidenceRetrievedDocCount,
-    sourceCheckSummary: evidenceSourceSummary,
-    traceToolGroups: evidenceTraceGroups,
-    adapterReadiness,
-    onCopyReport: () => void copyReviewerReport(),
-    onDownloadReport: downloadReviewerReport,
-  }
-
   return (
     <main className="demo-app workspace-shell" data-page={page}>
       <WorkspaceNavigation
@@ -435,11 +327,9 @@ export function OpenAgronomyApp() {
                   ? (fieldState.fieldName ? `Questions · ${fieldState.fieldName}` : 'Questions')
                   : page === 'sources'
                     ? 'Data management'
-                    : page === 'evidence'
-                      ? 'Behind the answer'
-                      : page === 'privacy'
-                        ? 'Privacy & data'
-                        : 'About Open Agronomy'}
+                    : page === 'privacy'
+                      ? 'Privacy & data'
+                      : 'About Open Agronomy'}
               </h1>
             </div>
             {page === 'analyze' ? (
@@ -511,9 +401,6 @@ export function OpenAgronomyApp() {
               field={fieldState.field}
               questionSeason={submission.questionSeason}
               hasSavedFieldDetails={fieldState.hasSavedFieldDetails}
-              mapGeometry={fieldState.mapGeometry}
-              isPickingTempPoint={fieldState.isPickingTempPoint}
-              tempPointDraft={fieldState.tempPointDraft}
               geometryReady={fieldState.geometryReady}
               isMapContextChecking={fieldState.isMapContextChecking}
               boundaryStatus={fieldState.boundaryStatus}
@@ -529,10 +416,6 @@ export function OpenAgronomyApp() {
               onOpenFieldDetails={openActiveFieldDetails}
               onOpenMapInsights={() => setMapInsightsOpen(true)}
               onMapLayersChange={setMapAnalysisLayers}
-              onBeginTemporaryPoint={() => { setWorkspaceView('map'); fieldState.beginTemporaryPoint() }}
-              onTemporaryPointChange={fieldState.onTemporaryPointChange}
-              onCancelTemporaryPoint={fieldState.cancelTemporaryPoint}
-              onApplyTemporaryPoint={() => void fieldState.applyTemporaryPoint()}
               onMapStatusChange={fieldState.setBoundaryStatus}
               questionContextKind={fieldState.questionContextKind}
               questionContextEdited={fieldState.questionContextEdited}
@@ -581,12 +464,6 @@ export function OpenAgronomyApp() {
               questionInputRef={questionInputRef}
               followConversationRef={followConversationRef}
             />
-          ) : null}
-
-          {page === 'evidence' ? (
-            <Suspense fallback={<p role="status">Opening evidence…</p>}>
-              <EvidencePage {...evidenceProps} />
-            </Suspense>
           ) : null}
 
           {page === 'sources' ? (
@@ -642,8 +519,8 @@ export function OpenAgronomyApp() {
 
       {evidenceOpen ? (
         <WorkspaceDialog title="Sources & checks" onClose={() => setEvidenceOpen(false)} wide>
-          <Suspense fallback={<p role="status">Opening evidence…</p>}>
-            <EvidencePage {...evidenceProps} />
+          <Suspense fallback={<p role="status">Opening sources &amp; checks…</p>}>
+            <AnswerSourcesDialog turn={evidenceTurn} />
           </Suspense>
         </WorkspaceDialog>
       ) : null}

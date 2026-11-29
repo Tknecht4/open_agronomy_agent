@@ -80,7 +80,6 @@ body {
 .icon-button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 8px; border: 1px solid #d8e1d8; background: #fff; color: #365443; border-radius: 7px; }
 .map-primary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid #285546; background: #285546; color: #fff; border-radius: 7px; font-size: 12px; font-weight: 600; }
 .map-secondary-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid #d8e1d8; background: #fff; color: #365443; border-radius: 7px; font-size: 12px; }
-.map-draft-actions { display: inline-flex; align-items: center; gap: 8px; }
 .workspace-disclosure { background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 4px 10px; }
 .workspace-disclosure > summary { cursor: pointer; font-size: 12px; min-height: 44px; display: flex; align-items: center; gap: 8px; }
 .workspace-shell .demo-alert { margin: 0 0 16px; padding: 12px 16px; line-height: 1.6; font-size: 12px; border: 1px solid #e1c58d; background: #fff7e6; color: #6e5627; border-radius: 8px; overflow-wrap: anywhere; }
@@ -183,8 +182,6 @@ body {
 .setup-map { height: 380px; border-radius: 10px; border: 1px solid #dae2d3; overflow: hidden; }
 .setup-map .leaflet-map-shell, .setup-map .leaflet-map { height: 100%; min-height: 0; }
 .setup-map-status { font-size: 11px !important; margin: 9px 0; min-height: 20px; }
-.coordinate-entry { border-top: 1px solid #e5ebdf; margin-top: 8px; padding-top: 7px; }
-.coordinate-entry button { min-height: 40px; padding: 0 14px; background: #eaf1e3; color: #34552b; border: 1px solid #cfddc3; border-radius: 7px; font-size: 12px; }
 .setup-review { max-width: 550px; margin: 0 auto; min-height: 340px; }
 .setup-review dl { display: grid; gap: 0; }
 .setup-review dl > div { display: grid; grid-template-columns: 95px 1fr; gap: 20px; padding: 14px 0; border-bottom: 1px solid #e2e9d9; font-size: 13px; }

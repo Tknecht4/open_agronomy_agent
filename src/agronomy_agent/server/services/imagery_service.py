@@ -145,7 +145,7 @@ def public_receipt(result: dict[str, Any], field_id: str) -> dict[str, Any]:
         # not an alteration to the retained acquisition/process receipt. Recompute
         # it for old cache hits too; a cached interpretation cannot grant quality.
         public["support_assessment"] = _support_assessment(result)
-        public["preview_url"] = f"/api/demo/fields/{field_id}/imagery/analyses/{result['chip_hash']}/preview.png"
+        public["preview_url"] = f"/api/fields/{field_id}/imagery/analyses/{result['chip_hash']}/preview.png"
     return public
 
 

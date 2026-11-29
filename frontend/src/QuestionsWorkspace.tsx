@@ -12,10 +12,8 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Save,
   Send,
   Upload,
-  X,
 } from 'lucide-react'
 import { AnswerContextDisclosure, AnswerOriginLabel, FormattedAnswer, StreamProgressPanel } from './AnswerRendering'
 import { retainedDraftHitTokenLimit } from './answerExecutionOrigin'
@@ -44,6 +42,7 @@ import {
 import type { SessionRecord, Turn } from './types'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then((module) => ({ default: module.LeafletFieldMap })), 'Field map')
+const noopGeometryChange = (_geometry: FieldGeometry) => undefined
 
 export function QuestionsWorkspace({
   workspaceView,
@@ -63,9 +62,6 @@ export function QuestionsWorkspace({
   field,
   questionSeason,
   hasSavedFieldDetails,
-  mapGeometry,
-  isPickingTempPoint,
-  tempPointDraft,
   geometryReady,
   isMapContextChecking,
   boundaryStatus,
@@ -81,10 +77,6 @@ export function QuestionsWorkspace({
   onOpenFieldDetails,
   onOpenMapInsights,
   onMapLayersChange,
-  onBeginTemporaryPoint,
-  onTemporaryPointChange,
-  onCancelTemporaryPoint,
-  onApplyTemporaryPoint,
   onMapStatusChange,
   questionContextKind,
   questionContextEdited,
@@ -150,9 +142,6 @@ export function QuestionsWorkspace({
   field: FieldProfile
   questionSeason: number | null
   hasSavedFieldDetails: boolean
-  mapGeometry: FieldGeometry
-  isPickingTempPoint: boolean
-  tempPointDraft: FieldGeometry | null
   geometryReady: boolean
   isMapContextChecking: boolean
   boundaryStatus: string
@@ -168,10 +157,6 @@ export function QuestionsWorkspace({
   onOpenFieldDetails: () => void
   onOpenMapInsights: () => void
   onMapLayersChange: (layers: string[]) => void
-  onBeginTemporaryPoint: () => void
-  onTemporaryPointChange: (geometry: FieldGeometry) => void
-  onCancelTemporaryPoint: () => void
-  onApplyTemporaryPoint: () => void
   onMapStatusChange: (status: string) => void
   questionContextKind: QuestionContextKind
   questionContextEdited: boolean
@@ -280,21 +265,6 @@ export function QuestionsWorkspace({
                 <span>{[field.region, field.jurisdiction].filter(Boolean).join(' · ') || 'A location adds context to your questions.'}</span>
               </div>
               <div className="map-actions" aria-label="Map tools">
-                {isPickingTempPoint ? (
-                  <div className="map-draft-actions" role="group" aria-label="Temporary point actions">
-                    <button type="button" className="map-secondary-action" onClick={onCancelTemporaryPoint}>
-                      <X size={16} /> Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="map-primary-action"
-                      onClick={onApplyTemporaryPoint}
-                      disabled={tempPointDraft?.kind !== 'point' || isMapContextChecking}
-                    >
-                      <Save size={16} /> {isMapContextChecking ? 'Checking…' : 'Use point'}
-                    </button>
-                  </div>
-                ) : null}
                 {committedWeatherPoint && networkMode === 'online' ? (
                   <details className="map-weather-pill" data-workspace-menu>
                     <summary aria-label="NASA POWER field weather" title="Recent NASA POWER gridded weather">
@@ -369,56 +339,46 @@ export function QuestionsWorkspace({
                 onLayerSelectionChange={onMapLayersChange}
                 fieldKey={activeFieldContextId || scenarioId || 'general'}
                 allowNetwork={networkMode === 'online'}
-                onCancelDrawing={onCancelTemporaryPoint}
-                mode={isPickingTempPoint ? 'point' : 'inspect'}
+                mode="inspect"
                 scenarioId={scenarioId}
                 fieldLabel={`${field.crop || 'Field'} ${field.region || field.jurisdiction}`}
-                geometry={mapGeometry}
+                geometry={fieldGeometry}
                 regionalCandidates={geoPriors?.candidate_regions || []}
                 regionalFeatureCollection={geoPriors?.regional_feature_collection || null}
-                onGeometryChange={onTemporaryPointChange}
+                onGeometryChange={noopGeometryChange}
                 onStatusChange={onMapStatusChange}
               />
             </Suspense>
             <div className="map-context-bar" aria-label="Current field context">
               <div>
-                <span aria-live="polite" className={isPickingTempPoint || isMapContextChecking || /failed|error|unavailable|invalid|cross|unsupported/i.test(boundaryStatus) ? undefined : 'sr-only'}>
+                <span aria-live="polite" className={isMapContextChecking || /failed|error|unavailable|invalid|cross|unsupported/i.test(boundaryStatus) ? undefined : 'sr-only'}>
                   {boundaryStatus}
                 </span>
                 <strong>
-                  {mapGeometry.kind === 'point'
+                  {fieldGeometry.kind === 'point'
                     ? 'Point location'
-                    : mapGeometry.kind === 'polygon'
-                      ? `${estimatePolygonAcres(mapGeometry.points).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`
-                      : mapGeometry.kind === 'geojson'
+                    : fieldGeometry.kind === 'polygon'
+                      ? `${estimatePolygonAcres(fieldGeometry.points).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`
+                      : fieldGeometry.kind === 'geojson'
                         ? 'Complete imported boundary'
                         : 'No location selected'}
-                  {isPickingTempPoint
-                    ? ' · temporary point'
-                    : primaryGeoCandidate
-                      ? ` · ${primaryGeoCandidate.system} ${primaryGeoCandidate.code}`
-                      : ''}
+                  {primaryGeoCandidate
+                    ? ` · ${primaryGeoCandidate.system} ${primaryGeoCandidate.code}`
+                    : ''}
                 </strong>
               </div>
               <div className="map-context-actions">
-                {mapGeometry.kind === 'none' && !isPickingTempPoint ? (
-                  <>
-                    <button type="button" disabled={!fieldsHydrated || isAnalyzing} onClick={onOpenNewField}>
-                      <Plus size={15} /> Add a field
-                    </button>
-                    {!activeFieldContextId ? (
-                      <button type="button" disabled={isAnalyzing} onClick={onBeginTemporaryPoint}>
-                        Use a temporary point
-                      </button>
-                    ) : null}
-                  </>
+                {fieldGeometry.kind === 'none' ? (
+                  <button type="button" disabled={!fieldsHydrated || isAnalyzing} onClick={onOpenNewField}>
+                    <Plus size={15} /> Add a field
+                  </button>
                 ) : (
                   <>
                     <button
                       type="button"
                       className="map-insights-button"
-                      disabled={!geometryReady || isPickingTempPoint}
-                      title={isPickingTempPoint ? 'Apply or cancel temporary point first' : 'Measure the boundary and explore mapped coverage'}
+                      disabled={!geometryReady}
+                      title="Measure the boundary and explore mapped coverage"
                       onClick={onOpenMapInsights}
                     >
                       <Layers3 size={15} /> Field insights <ArrowUpRight size={13} />
@@ -455,7 +415,7 @@ export function QuestionsWorkspace({
             season={questionSeason}
             edited={questionContextEdited}
             requiresSave={questionContextRequiresSave}
-            editingLocation={isPickingTempPoint}
+            editingLocation={false}
             onOpenField={onOpenFieldDetails}
           />
           <div className="conversation-controls">

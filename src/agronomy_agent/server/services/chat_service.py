@@ -97,7 +97,6 @@ from agronomy_agent.field_measurements import (
     safe_soil_measurement,
     soil_measurement_comparison_blockers,
     soil_measurement_display,
-    soil_measurements_comparable,
 )
 
 from agronomy_agent.server.services.answer_renderer import (

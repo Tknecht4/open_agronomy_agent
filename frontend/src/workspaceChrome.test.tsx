@@ -136,9 +136,10 @@ describe('workspace model settings', () => {
 describe('workspace navigation', () => {
   it('keeps review pages visible and information pages together in the desktop footer', () => {
     const navigate = vi.fn()
-    render(<WorkspaceNavigation page="evidence" onNavigate={navigate} answerCapability={fieldAnswerCapability('available', 'online')} mobile={false} />)
+    render(<WorkspaceNavigation page="sources" onNavigate={navigate} answerCapability={fieldAnswerCapability('available', 'online')} mobile={false} />)
     const review = screen.getByRole('navigation', { name: 'Review' })
-    expect(within(review).getByRole('button', { name: 'Evidence' })).toHaveAttribute('aria-current', 'page')
+    expect(within(review).getByRole('button', { name: 'Data management' })).toHaveAttribute('aria-current', 'page')
+    expect(within(review).queryByRole('button', { name: 'Evidence' })).not.toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Information' })).getByRole('button', { name: 'Privacy' }))
     expect(navigate).toHaveBeenCalledWith('privacy')
   })
@@ -154,7 +155,7 @@ describe('workspace navigation', () => {
     const drawer = screen.getByRole('dialog', { name: 'Navigation' })
     expect(within(drawer).getByText('Runtime unavailable · notes only')).toBeVisible()
     const review = within(drawer).getByRole('navigation', { name: 'Review' })
-    expect(within(review).getAllByRole('button').map(button => button.textContent)).toEqual(['Data management', 'Evidence'])
+    expect(within(review).getAllByRole('button').map(button => button.textContent)).toEqual(['Data management'])
     fireEvent.click(within(drawer).getByRole('button', { name: 'Farms' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()

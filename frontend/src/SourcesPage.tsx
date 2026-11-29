@@ -1,8 +1,9 @@
 import { Suspense, useEffect, useState } from 'react'
 import { ArrowUpRight, Database } from 'lucide-react'
+import './SourcesPage.css'
+import { CredentialPreflightPanel, PublicAdapterReadinessPanel } from './AdapterReadinessPanel'
 import { apiGet } from './api'
 import { CapabilityReadinessStatus } from './CapabilityReadinessStatus'
-import { CredentialPreflightPanel, PublicAdapterReadinessPanel } from './EvidencePage'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
 import {
   fallbackAdapterReadiness,
@@ -15,6 +16,16 @@ import type { PrivateKnowledgeInspection } from './PrivateKnowledgePanel'
 const PrivateKnowledgePanel = lazy(() => import('./PrivateKnowledgePanel'), 'Private references')
 const CanadianKnowledgeCoveragePanel = lazy(() => import('./CanadianKnowledgeCoveragePanel'), 'Public knowledge')
 
+export type SourcesTab = 'references' | 'coverage' | 'packs' | 'connections'
+
+const SOURCES_TABS: readonly SourcesTab[] = ['references', 'coverage', 'packs', 'connections']
+
+export const sourcesTabFromHash = (hash: string): SourcesTab => {
+  const [, query = ''] = hash.replace(/^#\/?/, '').split('?')
+  const tab = new URLSearchParams(query).get('tab')
+  return SOURCES_TABS.includes(tab as SourcesTab) ? (tab as SourcesTab) : 'references'
+}
+
 export function SourcesPage({
   privateKnowledge,
   onPrivateKnowledgeAdded,
@@ -24,10 +35,36 @@ export function SourcesPage({
   onPrivateKnowledgeAdded: (inspection: PrivateKnowledgeInspection) => void
   onClearPrivateKnowledge: () => void
 }) {
-  const [dataTab, setDataTab] = useState<'references' | 'coverage' | 'connections'>('references')
+  const [dataTab, setDataTab] = useState<SourcesTab>(() =>
+    typeof window === 'undefined' ? 'references' : sourcesTabFromHash(window.location.hash),
+  )
   const [adapterReadiness, setAdapterReadiness] = useState<PublicAdapterReadiness>(fallbackAdapterReadiness)
   const [sourceStatus, setSourceStatus] = useState('Loading adapters')
   const [packageStatus, setPackageStatus] = useState('Update status unavailable')
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncTabFromHash = () => {
+      if (window.location.hash.replace(/^#\/?/, '').split(/[?/&]/)[0] === 'sources') {
+        setDataTab(sourcesTabFromHash(window.location.hash))
+      }
+    }
+    window.addEventListener('hashchange', syncTabFromHash)
+    window.addEventListener('popstate', syncTabFromHash)
+    return () => {
+      window.removeEventListener('hashchange', syncTabFromHash)
+      window.removeEventListener('popstate', syncTabFromHash)
+    }
+  }, [])
+
+  const selectTab = (tab: SourcesTab) => {
+    setDataTab(tab)
+    if (typeof window === 'undefined') return
+    const nextHash = tab === 'references' ? '#sources' : `#sources?tab=${tab}`
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash)
+    }
+  }
 
   useEffect(() => {
     if (dataTab !== 'connections') return
@@ -70,9 +107,15 @@ export function SourcesPage({
   return (
     <div className="sources-page">
       <div className="field-detail-tabs" role="group" aria-label="Data views">
-        {(['references', 'coverage', 'connections'] as const).map(tab => (
-          <button type="button" key={tab} aria-pressed={dataTab === tab} onClick={() => setDataTab(tab)}>
-            {tab === 'references' ? 'My references' : tab === 'coverage' ? 'Public knowledge' : 'Connections'}
+        {SOURCES_TABS.map(tab => (
+          <button type="button" key={tab} aria-pressed={dataTab === tab} onClick={() => selectTab(tab)}>
+            {tab === 'references'
+              ? 'My references'
+              : tab === 'coverage'
+                ? 'Public knowledge'
+                : tab === 'packs'
+                  ? 'Map data packs'
+                  : 'Connections'}
           </button>
         ))}
       </div>
@@ -80,6 +123,18 @@ export function SourcesPage({
         <Suspense fallback={<section className="canadian-knowledge-coverage">Loading governed Canadian knowledge...</section>}>
           <CanadianKnowledgeCoveragePanel />
         </Suspense>
+      ) : null}
+      {dataTab === 'packs' ? (
+        /* Integration hookup for spatial-packs (replace placeholder below once SpatialPacksPanel.tsx lands):
+           1. const SpatialPacksPanel = lazy(() => import('./SpatialPacksPanel'), 'Map data packs')
+           2. <Suspense fallback={<section className="spatial-packs-slot">Loading map data packs…</section>}>
+           3.   <SpatialPacksPanel />
+              </Suspense>
+        */
+        <section className="spatial-packs-slot" aria-label="Map data packs">
+          <h2>Map data packs</h2>
+          <p>Installable offline soil and boundary packs are managed here once the spatial packs panel is wired.</p>
+        </section>
       ) : null}
       {dataTab === 'references' ? (
         <Suspense fallback={<section className="source-private-knowledge">Loading private references...</section>}>

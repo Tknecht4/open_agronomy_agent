@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -43,9 +41,6 @@ class LocalObjectStore:
 
     def put_text(self, key: str, content: str) -> StoredObject:
         return self.put_bytes(key, content.encode("utf-8"))
-
-    def put_json(self, key: str, payload: Any) -> StoredObject:
-        return self.put_text(key, json.dumps(payload, indent=2))
 
     def delete_uri(self, uri: str) -> bool:
         path = self.path_for_key(self._key_from_uri(uri))

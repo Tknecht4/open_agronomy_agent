@@ -1,6 +1,6 @@
 # Use the field workspace
 
-The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved boundary or pin. Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, and **Questions** keeps general or single-field conversations. **Data management** and **Evidence** are in the side navigation. A loaded page does not establish model or provider readiness.
+The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved boundary or pin. Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, and **Questions** keeps general or single-field conversations. **Data management** is in the side navigation, and per-turn sources open inline through **Sources & checks** on each answer. A loaded page does not establish model or provider readiness.
 
 ## Farms, seasons and field summaries
 
@@ -272,7 +272,7 @@ To add material to the shared runtime corpus, start from a publisher/source rece
 
 The model, admitted corpus, graph, calculations, and local history can run without public-provider access once provisioned. Weather, current product metadata, regulations, and other live adapters depend on network/provider/credential availability and should show an unavailable state when blocked. Optional Prairie Detailed Soil Survey layers require the [separate verified pack](offline-data-setup.md); a missing pack is reported as `not_installed`.
 
-Use **Sources & checks** to inspect or download a reviewer report for a saved answer. Exports preserve source and trace boundaries; a receipt verifies application-level linkage, not independent correctness or current regulatory authority. Confirm current labels and regulations and seek qualified local review before high-consequence decisions.
+Use **Sources & checks** on any answer to inspect retrieved sources, tool checks, lineage, and trace boundaries. Receipts verify application-level linkage, not independent correctness or current regulatory authority. Confirm current labels and regulations and seek qualified local review before high-consequence decisions.
 
 ## Guided setup
 

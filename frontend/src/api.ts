@@ -1,5 +1,3 @@
-export const API_ROOT = ''
-
 export class ApiError extends Error {
   constructor(public readonly status: number, text: string) { super(`${status}: ${text}`) }
 }
@@ -18,12 +16,12 @@ export const csrfHeaders = (): Record<string, string> => {
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`)
+  const response = await fetch(path)
   return decode<T>(response)
 }
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+  const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...csrfHeaders() },
     body: JSON.stringify(body),
@@ -32,7 +30,7 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+  const response = await fetch(path, {
     method: 'POST',
     headers: csrfHeaders(),
     body: formData,
@@ -41,7 +39,7 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
 }
 
 export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+  const response = await fetch(path, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', ...csrfHeaders() },
     body: JSON.stringify(body),
@@ -50,7 +48,7 @@ export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
 }
 
 export async function apiDelete<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+  const response = await fetch(path, {
     method: 'DELETE',
     headers: csrfHeaders(),
   })
@@ -58,7 +56,7 @@ export async function apiDelete<T>(path: string): Promise<T> {
 }
 
 export async function apiPut<T>(path: string, body: unknown): Promise<T> {
-  return decode<T>(await fetch(`${API_ROOT}${path}`, {
+  return decode<T>(await fetch(path, {
     method: 'PUT', headers: { 'content-type': 'application/json', ...csrfHeaders() }, body: JSON.stringify(body),
   }))
 }
