@@ -77,8 +77,8 @@ export default function PrivateKnowledgePanel({
       <div>
         <div className="panel-kicker">Private local references</div>
         <h2>Add your own reference.</h2>
-        <p>Use a PDF, text, Markdown, or JSON file as context for questions in this browser session. References stay in this browser session; reloading clears them.</p>
-        <details><summary>How private references are used</summary><p>The local server parses the upload, then selected excerpts accompany your questions. They remain unverified context and cannot authorize a pesticide, set a rate, confirm a diagnosis, enter training, or override current authority.</p><p>Document text is excluded from saved prompts and retrieval traces; answers may paraphrase it in field history.</p></details>
+        <p>Attach a PDF, text, Markdown, or JSON file as context for questions in this browser session. Reloading clears session references.</p>
+        <details><summary>How private references are used</summary><p>The local server extracts excerpts to accompany your questions during this browser session. Document text is excluded from saved prompts, retrieval traces, and training data.</p></details>
       </div>
       <div className="source-private-actions">
         <label>
@@ -104,8 +104,7 @@ export default function PrivateKnowledgePanel({
           {privateKnowledge.map((item) => (
             <article key={item.raw_sha256}>
               <strong>{item.filename}</strong>
-              <span>{item.chunks.length} excerpts · context only · not persisted</span>
-              <small>SHA-256 {item.raw_sha256}</small>
+              <span>{item.chunks.length} {item.chunks.length === 1 ? 'excerpt' : 'excerpts'} · Session only</span>
             </article>
           ))}
         </div>

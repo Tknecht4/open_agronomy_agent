@@ -3,16 +3,38 @@
 .privacy-hero, .privacy-boundary, .about-page section { padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .privacy-hero h2, .privacy-flow h2, .privacy-boundary h2, .about-page h2 { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
 .privacy-hero p, .privacy-boundary p, .about-page p { margin: 0; color: #52685b; line-height: 1.7; max-width: 72ch; }
-.privacy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.privacy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .privacy-grid article { display: grid; grid-template-rows: auto 1fr; align-content: start; gap: 8px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.privacy-grid article:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .privacy-grid article p { margin: 0; font-size: 13px; color: #52685b; line-height: 1.6; }
 .privacy-flow { display: grid; gap: 12px; }
-.privacy-flow > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.privacy-flow > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .privacy-flow article { display: grid; grid-template-rows: auto auto 1fr; align-content: start; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fafcf8; }
 .privacy-flow article > span { justify-self: start; font-size: 11px; font-weight: 600; color: #285546; background: #edf3e7; padding: 2px 8px; border-radius: 5px; }
 .privacy-flow article p { margin: 0; font-size: 13px; color: #52685b; line-height: 1.6; }
-.manifest-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 15px; border: 1px solid #285546; border-radius: 8px; background: #285546; color: #fff; font-size: 13px; font-weight: 600; }
+.privacy-backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+.manifest-link { display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px; border: 1px solid #285546; border-radius: 8px; background: #285546; color: #fff; font-size: 13px; font-weight: 600; min-height: 42px; }
+.privacy-restore-picker { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; min-height: 42px; border: 1px solid #d8e1d8; border-radius: 8px; background: #fff; color: #285546; font-size: 13px; font-weight: 600; cursor: pointer; overflow: hidden; }
+.privacy-restore-picker:hover { background: #f4f7f2; }
+.privacy-restore-picker input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.privacy-restore-picker:focus-within { outline: 3px solid #b99c43; outline-offset: 3px; }
+.privacy-secondary-export { margin-top: 20px; padding-top: 18px; border-top: 1px solid #e6ece2; display: grid; gap: 8px; justify-items: start; }
+.privacy-secondary-export h3 { margin: 0; font-size: 15px; font-weight: 600; color: #203d36; }
+.privacy-status { margin-top: 12px !important; font-size: 13px; color: #285546 !important; }
+.privacy-error { margin-top: 12px !important; padding: 10px 12px; border-radius: 8px; background: #fdf0ec; border: 1px solid #e4bdb4; color: #7b2f22 !important; font-size: 13px; }
+.privacy-restore-receipt { margin-top: 14px; padding: 14px 16px; border: 1px solid #bfd4c2; border-radius: 10px; background: #f3f9f2; display: grid; gap: 8px; justify-items: start; }
+.privacy-restore-receipt strong { color: #1f4f2c; font-size: 14px; }
+.privacy-restore-receipt ul { margin: 0; padding-left: 18px; color: #365443; font-size: 13px; }
+.restore-dialog-body { display: grid; gap: 14px; }
+.restore-dialog-warning { padding: 12px 14px; border-radius: 8px; background: #fff6e0; border: 1px solid #e3c87c; color: #6e4e18; font-size: 13px; line-height: 1.55; margin: 0; }
+.restore-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.restore-danger-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 1px solid #8c2d23; border-radius: 8px; background: #8c2d23; color: #fff; font-size: 13px; font-weight: 600; }
+
+@media (max-width: 820px) {
+  .privacy-flow > div { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 680px) {
-  .privacy-grid, .privacy-flow > div { grid-template-columns: 1fr; }
+  .privacy-grid { grid-template-columns: 1fr; }
+  .privacy-grid article:last-child:nth-child(odd) { grid-column: auto; }
 }

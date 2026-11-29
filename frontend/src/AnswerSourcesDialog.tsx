@@ -41,7 +41,7 @@ function PublicToolSourceCard({ card }: { card: PublicToolCard }) {
           ))}
         </div>
       ) : null}
-      <p className="tool-source-boundary">{card.limitation}</p>
+      {card.limitation ? <p className="tool-source-boundary">{card.limitation}</p> : null}
       {card.sourceUrl || card.sourceLabel || card.links?.length ? (
         <div className="tool-source-links">
           {card.sourceUrl ? (
@@ -123,14 +123,16 @@ function SourceCheckSummaryPanel({ summary }: { summary: SourceCheckSummary }) {
 }
 
 function TraceToolGroupPanel({ groups }: { groups: TraceToolGroup[] }) {
+  const activeGroups = groups.filter((group) => group.count > 0)
+  if (!activeGroups.length) return null
   return (
     <section className="trace-group-panel">
       <div className="trace-group-header">
         <span>Evidence checks</span>
-        <strong>{groups.filter((group) => group.count > 0).length || 0} active</strong>
+        <strong>{activeGroups.length} active</strong>
       </div>
       <div className="trace-group-list">
-        {groups.map((group) => (
+        {activeGroups.map((group) => (
           <article key={group.id} className={`trace-group-card status-${group.statusTone}`}>
             <div>
               <strong>{group.label}</strong>
@@ -141,7 +143,7 @@ function TraceToolGroupPanel({ groups }: { groups: TraceToolGroup[] }) {
                 {group.items.slice(0, 3).map((item) => (
                   <li key={`${group.id}-${item.name}`}>
                     <span className={`trace-evidence-label ${item.statusTone}`}>{item.label}</span>
-                    <p>{item.detail}</p>
+                    {item.detail ? <p>{item.detail}</p> : null}
                   </li>
                 ))}
               </ul>
@@ -153,21 +155,25 @@ function TraceToolGroupPanel({ groups }: { groups: TraceToolGroup[] }) {
   )
 }
 
-function AnswerMetrics({ route, docCount, graphCount, mapCount, checkCount }: {
+function AnswerMetrics({ route, docCount, graphCount, mapCount, checkCount, isDeterministicCalc }: {
   route: TurnRoute | null | undefined
   docCount: number
   graphCount: number
   mapCount: number
   checkCount: number
+  isDeterministicCalc: boolean
 }) {
+  const questionTypeLabel = isDeterministicCalc ? 'Local calculation' : decisionLabel(route?.question_type)
   const items: Array<[string, string, string?]> = [
-    ['Question type', decisionLabel(route?.question_type), route?.question_type],
-    ['Sensitivity', sensitivityLabel(route?.risk_level), route?.risk_level],
-    ['Retrieved context', `${docCount} retrieved`],
-    ['Graph', `${graphCount} linked`],
-    ['Checks', `${checkCount} active`],
-    ['Map', `${mapCount} matched`],
+    ['Question type', questionTypeLabel, isDeterministicCalc ? 'deterministic_tool_result' : route?.question_type],
   ]
+  if (route?.risk_level && !isDeterministicCalc) {
+    items.push(['Sensitivity', sensitivityLabel(route.risk_level), route.risk_level])
+  }
+  if (docCount > 0) items.push(['Retrieved context', `${docCount} retrieved`])
+  if (graphCount > 0) items.push(['Graph', `${graphCount} linked`])
+  if (checkCount > 0) items.push(['Checks', `${checkCount} active`])
+  if (mapCount > 0) items.push(['Map', `${mapCount} matched`])
   return (
     <dl className="answer-sources-metrics" aria-label="Evidence summary">
       {items.map(([label, value, title]) => (
@@ -307,6 +313,23 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
     }
     | undefined
   const compiledFieldContext = turn?.trace?.metadata?.field_context_compiler as Record<string, unknown> | undefined
+  const hasCompiledContext = Boolean(
+    compiledFieldContext && (
+      compiledFieldContext.status === 'available'
+      || Boolean(compiledFieldContext.imagery_observation)
+      || (Array.isArray(compiledFieldContext.map_context) && compiledFieldContext.map_context.length > 0)
+      || (Array.isArray(compiledFieldContext.live_context) && compiledFieldContext.live_context.length > 0)
+      || (Array.isArray(compiledFieldContext.retained_context) && compiledFieldContext.retained_context.length > 0)
+    ),
+  )
+  const isDeterministicCalc = Boolean(
+    answerOrigin.finalOrigin === 'Local tool result'
+    || answerOrigin.finalOrigin === 'Local tool clarification'
+    || turn?.system_state?.generation_path?.startsWith('deterministic_tool'),
+  )
+  const evidenceCheckSummaryLabel = isDeterministicCalc && !liveToolCards.length && !mapEvidenceCards.length
+    ? 'Local calculation'
+    : sourceCheckSummary.label
 
   return (
     <div className="answer-sources-dialog">
@@ -319,17 +342,13 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
             <div>
               <strong>Saved answer trace</strong>
               <span className={`lineage-state ${fieldLineage?.field_snapshot_sha256 ? 'verified' : 'legacy'}`}>
-                {fieldLineage?.field_snapshot_sha256 ? 'Field context hash verified' : 'Session trace'}
+                {fieldLineage?.field_snapshot_sha256 ? 'Field context verified' : 'Session trace'}
               </span>
             </div>
             <dl>
               <div>
-                <dt>Turn</dt>
-                <dd><code>{turn.turn_id}</code></dd>
-              </div>
-              <div>
                 <dt>Execution and final origin</dt>
-                <dd>{answerOrigin.finalOrigin} · {answerOrigin.execution}. {answerOrigin.detail}</dd>
+                <dd>{answerOrigin.finalOrigin} · {answerOrigin.execution}{answerOrigin.detail ? `. ${answerOrigin.detail}` : ''}</dd>
               </div>
               <div>
                 <dt>{answerModelLineage.label}</dt>
@@ -340,33 +359,23 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
               </div>
               <div>
                 <dt>Configured model</dt>
-                <dd>{answerModelIdentity?.configured_model_id || turn.system_state?.model_id || 'Not recorded'}{answerModelIdentity?.configured_model_revision ? ` @ ${answerModelIdentity.configured_model_revision.slice(0, 12)}` : ''} · configuration does not establish execution</dd>
+                <dd>{answerModelIdentity?.configured_model_id || turn.system_state?.model_id || 'Not recorded'}</dd>
               </div>
-              {fieldLineage?.field_snapshot_sha256 ? (
-                <div>
-                  <dt>Field snapshot SHA-256</dt>
-                  <dd><code>{fieldLineage.field_snapshot_sha256}</code></dd>
-                </div>
-              ) : null}
               {fieldLineage?.field_history ? (
                 <div>
                   <dt>Field record chain</dt>
                   <dd>
                     {fieldLineage.field_history.chain_valid ? 'Valid' : 'Needs review'}
                     {' · '}{fieldLineage.field_history.event_count || 0} records
-                    {fieldLineage.field_history.head_sha256
-                      ? ` · head ${fieldLineage.field_history.head_sha256.slice(0, 12)}`
-                      : ''}
                   </dd>
                 </div>
               ) : null}
-              {fieldLineage?.field_answer_history ? (
+              {fieldLineage?.field_answer_history && (fieldLineage.field_answer_history.included_turn_count || 0) > 0 ? (
                 <div>
                   <dt>Prior answer context</dt>
                   <dd>
-                    {fieldLineage.field_answer_history.included_turn_count || 0} reviewed/history turn
+                    {fieldLineage.field_answer_history.included_turn_count} reviewed/history turn
                     {fieldLineage.field_answer_history.included_turn_count === 1 ? '' : 's'} consulted
-                    {' · '}prior model outputs are not evidence
                   </dd>
                 </div>
               ) : null}
@@ -380,12 +389,11 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
               </div>
               {answerReceipt ? (
                 <div>
-                  <dt>Answer integrity receipt</dt>
+                  <dt>Answer integrity</dt>
                   <dd>
                     <span className={`lineage-state ${answerReceipt.status === 'verified' ? 'verified' : 'legacy'}`}>
-                      {answerReceipt.status === 'verified' ? 'Content hashes verified' : readableLabel(answerReceipt.status)}
+                      {answerReceipt.status === 'verified' ? 'Content verified' : readableLabel(answerReceipt.status)}
                     </span>
-                    {answerReceipt.receipt_sha256 ? ` · ${answerReceipt.receipt_sha256}` : ''}
                   </dd>
                 </div>
               ) : null}
@@ -405,47 +413,60 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
           graphCount={graphHits.length}
           mapCount={mapEvidenceCards.length}
           checkCount={activeEvidenceGroups}
+          isDeterministicCalc={isDeterministicCalc}
         />
-        <AnswerDisclosure heading={['Evidence checks', `${activeEvidenceGroups} active · ${sourceCheckSummary.label}`]}>
-          <TraceToolGroupPanel groups={traceToolGroups} />
-          <SourceCheckSummaryPanel summary={sourceCheckSummary} />
-        </AnswerDisclosure>
+        {activeEvidenceGroups > 0 || liveToolCards.length > 0 || mapEvidenceCards.length > 0 ? (
+          <AnswerDisclosure heading={['Evidence checks', `${activeEvidenceGroups} active · ${evidenceCheckSummaryLabel}`]}>
+            <TraceToolGroupPanel groups={traceToolGroups} />
+            {liveToolCards.length > 0 || mapEvidenceCards.length > 0 ? (
+              <SourceCheckSummaryPanel summary={sourceCheckSummary} />
+            ) : null}
+          </AnswerDisclosure>
+        ) : null}
       </section>
-      <AnswerDisclosure heading={['Map context', summarizeStructuredEvidenceCards(mapEvidenceCards)]}>
-        <StructuredEvidenceList cards={mapEvidenceCards} emptyLabel="None." />
-      </AnswerDisclosure>
-      <AnswerDisclosure heading={['Compiled field context', compiledFieldContext?.status === 'available' ? 'source-bound values retained' : 'limited context']}>
-        <CompiledFieldContextPanel receipt={compiledFieldContext} />
-      </AnswerDisclosure>
-      <AnswerDisclosure heading={['Live public sources', summarizePublicToolCards(liveToolCards)]}>
-        <PublicToolSourceList tools={liveToolCards} emptyLabel="None." />
-      </AnswerDisclosure>
-      <AnswerDisclosure heading={['Retrieved context', `${retrievedDocCount} retrieved`]}>
-        {retrievedDocCount > docs.length ? <p>Showing {docs.length} of {retrievedDocCount} documents.</p> : null}
-        {docs.length === 0 ? <p>None yet.</p> : docs.map((doc) => (
-          <article key={doc.doc_id} className="source-row">
-            <span>{doc.rank}</span>
-            <div>
-              <strong>{doc.title}</strong>
-              <p>{doc.snippet || 'No snippet available.'}</p>
-              <small>
-                {doc.source_type} · score {doc.score.toFixed(2)} · {doc.source || 'seed corpus'}
-                {doc.retrieval_policy ? ` · ${readableLabel(doc.retrieval_policy)}` : ''}
-                {doc.distribution_scope === 'local_only_not_for_redistribution' ? ' · local private' : ''}
-                {doc.chunk_sha256 ? ` · #${doc.chunk_sha256.slice(0, 12)}` : ''}
-              </small>
-            </div>
-          </article>
-        ))}
-      </AnswerDisclosure>
-      <AnswerDisclosure heading={['Graph context', `${graphHits.length} linked`]}>
-        {graphHits.length === 0 ? <p>None yet.</p> : graphHits.slice(0, 6).map((hit) => (
-          <article key={hit.node_id}>
-            <strong>{hit.name}</strong>
-            <p>{hit.evidence}</p>
-          </article>
-        ))}
-      </AnswerDisclosure>
+      {mapEvidenceCards.length > 0 ? (
+        <AnswerDisclosure heading={['Map context', summarizeStructuredEvidenceCards(mapEvidenceCards)]}>
+          <StructuredEvidenceList cards={mapEvidenceCards} emptyLabel="None." />
+        </AnswerDisclosure>
+      ) : null}
+      {hasCompiledContext ? (
+        <AnswerDisclosure heading={['Compiled field context', compiledFieldContext?.status === 'available' ? 'source-bound values retained' : 'field details']}>
+          <CompiledFieldContextPanel receipt={compiledFieldContext} />
+        </AnswerDisclosure>
+      ) : null}
+      {liveToolCards.length > 0 ? (
+        <AnswerDisclosure heading={['Live public sources', summarizePublicToolCards(liveToolCards)]}>
+          <PublicToolSourceList tools={liveToolCards} emptyLabel="None." />
+        </AnswerDisclosure>
+      ) : null}
+      {retrievedDocCount > 0 ? (
+        <AnswerDisclosure heading={['Retrieved context', `${retrievedDocCount} retrieved`]}>
+          {retrievedDocCount > docs.length ? <p>Showing {docs.length} of {retrievedDocCount} documents.</p> : null}
+          {docs.map((doc) => (
+            <article key={doc.doc_id} className="source-row">
+              <span>{doc.rank}</span>
+              <div>
+                <strong>{doc.title}</strong>
+                <p>{doc.snippet || 'No snippet available.'}</p>
+                <small>
+                  {doc.source || readableLabel(doc.source_type)}
+                  {doc.distribution_scope === 'local_only_not_for_redistribution' ? ' · local private' : ''}
+                </small>
+              </div>
+            </article>
+          ))}
+        </AnswerDisclosure>
+      ) : null}
+      {graphHits.length > 0 ? (
+        <AnswerDisclosure heading={['Graph context', `${graphHits.length} linked`]}>
+          {graphHits.slice(0, 6).map((hit) => (
+            <article key={hit.node_id}>
+              <strong>{hit.name}</strong>
+              <p>{hit.evidence}</p>
+            </article>
+          ))}
+        </AnswerDisclosure>
+      ) : null}
     </div>
   )
 }

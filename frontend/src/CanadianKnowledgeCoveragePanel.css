@@ -14,190 +14,135 @@
 }
 
 .canadian-knowledge-heading h2,
+.canadian-knowledge-coverage h3,
 .canadian-knowledge-coverage p {
   margin: 0;
 }
 
-.knowledge-gate-blocked,
-.knowledge-gate-ready {
-  padding: 7px 10px;
+.knowledge-status-ready,
+.knowledge-status-unavailable {
+  padding: 6px 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.knowledge-gate-blocked {
-  color: #7b2f22;
-  background: #f8ddd5;
-}
-
-.knowledge-gate-ready {
+.knowledge-status-ready {
   color: #23552d;
   background: #d9ebd7;
 }
 
-.knowledge-coverage-summary,
-.knowledge-province-grid {
+.knowledge-status-unavailable {
+  color: #78551c;
+  background: #fff4db;
+}
+
+.knowledge-coverage-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
 }
 
-.knowledge-coverage-summary article,
-.knowledge-province-grid article {
+.knowledge-coverage-summary article {
   display: grid;
-  gap: 6px;
-  padding: 12px;
+  gap: 4px;
+  padding: 12px 14px;
   border: 1px solid rgb(85 107 76 / 18%);
   border-radius: 10px;
-  background: rgb(255 255 255 / 72%);
+  background: #fff;
 }
 
 .knowledge-coverage-summary strong {
   font-size: 22px;
+  color: #1f3c2d;
 }
 
-.knowledge-coverage-summary span,
-.knowledge-province-grid small,
-.knowledge-coverage-boundary {
+.knowledge-coverage-summary span {
   color: #5b685f;
-}
-
-.knowledge-province-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.knowledge-province-grid article {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.knowledge-province-grid article strong {
-  color: #7b4a2d;
   font-size: 12px;
 }
 
-.knowledge-coverage-boundary,
-.knowledge-coverage-error {
-  padding-top: 12px;
-  border-top: 1px solid rgb(85 107 76 / 18%);
-  font-size: 13px;
-}
-
-.knowledge-discovery {
+.knowledge-section {
   display: grid;
-  gap: 12px;
-  padding-top: 14px;
-  border-top: 1px solid rgb(85 107 76 / 18%);
+  gap: 10px;
 }
 
-.knowledge-discovery-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 12px;
+.knowledge-section h3 {
+  font-size: 14px;
+  font-weight: 650;
+  color: #2c4738;
 }
 
-.knowledge-discovery-heading h3,
-.knowledge-discovery p {
-  margin: 0;
-}
-
-.knowledge-discovery-heading > strong {
-  color: #7b4a2d;
-  font-size: 13px;
-}
-
-.knowledge-discovery > p {
-  color: #5b685f;
-  font-size: 13px;
-}
-
-.knowledge-acquisition-funnel {
-  margin: 0;
-  padding: 10px;
-  border: 1px solid rgb(85 107 76 / 18%);
-  border-radius: 9px;
-  background: rgb(255 255 255 / 72%);
-  color: #5b685f;
-  font-size: 13px;
-}
-
-.knowledge-discovery-grid {
+.knowledge-item-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-.knowledge-discovery-grid > * {
-  padding: 12px;
+.knowledge-item-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
   border: 1px solid rgb(85 107 76 / 18%);
   border-radius: 10px;
-  background: rgb(255 255 255 / 72%);
+  background: #fff;
 }
 
-.knowledge-discovery-grid summary,
-.knowledge-discovery-grid article {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.knowledge-discovery-grid summary {
-  cursor: pointer;
-}
-
-.knowledge-discovery-grid strong {
-  color: #7b4a2d;
-  font-size: 12px;
-}
-
-.knowledge-review-packets {
+.knowledge-item-card > div:first-child {
   display: grid;
-  gap: 8px;
+  gap: 3px;
+  min-width: 0;
 }
 
-.knowledge-review-packets > summary {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  cursor: pointer;
+.knowledge-item-card strong {
+  font-size: 13px;
+  color: #1f3c2d;
+  overflow-wrap: anywhere;
 }
 
-.knowledge-review-packets h4 {
-  margin: 0;
-}
-
-.knowledge-review-packets details > small {
-  display: block;
-  margin-top: 6px;
+.knowledge-item-card small {
   color: #5b685f;
   font-size: 12px;
 }
 
-.knowledge-review-packets details > .knowledge-review-warning {
-  color: #7b2f22;
-  font-weight: 700;
+.knowledge-item-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #5b685f;
 }
 
-.knowledge-discovery-boundary {
+.knowledge-item-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edf3e7;
+  color: #285546;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.knowledge-coverage-error,
+.knowledge-coverage-note {
   padding-top: 10px;
-  border-top: 1px solid rgb(85 107 76 / 14%);
+  border-top: 1px solid rgb(85 107 76 / 16%);
+  color: #5b685f;
+  font-size: 12.5px;
 }
 
 @media (max-width: 760px) {
   .canadian-knowledge-heading,
-  .knowledge-discovery-heading,
-  .knowledge-coverage-summary,
-  .knowledge-province-grid,
-  .knowledge-discovery-grid {
+  .knowledge-item-grid {
     grid-template-columns: 1fr;
   }
 
-  .canadian-knowledge-heading > span,
-  .knowledge-discovery-heading > strong {
+  .canadian-knowledge-heading > span {
     justify-self: start;
-    text-align: left;
   }
 }

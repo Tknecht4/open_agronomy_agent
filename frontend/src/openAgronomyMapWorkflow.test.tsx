@@ -788,7 +788,7 @@ const selectActiveField = async (value: string) => {
 }
 
 const selectExample = async (id = 'central-alberta-barley', returnToMap = false) => {
-  await screen.findByText('Local runtime · connected mode')
+  await screen.findByText('Connected')
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'Active field' })).toBeEnabled())
   fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: `sample:${id}` } })
   if (returnToMap) openPrimaryPage('Map')
@@ -804,7 +804,7 @@ describe('Open Agronomy map upload workflow', () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
     installFetchMock()
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     expect(screen.getByRole('button', { name: 'Together' })).toHaveAttribute('aria-pressed', 'true')
     expect(await screen.findByTestId('mock-leaflet-map')).toHaveAttribute('data-geometry-kind', 'none')
     expect(screen.getByLabelText('Your question')).toBeVisible()
@@ -817,7 +817,7 @@ describe('Open Agronomy map upload workflow', () => {
   it('starts with conversation and lets users inspect runtime or map without losing a drafted question', async () => {
     installFetchMock()
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     expect(screen.getByRole('button', { name: 'Conversation' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('No field attached')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Convert units' }))
@@ -836,13 +836,13 @@ describe('Open Agronomy map upload workflow', () => {
   it('updates the next-question context when an example is selected and keeps its provenance explicit', async () => {
     installFetchMock()
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     fireEvent.click(screen.getByRole('button', { name: /Explore an example field/i }))
     const context = screen.getByLabelText('Context for next question')
     expect(within(context).getByText('Demonstration inputs')).toBeVisible()
     expect(within(context).getByText(/barley · Boundary · area estimate/i)).toBeVisible()
     fireEvent.click(within(context).getByText('Demonstration inputs'))
-    expect(within(context).getByText(/not your field record/)).toBeVisible()
+    expect(within(context).getByText(/Example field for demonstration/)).toBeVisible()
     fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: '' } })
     expect(screen.getByText('No field attached')).toBeVisible()
     expect(screen.queryByText('Demonstration inputs')).not.toBeInTheDocument()
@@ -916,7 +916,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(await screen.findByTestId('mock-leaflet-map')).toHaveAttribute('data-geometry-kind', 'none')
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/geo/priors')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: /Explore an example field/i }))
-    expect(await screen.findByText(/Regional context refreshed: AAFC Alberta Detailed Soil Survey AB_SOIL_ABD192014361 matched/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Regional context refreshed: AAFC Alberta Detailed Soil Survey AB_SOIL_ABD192014361/i)).toBeInTheDocument()
     expect(await screen.findByTestId('mock-leaflet-map')).toHaveAttribute('data-geometry-kind', 'polygon')
     expect(screen.getByTestId('mock-leaflet-map')).toHaveAttribute('data-first-lon', '-113.608')
 
@@ -938,7 +938,7 @@ describe('Open Agronomy map upload workflow', () => {
             location: { latitude: 53.3, longitude: -113.6 }, method: 'WGS84 ellipsoid' }, layers: [], warnings: [], elapsed_ms: 1 })
       : base(input, init))
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     await waitFor(() => expect(screen.getByLabelText('Active field')).toBeEnabled())
     fireEvent.change(screen.getByLabelText('Active field'), { target: { value: 'sample:central-alberta-barley' } })
     openPrimaryPage('Map')
@@ -967,9 +967,9 @@ describe('Open Agronomy map upload workflow', () => {
     requestMapWeather()
     expect(await screen.findByTestId('map-nasa-power-summary')).toHaveTextContent('1/3 days')
     expect(screen.getByText('1 of 3 requested days available')).toBeVisible()
-    expect(screen.getByText('Observed UTC 2026-09-25')).toBeVisible()
+    expect(screen.getByText('Observed Sep 25, 2026')).toBeVisible()
     expect(screen.getByText('0.0 mm')).toBeVisible()
-    expect(screen.getByText(/Totals include only published observations/)).toBeVisible()
+    expect(screen.getByText(/published gridded observations only/)).toBeVisible()
   })
 
   it('does not present an empty successful weather response as available observations', async () => {
@@ -991,7 +991,7 @@ describe('Open Agronomy map upload workflow', () => {
 
     await selectExample('central-alberta-barley', true)
 
-    expect(screen.getByText('On request', { selector: '.map-weather-pill small' })).toBeVisible()
+    expect(screen.getByText('Check weather', { selector: '.map-weather-pill small' })).toBeVisible()
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/tools/weather-power')).toBe(false)
     requestMapWeather()
     expect(await screen.findByTestId('map-nasa-power-summary')).toHaveTextContent('3.2 mm · 2.9 m/s')
@@ -999,7 +999,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(screen.getByText('19.3 °C')).toBeInTheDocument()
     expect(screen.getByText('3.2 mm')).toBeInTheDocument()
     expect(screen.getByText('2.9 m/s')).toBeInTheDocument()
-    expect(screen.getByText(/NASA POWER is gridded weather context, not an on-field sensor/i)).toBeInTheDocument()
+    expect(screen.getByText(/Gridded satellite weather/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Official NASA POWER response' })).toHaveAttribute('href', nasaPowerConditions.source)
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh NASA POWER field weather' }))
@@ -1152,13 +1152,13 @@ describe('Open Agronomy map upload workflow', () => {
       },
     })
     expect(await screen.findByText('manitoba-note.txt')).toBeInTheDocument()
-    expect(screen.getByText(/1 excerpts · context only · not persisted/i)).toBeInTheDocument()
-    expect(screen.getByText(`SHA-256 ${'a'.repeat(64)}`)).toBeInTheDocument()
+    expect(screen.getByText(/1 excerpt · Session only/i)).toBeInTheDocument()
+    expect(screen.queryByText(`SHA-256 ${'a'.repeat(64)}`)).not.toBeInTheDocument()
     expect(
       fetchMock.mock.calls.some(([url]) => String(url) === '/api/private-knowledge/inspect'),
     ).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: /Clear session references/i }))
-    expect(screen.queryByText(`SHA-256 ${'a'.repeat(64)}`)).not.toBeInTheDocument()
+    expect(screen.queryByText('manitoba-note.txt')).not.toBeInTheDocument()
   })
 
   it('presents field tools and prior turns as a focused map conversation', async () => {
@@ -1191,18 +1191,14 @@ describe('Open Agronomy map upload workflow', () => {
     expect(screen.getByText('Moderate')).toHaveAttribute('title', 'medium')
     expect(screen.getAllByText('6 retrieved').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('1 linked').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('0 matched')).toBeInTheDocument()
-    const checksDisclosure = screen.getAllByText('Evidence checks')
-      .map((node) => node.closest('details'))
+    expect(screen.queryByText('0 matched')).not.toBeInTheDocument()
+    const retrievedEvidenceDisclosure = screen.getAllByText('Retrieved context')
+      .map(node => node.closest('details'))
       .find((node): node is HTMLDetailsElement => node instanceof HTMLDetailsElement)
-    const liveSourcesDisclosure = screen.getByText('Live public sources').closest('details')
-    const retrievedEvidenceDisclosure = screen.getAllByText('Retrieved context').map(node => node.closest('details')).find(Boolean)
-    expect(checksDisclosure).toBeDefined()
-    expect(checksDisclosure).not.toHaveAttribute('open')
-    expect(liveSourcesDisclosure).not.toHaveAttribute('open')
+    expect(retrievedEvidenceDisclosure).toBeDefined()
     expect(retrievedEvidenceDisclosure).not.toHaveAttribute('open')
-    fireEvent.click(checksDisclosure!.querySelector('summary')!)
-    expect(checksDisclosure).toHaveAttribute('open')
+    fireEvent.click(retrievedEvidenceDisclosure!.querySelector('summary')!)
+    expect(retrievedEvidenceDisclosure).toHaveAttribute('open')
     expect(screen.getByText('Showing 4 of 6 documents.')).toBeInTheDocument()
     expect(screen.queryByText('fertility_diagnostic')).not.toBeInTheDocument()
   })
@@ -1229,14 +1225,14 @@ describe('Open Agronomy map upload workflow', () => {
     installFetchMock()
     const firstRender = render(<OpenAgronomyApp />)
 
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     const question = screen.getByLabelText('Your question')
     fireEvent.change(question, { target: { value: 'What should I inspect in the wet patch tomorrow?' } })
     fireEvent(window, new Event('offline'))
 
-    expect(await screen.findByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(await screen.findByText('Server disconnected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled()
-    expect(screen.getByText(/This device cannot generate an answer/i)).toBeInTheDocument()
+    expect(screen.getByText(/local server is unreachable/i)).toBeInTheDocument()
 
     firstRender.unmount()
     window.location.hash = '#analyze'
@@ -1281,13 +1277,13 @@ describe('Open Agronomy map upload workflow', () => {
     window.localStorage.setItem('open-agronomy-agent.active-field.v1', 'field-recovered')
     render(<OpenAgronomyApp />)
 
-    expect(await screen.findByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(await screen.findByText('Server disconnected')).toBeInTheDocument()
     const question = screen.getByLabelText('Your question')
     fireEvent.change(question, { target: { value: 'Inspect the wet patch tomorrow.' } })
     serverAvailable = true
     fireEvent.click(screen.getByRole('button', { name: 'Retry local runtime' }))
 
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     expect(question).toHaveValue('Inspect the wet patch tomorrow.')
     expect(await screen.findByRole('heading', { name: 'Questions · Recovered field' })).toBeInTheDocument()
     expect(screen.getByText('What did we inspect?')).toBeInTheDocument()
@@ -1311,11 +1307,11 @@ describe('Open Agronomy map upload workflow', () => {
       return jsonResponse({})
     }))
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(await screen.findByText('Server disconnected')).toBeInTheDocument()
     serverAvailable = true
     fireEvent.click(screen.getByRole('button', { name: 'Retry local runtime' }))
     expect(await screen.findByText('Failed to fetch configs')).toBeInTheDocument()
-    expect(screen.getByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(screen.getByText('Server disconnected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled()
   })
 
@@ -1356,7 +1352,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(await screen.findByText('Answer chat-field-a')).toBeInTheDocument()
 
     fireEvent(window, new Event('offline'))
-    expect(await screen.findByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(await screen.findByText('Server disconnected')).toBeInTheDocument()
     fireEvent(window, new Event('online'))
     await waitFor(() => expect(resolveDelayedRecovery).toBeDefined())
 
@@ -1369,7 +1365,7 @@ describe('Open Agronomy map upload workflow', () => {
       trace: { retrieved_docs: [], graph_hits: [], tool_invocations: [] },
     }] })) })
 
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Active field' })).toHaveValue('field-b')
     expect(screen.getByRole('combobox', { name: 'Saved conversations' })).toHaveValue('chat-field-b')
     expect(screen.getByText('Answer chat-field-b')).toBeInTheDocument()
@@ -1404,14 +1400,14 @@ describe('Open Agronomy map upload workflow', () => {
     expect(await screen.findByText('Answer chat-old')).toBeInTheDocument()
 
     fireEvent(window, new Event('offline'))
-    expect(await screen.findByText('Runtime unavailable · notes only')).toBeInTheDocument()
+    expect(await screen.findByText('Server disconnected')).toBeInTheDocument()
     fireEvent(window, new Event('online'))
     await waitFor(() => expect(resolveDelayedRecovery).toBeDefined())
     fireEvent.change(screen.getByRole('combobox', { name: 'Saved conversations' }), { target: { value: 'chat-new' } })
     expect(await screen.findByText('Answer chat-new')).toBeInTheDocument()
     await act(async () => { resolveDelayedRecovery!(detail('chat-old')) })
 
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Saved conversations' })).toHaveValue('chat-new')
     expect(screen.getByText('Answer chat-new')).toBeInTheDocument()
     expect(screen.queryByText('Answer chat-old')).not.toBeInTheDocument()
@@ -1423,7 +1419,7 @@ describe('Open Agronomy map upload workflow', () => {
     installFetchMock()
     render(<OpenAgronomyApp />)
 
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     const notice = await screen.findByTestId('offline-storage-recovery-notice')
     expect(notice).toHaveTextContent('Unreadable local data was preserved')
     expect(notice).toHaveTextContent('Download recovery file')
@@ -1719,7 +1715,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     const question = screen.getByLabelText('Your question')
     fireEvent.change(question, { target: { value: 'What changed in the wet patch?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
@@ -1754,7 +1750,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Can I review this field?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('connection ended before the answer receipt arrived')
@@ -1792,7 +1788,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     for (let index = 0; index < 8; index += 1) {
       fireEvent.change(screen.getByLabelText('Your question'), { target: { value: `Unresolved question ${index}` } })
       fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
@@ -1829,7 +1825,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Bound question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('answer receipt belongs to a different request')
@@ -1925,7 +1921,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Old question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     await waitFor(() => expect(baseFetch.mock.calls.some(([url]) => String(url) === '/api/sessions/session-old-stream/turns/stream')).toBe(true))
@@ -1971,7 +1967,7 @@ describe('Open Agronomy map upload workflow', () => {
       return baseImplementation(input, init)
     })
     render(<OpenAgronomyApp />)
-    expect(await screen.findByText('Local runtime · connected mode')).toBeInTheDocument()
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question before switch' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     await waitFor(() => expect(baseFetch.mock.calls.some(([url]) => String(url) === '/api/sessions/session-late-response/turns/stream')).toBe(true))
@@ -2048,7 +2044,7 @@ describe('Open Agronomy map upload workflow', () => {
     }
     const noSelectionFetch = installFetchMock(emptyDemoFields, uploadPayload, [staleSummary])
     const firstRender = render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     expect(screen.getByRole('button', { name: 'Plan a soil sample' })).toBeInTheDocument()
     expect(noSelectionFetch.mock.calls.some(([url]) => String(url) === '/api/sessions/session-sample-only')).toBe(false)
     firstRender.unmount()
@@ -2221,7 +2217,7 @@ describe('Open Agronomy map upload workflow', () => {
       String(input) === '/api/fields' && (!init?.method || init.method === 'GET')
         ? pendingFields : baseImplementation(input, init))
     render(<OpenAgronomyApp />)
-    await screen.findByText('Local runtime · connected mode')
+    await screen.findByText('Connected')
     const composer = screen.getByLabelText('Your question') as HTMLTextAreaElement
     fireEvent.change(composer, { target: { value: 'Question while the saved field is loading' } })
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled()
@@ -2709,4 +2705,122 @@ it.each(['general', 'example'])('clears a saved season when changing to %s quest
   const next = requests().find(turn => turn.message === 'New scope question')
   expect(next.session_context.field_season).toBeUndefined()
   expect(next.session_context.field_context.field_season).toBeUndefined()
+})
+
+describe('Round 3 Questions declutter, rename/archive, acreage parity, and calculation sources', () => {
+  it('cleans raw soil survey IDs from saved chat titles and supports renaming and archiving via PATCH', async () => {
+    const initialSession = {
+      session_id: 'sess-clean-1',
+      title: 'AAFC Alberta Detailed Soil Survey AB_SOIL_ABD192014356',
+      status: 'active',
+      archived: false,
+      turns: [],
+      turns_included: true,
+      context: { field_conversation_key: 'general' },
+    }
+    let currentTitle = initialSession.title
+    let isArchived = false
+    const base = installFetchMock(emptyDemoFields, uploadPayload, [initialSession])
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/sessions/sess-clean-1' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        if (typeof body.title === 'string') currentTitle = body.title
+        if (body.archived === true) isArchived = true
+        return jsonResponse({ ...initialSession, title: currentTitle, archived: isArchived, status: isArchived ? 'archived' : 'active' })
+      }
+      return base(input, init)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    window.location.hash = '#analyze'
+
+    render(<OpenAgronomyApp />)
+    const select = await screen.findByRole('combobox', { name: 'Saved conversations' })
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'General chat' })).toBeInTheDocument())
+    expect(screen.queryByText(/AB_SOIL_ABD192014356/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename conversation' }))
+    const titleInput = screen.getByLabelText('Conversation title')
+    fireEvent.change(titleInput, { target: { value: 'Spring fertility plan' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(within(screen.getByRole('combobox', { name: 'Saved conversations' })).getByRole('option', { name: 'Spring fertility plan' })).toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledWith('/api/sessions/sess-clean-1', expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ title: 'Spring fertility plan' }),
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive conversation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+
+    await waitFor(() => expect(within(screen.getByRole('combobox', { name: 'Saved conversations' })).queryByRole('option', { name: 'Spring fertility plan' })).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledWith('/api/sessions/sess-clean-1', expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ archived: true, status: 'archived' }),
+    }))
+  })
+
+  it('uses geodesic boundary area in Questions and resets cleanly to General overview', async () => {
+    const geodesicField = {
+      id: 'geo-parity-field',
+      field_context_id: 'geo-parity-field',
+      name: 'Quarter Section 155',
+      crop: 'barley',
+      region: 'Leduc County',
+      jurisdiction: 'Alberta',
+      concern: '',
+      notes: '',
+      acres: '155',
+      boundary_area_m2: 627667.43,
+      geometry: {
+        kind: 'polygon' as const,
+        points: [
+          { lat: 53.296, lon: -113.608 },
+          { lat: 53.296, lon: -113.592 },
+          { lat: 53.304, lon: -113.592 },
+          { lat: 53.304, lon: -113.608 },
+        ],
+        acres: 155.1,
+      },
+      createdAt: '2026-11-05',
+      storageMode: 'account_workspace',
+    }
+    window.localStorage.setItem('open-agronomy-agent.active-field.v1', geodesicField.id)
+    window.location.hash = '#analyze'
+    installFetchMock({ ...emptyDemoFields, fields: [geodesicField] })
+
+    render(<OpenAgronomyApp />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Map' }))
+    expect(await screen.findByText(/155\.1 ac · boundary estimate/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: '' } })
+    expect(await screen.findByText('No location selected')).toBeInTheDocument()
+  })
+
+  it('shows Local calculation in Sources & checks for deterministic calculator turns without zero-count noise', async () => {
+    const turn = publicityTurn('tool')
+    turn.trace!.route = { question_type: 'conceptual', risk_level: 'low' }
+    turn.trace!.retrieved_docs = []
+    turn.trace!.graph_hits = []
+    turn.trace!.tool_invocations = [
+      {
+        schema_version: 'open_agronomy_agent.tool_result.v1',
+        tool_id: 'agronomic_calculator',
+        operation: 'unit_conversion',
+        status: 'calculated',
+        authority_role: 'supplied_inputs_arithmetic_only',
+        payload: { kind: 'unit_conversion', status: 'calculated', value: 112.1, unit: 'kg/ha' },
+      },
+    ]
+    installPublicitySavedTurn(turn)
+    render(<OpenAgronomyApp />)
+    await screen.findByText(turn.answer)
+    fireEvent.click(screen.getByRole('button', { name: /Sources & checks/ }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Sources & checks' }))
+    expect(dialog.getAllByText('Local calculation').length).toBeGreaterThan(0)
+    expect(dialog.queryByText('Conceptual')).not.toBeInTheDocument()
+    expect(dialog.queryByText(/not checked/i)).not.toBeInTheDocument()
+    expect(dialog.queryByText('0 retrieved')).not.toBeInTheDocument()
+    expect(dialog.queryByText('0 linked')).not.toBeInTheDocument()
+  })
 })

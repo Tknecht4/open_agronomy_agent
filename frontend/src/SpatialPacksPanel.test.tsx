@@ -69,7 +69,7 @@ describe('SpatialPacksPanel', () => {
     render(<SpatialPacksPanel />)
 
     expect(
-      await screen.findByText(/Installed once in your local Open Agronomy app data folder/i),
+      await screen.findByText(/Installed once in your local app data folder/i),
     ).toBeInTheDocument()
     expect(screen.getByText('Prairie Detailed Soil Survey (AB / SK / MB)')).toBeInTheDocument()
     expect(screen.getByText('Canada & U.S. Administrative Boundaries')).toBeInTheDocument()
@@ -142,7 +142,8 @@ describe('SpatialPacksPanel', () => {
       const installButton = await screen.findByRole('button', { name: /Install pack/i })
       fireEvent.click(installButton)
 
-      expect(await screen.findByText('Downloading pinned official source archives...')).toBeInTheDocument()
+      expect(await screen.findByText('Downloading source files')).toBeInTheDocument()
+      expect(screen.getByText('Downloading pinned official source archives...')).toBeInTheDocument()
 
       await waitFor(() => {
         expect(screen.getByText('2/2 installed')).toBeInTheDocument()

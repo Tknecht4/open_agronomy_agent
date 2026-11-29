@@ -35,7 +35,7 @@ describe('source card normalization', () => {
     expect(card.provider).toBe('USDA NRCS')
     expect(card.statusTone).toBe('ok')
     expect(card.facts).toContain('Clarion: Well drained, HSG B / Nicollet: Somewhat poorly drained, HSG B/D')
-    expect(card.limitation).toContain('map-unit prior')
+    expect(card.limitation).toBe('')
     expect(card.sourceLabel).toBe('USDA NRCS Soil Data Access')
   })
 
@@ -50,15 +50,15 @@ describe('source card normalization', () => {
     const card = buildPublicToolCard(tool)
     expect(card.statusTone).toBe('attention')
     expect(card.statusLabel).toBe('partial coverage')
-    expect(card.facts).toContain('Observed UTC 2026-09-23–2026-09-25')
+    expect(card.facts).toContain('Observed Sep 23–25, 2026')
     expect(card.facts).toContain('0 mm precip (1 observed day)')
     expect(card.facts).toContain('12.5 C mean temp (3 observed days)')
-    expect(card.limitation).toContain('only published observations')
+    expect(card.limitation).toContain('published gridded observations only')
     expect(card.limitation).not.toContain('missing')
     expect(buildSourceCheckSummary([tool], [])).toMatchObject({ attentionCount: 1, unavailableCount: 0 })
   })
 
-  it('summarizes CDL geometry as sampled crop-cover context instead of acreage proof', () => {
+  it('summarizes CDL geometry as sampled crop-cover context without boilerplate noise', () => {
     const card = buildPublicToolCard({
       name: 'cropland_data_layer_geometry',
       payload: {
@@ -77,7 +77,7 @@ describe('source card normalization', () => {
 
     expect(card.title).toBe('CDL boundary crop-cover sample (2024, 2023)')
     expect(card.facts).toEqual(['4 sample points', '2024: Corn 3/4 / 2023: Soybeans 4/4'])
-    expect(card.limitation).toContain('not a planting record')
+    expect(card.limitation).toBe('')
   })
 
   it('reports mixed cover and the unclassified share on both country cards', () => {
@@ -116,7 +116,7 @@ describe('source card normalization', () => {
     expect(card.statusLabel).toBe('needs key')
     expect(card.statusTone).toBe('attention')
     expect(card.facts).toEqual(['Needs AGRONOMY_AGENT_NASS_QUICKSTATS_API_KEY or NASS_API_KEY'])
-    expect(card.limitation).toContain('missing')
+    expect(card.limitation).toContain('unavailable')
   })
 
   it('shows Canadian planned source lanes as attention, not broken adapters', () => {

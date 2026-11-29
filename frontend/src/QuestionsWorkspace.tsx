@@ -1,6 +1,7 @@
-import { Fragment, Suspense, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
+import { Fragment, Suspense, useEffect, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import './QuestionsWorkspace.css'
 import {
+  Archive,
   ArrowUpRight,
   BookOpen,
   CloudSun,
@@ -27,9 +28,10 @@ import {
 } from './offlineStorageRepair'
 import { QuestionContextSummary, type QuestionContextKind } from './QuestionContextSummary'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
-import { powerCoverage } from './weatherPresentation'
+import { formatUtcDateRange, powerCoverage } from './weatherPresentation'
 import type { TurnReadiness } from './turnReadiness'
 import {
+  cleanSessionTitle,
   powerMetricValue,
   sampleProfiles,
   type FieldProfile,
@@ -43,6 +45,21 @@ import type { SessionRecord, Turn } from './types'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then((module) => ({ default: module.LeafletFieldMap })), 'Field map')
 const noopGeometryChange = (_geometry: FieldGeometry) => undefined
+const ACRES_PER_M2 = 1 / 4046.8564224
+
+const resolveFieldAcres = (boundaryAreaM2: number | null | undefined, geometry: FieldGeometry): number | null => {
+  if (typeof boundaryAreaM2 === 'number' && Number.isFinite(boundaryAreaM2) && boundaryAreaM2 > 0) {
+    return boundaryAreaM2 * ACRES_PER_M2
+  }
+  if ((geometry.kind === 'polygon' || geometry.kind === 'geojson') && Number.isFinite(geometry.acres) && geometry.acres > 0) {
+    return geometry.acres
+  }
+  if (geometry.kind === 'polygon') {
+    const estimated = estimatePolygonAcres(geometry.points)
+    return estimated > 0 ? estimated : null
+  }
+  return null
+}
 
 export function QuestionsWorkspace({
   workspaceView,
@@ -60,6 +77,7 @@ export function QuestionsWorkspace({
   scenarioId,
   fieldName,
   field,
+  boundaryAreaM2,
   questionSeason,
   hasSavedFieldDetails,
   geometryReady,
@@ -83,7 +101,6 @@ export function QuestionsWorkspace({
   questionContextEdited,
   questionContextRequiresSave,
   fieldGeometry,
-  sessions: _sessions,
   sessionId,
   generalConversations,
   fieldConversations,
@@ -91,6 +108,8 @@ export function QuestionsWorkspace({
   fieldConversationLabels,
   conversationBaseKey,
   onOpenSavedConversation,
+  onRenameConversation,
+  onArchiveConversation,
   onResetChat,
   onRefreshConversation,
   onRecoverRuntime,
@@ -141,6 +160,7 @@ export function QuestionsWorkspace({
   scenarioId: string
   fieldName: string
   field: FieldProfile
+  boundaryAreaM2?: number | null
   questionSeason: number | null
   hasSavedFieldDetails: boolean
   geometryReady: boolean
@@ -164,7 +184,6 @@ export function QuestionsWorkspace({
   questionContextEdited: boolean
   questionContextRequiresSave: boolean
   fieldGeometry: FieldGeometry
-  sessions: SessionRecord[]
   sessionId: string
   generalConversations: SessionRecord[]
   fieldConversations: SessionRecord[]
@@ -172,6 +191,8 @@ export function QuestionsWorkspace({
   fieldConversationLabels: Map<string, string>
   conversationBaseKey: string
   onOpenSavedConversation: (id: string) => void
+  onRenameConversation: (id: string, title: string) => Promise<void>
+  onArchiveConversation: (id: string) => Promise<void>
   onResetChat: () => void
   onRefreshConversation: () => void
   onRecoverRuntime: () => void
@@ -207,10 +228,56 @@ export function QuestionsWorkspace({
   questionInputRef: RefObject<HTMLTextAreaElement | null>
   followConversationRef: React.MutableRefObject<boolean>
 }) {
+  const [mapFocusRequest, setMapFocusRequest] = useState(0)
+  const [renamingSessionId, setRenamingSessionId] = useState('')
+  const [renameDraft, setRenameDraft] = useState('')
+  const [archivingSessionId, setArchivingSessionId] = useState('')
+  const [sessionActionBusy, setSessionActionBusy] = useState(false)
+
+  useEffect(() => {
+    setRenamingSessionId('')
+    setArchivingSessionId('')
+  }, [sessionId])
+
+  useEffect(() => {
+    if (fieldGeometry.kind === 'none') return
+    const frame = window.requestAnimationFrame(() => setMapFocusRequest((current) => current + 1))
+    return () => window.cancelAnimationFrame(frame)
+  }, [workspaceView, wideWorkspace, fieldGeometry.kind])
+
   const nasaCoverage = powerCoverage(nasaPower.payload)
+  const requestedWeatherRange = formatUtcDateRange(nasaPower.payload?.start, nasaPower.payload?.end)
+  const fieldAcres = resolveFieldAcres(boundaryAreaM2, fieldGeometry)
+  const isGeneralOverview = fieldGeometry.kind === 'none' && !activeFieldContextId && !scenarioId
+  const mapVisible = workspaceView === 'map' || (workspaceView === 'split' && wideWorkspace)
+  const visibleSessions = [...generalConversations, ...fieldConversations]
+  const activeSavedSession = sessionId ? visibleSessions.find((item) => item.session_id === sessionId) : undefined
   const runtimeHealthy = answerCapability.canGenerateAnswer && selectedModelReady && !showModelReadinessNotice && runtimeAccess !== 'unavailable'
   const canSubmit = !isAnalyzing && !savingField && !loadingConversation && fieldsHydrated
     && !questionContextRequiresSave && Boolean(message.trim()) && answerCapability.canGenerateAnswer && questionModelReady
+
+  const submitRename = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!renamingSessionId || !renameDraft.trim() || sessionActionBusy) return
+    setSessionActionBusy(true)
+    try {
+      await onRenameConversation(renamingSessionId, renameDraft.trim())
+      setRenamingSessionId('')
+    } finally {
+      setSessionActionBusy(false)
+    }
+  }
+
+  const confirmArchive = async () => {
+    if (!archivingSessionId || sessionActionBusy) return
+    setSessionActionBusy(true)
+    try {
+      await onArchiveConversation(archivingSessionId)
+      setArchivingSessionId('')
+    } finally {
+      setSessionActionBusy(false)
+    }
+  }
 
   return (
     <>
@@ -259,12 +326,12 @@ export function QuestionsWorkspace({
       </div>
 
       <div className={`map-workspace analyze-workspace view-${workspaceView}`}>
-        {(workspaceView === 'map' || (workspaceView === 'split' && wideWorkspace)) ? (
+        {mapVisible ? (
           <section id="map-panel" className="map-stage" aria-label="Map">
             <div className="map-toolbar">
               <div>
                 <strong>{fieldName || 'Field map'}</strong>
-                <span>{[field.region, field.jurisdiction].filter(Boolean).join(' · ') || 'A location adds context to your questions.'}</span>
+                <span>{[field.region, field.jurisdiction].filter(Boolean).join(' · ') || 'Select a field to focus the map.'}</span>
               </div>
               <div className="map-actions" aria-label="Map tools">
                 {committedWeatherPoint && networkMode === 'online' ? (
@@ -280,7 +347,7 @@ export function QuestionsWorkspace({
                           {powerMetricValue(nasaPower.payload?.parameter_summary?.PRECTOTCORR, 'sum')} mm · {powerMetricValue(nasaPower.payload?.parameter_summary?.WS2M, 'mean')} m/s
                         </small>
                       ) : (
-                        <small>{nasaPower.status === 'idle' ? 'On request' : 'unavailable'}</small>
+                        <small>{nasaPower.status === 'idle' ? 'Check weather' : 'unavailable'}</small>
                       )}
                     </summary>
                     <section className="map-weather-popover" aria-label="NASA POWER recent field weather">
@@ -308,9 +375,12 @@ export function QuestionsWorkspace({
                             <div><span>Mean wind</span><strong>{powerMetricValue(nasaPower.payload?.parameter_summary?.WS2M, 'mean')} m/s</strong>{nasaPower.payload?.parameter_summary?.WS2M?.days !== undefined ? <small>{nasaPower.payload.parameter_summary.WS2M.days} observed {nasaPower.payload.parameter_summary.WS2M.days === 1 ? 'day' : 'days'}</small> : null}</div>
                           </div>
                           <p>{nasaCoverage.observationLabel}{nasaPower.payload?.cache_hit ? ' · local cache' : ''}</p>
-                          <p className="weather-request-window">Requested UTC {nasaPower.payload?.start}–{nasaPower.payload?.end}</p>
-                          {nasaPower.status === 'partial_available' ? <p className="weather-coverage-note">This is a partial window. Totals include only published observations.</p> : null}
-                          <p>{nasaPower.payload?.boundary || 'NASA POWER is gridded weather context, not an on-field sensor.'}</p>
+                          {requestedWeatherRange ? <p className="weather-request-window">Requested {requestedWeatherRange}</p> : null}
+                          <p className={nasaPower.status === 'partial_available' ? 'weather-coverage-note' : undefined}>
+                            {nasaPower.status === 'partial_available'
+                              ? 'Partial window — totals reflect published gridded observations only.'
+                              : 'Gridded satellite weather (NASA POWER).'}
+                          </p>
                           {nasaPower.payload?.source ? (
                             <a href={nasaPower.payload.source} target="_blank" rel="noreferrer">Official NASA POWER response</a>
                           ) : null}
@@ -320,11 +390,6 @@ export function QuestionsWorkspace({
                       )}
                     </section>
                   </details>
-                ) : null}
-                {hasSavedFieldDetails ? (
-                  <button type="button" className="map-secondary-action" onClick={onOpenFieldDetails}>
-                    <Pencil size={15} /> Edit in Farms
-                  </button>
                 ) : null}
               </div>
             </div>
@@ -338,9 +403,11 @@ export function QuestionsWorkspace({
               }
             >
               <LeafletFieldMap
+                key={isGeneralOverview ? 'general-overview' : 'field-map'}
                 onLayerSelectionChange={onMapLayersChange}
                 onManageDataPacks={onManageDataPacks}
                 fieldKey={activeFieldContextId || scenarioId || 'general'}
+                focusRequest={mapFocusRequest}
                 allowNetwork={networkMode === 'online'}
                 mode="inspect"
                 scenarioId={scenarioId}
@@ -360,8 +427,8 @@ export function QuestionsWorkspace({
                 <strong>
                   {fieldGeometry.kind === 'point'
                     ? 'Point location'
-                    : fieldGeometry.kind === 'polygon'
-                      ? `${estimatePolygonAcres(fieldGeometry.points).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`
+                    : fieldAcres !== null
+                      ? `${fieldAcres.toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`
                       : fieldGeometry.kind === 'geojson'
                         ? 'Complete imported boundary'
                         : 'No location selected'}
@@ -419,30 +486,100 @@ export function QuestionsWorkspace({
             edited={questionContextEdited}
             requiresSave={questionContextRequiresSave}
             editingLocation={false}
-            onOpenField={onOpenFieldDetails}
+            onOpenField={!mapVisible || questionContextRequiresSave ? onOpenFieldDetails : undefined}
           />
           <div className="conversation-controls">
-            <label htmlFor="saved-conversation">Saved conversations</label>
-            <select
-              id="saved-conversation"
-              aria-label="Saved conversations"
-              value={sessionId && [...generalConversations, ...fieldConversations].some(item => item.session_id === sessionId) ? sessionId : ''}
-              onChange={(event) => onOpenSavedConversation(event.target.value)}
-            >
-              <option value="" disabled>{sessionId ? 'Select a saved chat' : 'New chat · unsaved until asked'}</option>
-              <optgroup label="General">
-                {generalConversations.map(item => (
-                  <option key={item.session_id} value={item.session_id}>{generalConversationLabels.get(item.session_id)}</option>
-                ))}
-              </optgroup>
-              {conversationBaseKey !== 'general' ? (
-                <optgroup label={activeFieldContextId ? `Current field · ${fieldName}` : `Example field · ${fieldName}`}>
-                  {fieldConversations.map(item => (
-                    <option key={item.session_id} value={item.session_id}>{fieldConversationLabels.get(item.session_id)}</option>
-                  ))}
-                </optgroup>
-              ) : null}
-            </select>
+            {renamingSessionId ? (
+              <form className="conversation-rename-form" onSubmit={(event) => void submitRename(event)}>
+                <label className="sr-only" htmlFor="rename-conversation-input">Conversation title</label>
+                <input
+                  id="rename-conversation-input"
+                  aria-label="Conversation title"
+                  value={renameDraft}
+                  maxLength={120}
+                  disabled={sessionActionBusy}
+                  autoFocus
+                  onChange={(event) => setRenameDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') setRenamingSessionId('')
+                  }}
+                />
+                <button type="submit" disabled={sessionActionBusy || !renameDraft.trim()}>
+                  {sessionActionBusy ? 'Saving…' : 'Save'}
+                </button>
+                <button type="button" disabled={sessionActionBusy} onClick={() => setRenamingSessionId('')}>
+                  Cancel
+                </button>
+              </form>
+            ) : archivingSessionId ? (
+              <div className="conversation-archive-confirm" role="group" aria-label="Confirm archive conversation">
+                <span>Archive this conversation?</span>
+                <button
+                  type="button"
+                  className="archive-confirm-danger"
+                  disabled={sessionActionBusy}
+                  onClick={() => void confirmArchive()}
+                >
+                  {sessionActionBusy ? 'Archiving…' : 'Archive'}
+                </button>
+                <button type="button" disabled={sessionActionBusy} onClick={() => setArchivingSessionId('')}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <>
+                <label htmlFor="saved-conversation">Saved conversations</label>
+                <select
+                  id="saved-conversation"
+                  aria-label="Saved conversations"
+                  value={activeSavedSession ? sessionId : ''}
+                  onChange={(event) => onOpenSavedConversation(event.target.value)}
+                >
+                  <option value="" disabled>{sessionId ? 'Select a saved chat' : 'New chat · unsaved until asked'}</option>
+                  <optgroup label="General">
+                    {generalConversations.map(item => (
+                      <option key={item.session_id} value={item.session_id}>{generalConversationLabels.get(item.session_id)}</option>
+                    ))}
+                  </optgroup>
+                  {conversationBaseKey !== 'general' ? (
+                    <optgroup label={activeFieldContextId ? `Current field · ${fieldName}` : `Example field · ${fieldName}`}>
+                      {fieldConversations.map(item => (
+                        <option key={item.session_id} value={item.session_id}>{fieldConversationLabels.get(item.session_id)}</option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                </select>
+                {activeSavedSession ? (
+                  <div className="conversation-session-actions">
+                    <button
+                      type="button"
+                      aria-label="Rename conversation"
+                      title="Rename conversation"
+                      disabled={isAnalyzing || sessionActionBusy}
+                      onClick={() => {
+                        setArchivingSessionId('')
+                        setRenameDraft(cleanSessionTitle(activeSavedSession.title, fieldName || 'Chat'))
+                        setRenamingSessionId(activeSavedSession.session_id)
+                      }}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Archive conversation"
+                      title="Archive conversation"
+                      disabled={isAnalyzing || sessionActionBusy}
+                      onClick={() => {
+                        setRenamingSessionId('')
+                        setArchivingSessionId(activeSavedSession.session_id)
+                      }}
+                    >
+                      <Archive size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
 
           {offlineStorageRepair ? (
@@ -547,12 +684,12 @@ export function QuestionsWorkspace({
                       {label}<ArrowUpRight size={16} />
                     </button>
                   ))}
+                  {!fieldName ? (
+                    <button type="button" onClick={() => onSelectScenario(sampleProfiles[0].id)}>
+                      Explore an example field<ArrowUpRight size={16} />
+                    </button>
+                  ) : null}
                 </div>
-                {!fieldName ? (
-                  <button type="button" className="text-button" onClick={() => onSelectScenario(sampleProfiles[0].id)}>
-                    Explore an example field <ArrowUpRight size={14} />
-                  </button>
-                ) : null}
               </div>
             ) : null}
             {turns.slice(-visibleTurnCount).map((turn) => (

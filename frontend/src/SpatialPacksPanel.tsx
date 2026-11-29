@@ -73,9 +73,35 @@ export type SpatialPackVerifyResponse = {
 }
 
 export type SpatialPacksPanelProps = {
-  compact?: boolean
   pollIntervalMs?: number
   onCatalogChanged?: () => void
+}
+
+function formatStageLabel(stage: string): string {
+  const normalized = stage.trim().toLowerCase()
+  switch (normalized) {
+    case 'queued':
+      return 'Queued'
+    case 'downloading':
+      return 'Downloading source files'
+    case 'extracting':
+      return 'Extracting files'
+    case 'building':
+    case 'indexing':
+      return 'Building local map index'
+    case 'verifying':
+      return 'Verifying checksums'
+    case 'installing':
+      return 'Installing pack'
+    case 'completed':
+      return 'Install complete'
+    case 'failed':
+      return 'Install failed'
+    default: {
+      const cleaned = stage.replace(/[_-]+/g, ' ').trim()
+      return cleaned ? `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}` : 'Installing'
+    }
+  }
 }
 
 function formatDiskMb(mb: number | null | undefined): string {
@@ -113,7 +139,6 @@ function statusBadgeLabel(status: SpatialPackStatus): string {
 }
 
 export function SpatialPacksPanel({
-  compact = false,
   pollIntervalMs = 2000,
   onCatalogChanged,
 }: SpatialPacksPanelProps) {
@@ -271,7 +296,7 @@ export function SpatialPacksPanel({
 
   return (
     <section
-      className={`spatial-packs-panel${compact ? ' spatial-packs-panel--compact' : ''}`}
+      className="spatial-packs-panel"
       aria-label="Offline map data packs"
     >
       <header className="spatial-packs-header">
@@ -281,7 +306,7 @@ export function SpatialPacksPanel({
           <p className="spatial-packs-storage-notice">
             <HardDrive size={15} aria-hidden="true" />
             <span>
-              Installed once in your local Open Agronomy app data folder — persists across updates and cache cleanups.
+              Installed once in your local app data folder — persists across updates and cache cleanups.
               {catalog?.storage_location ? (
                 <code className="spatial-packs-path">{catalog.storage_location}</code>
               ) : null}
@@ -419,7 +444,7 @@ export function SpatialPacksPanel({
                   <div className="spatial-pack-progress" role="status" aria-live="polite">
                     <Loader2 size={15} className="spatial-packs-spin" aria-hidden="true" />
                     <div>
-                      <strong>{pack.job.stage}</strong>
+                      <strong>{formatStageLabel(pack.job.stage)}</strong>
                       <span>{pack.job.message}</span>
                     </div>
                   </div>
@@ -455,9 +480,6 @@ export function SpatialPacksPanel({
                     {pack.estimated_download_mb ? ` · ~${formatDiskMb(pack.estimated_download_mb)} download` : ''}
                   </span>
                   {verifiedText ? <span>Verified {verifiedText}</span> : null}
-                  {pack.installed_path ? (
-                    <code className="spatial-packs-path">{pack.installed_path}</code>
-                  ) : null}
                 </div>
 
                 <div className="spatial-pack-layers">

@@ -168,7 +168,7 @@ export function answerExecutionOrigin(turn: Turn | null | undefined): AnswerExec
   } else return unavailable('The retained final origin is not recognized.', execution)
   return {
     status: 'recorded', execution, finalOrigin,
-    detail: 'Origin recorded for this answer. This does not establish source support, current authority or agronomic validity.',
+    detail: '',
     modelResponseBound: originClass === 'configured_model',
   }
 }

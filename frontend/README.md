@@ -16,7 +16,7 @@ Run `npm run test:audit` and `npm run audit:dependencies -- --report <new-json-p
 - `src/hooks/useRuntimeSession.ts`, `src/hooks/useFieldWorkspaceState.ts`, and `src/hooks/useTurnSubmission.ts` encapsulate runtime/session hydration, active field/map state, and turn submission invariants (turn-readiness binding, stale-preview rejection, dispatch-only operation UUIDs, session-refresh retry, and unsaved-context gating).
 - `src/QuestionsWorkspace.tsx` (`QuestionsWorkspace.css`) owns `#analyze` (context toolbar, Conversation/Together/Map split, read-only field map + NASA POWER weather popover, conversation thread, and composer).
 - `src/AnswerRendering.tsx`, `src/AnswerSourcesDialog.tsx` (`AnswerSourcesDialog.css`), `src/sseStream.ts`, and `src/agronomyAppTypes.ts` own answer markdown/origin rendering, per-turn **Sources & checks** inspection, SSE parsing, and shared workspace types/helpers.
-- `src/SourcesPage.tsx` (`SourcesPage.css`), `src/SpatialPacksPanel.tsx` (`SpatialPacksPanel.css`), and `src/AdapterReadinessPanel.tsx` are the lazy-loaded data-management view (`#sources`, including `#sources?tab=packs` for managed offline map data packs and connection/adapter diagnostics).
+- `src/SourcesPage.tsx` (`SourcesPage.css`), `src/SpatialPacksPanel.tsx` (`SpatialPacksPanel.css`), `src/CanadianKnowledgeCoveragePanel.tsx`, and `src/AdapterReadinessPanel.tsx` are the lazy-loaded data-management view (`#sources`, including `#sources?tab=packs` for managed offline map data packs, installed offline reference corpora/knowledge graphs, private session references, and public open-API connection status).
 - `src/FarmWorkspace.tsx` (`FarmWorkspace.css`) owns farm scope and loading. `FarmDirectory.tsx` and `FarmFieldList.tsx` render the expandable directory. `FieldDossier.tsx` owns field detail; `FieldTechnicalDetails.tsx` renders readable boundary/revision and regional context summaries without raw JSON dumps.
 - `src/design-tokens.css` defines shared design tokens; `WorkspaceShell.css` owns shell chrome, navigation, dialogs, and shared controls; feature stylesheets (`FarmWorkspace.css`, `QuestionsWorkspace.css`, `AnswerSourcesDialog.css`, `SourcesPage.css`, `InfoPages.css`, `FieldRecords.css`) own page layouts.
 - `src/WorkspaceNavigation.tsx` owns the open desktop sidebar and native mobile navigation drawer.
@@ -31,7 +31,7 @@ Run `npm run test:audit` and `npm run audit:dependencies -- --report <new-json-p
 - `src/QuestionContextSummary.tsx` and `src/fieldRuntimeAvailability.ts` keep missing context/capability state explicit.
 - `src/sourceCards.ts` formats per-turn answer sources, checks, and map evidence cards.
 - `src/offlineDrafts.ts` and `src/offlineStorageRepair.ts` preserve unsent question drafts and quarantine unreadable local storage for explicit recovery.
-- `src/OpenAgronomyInfoPages.tsx` (`InfoPages.css`) renders the local-first Privacy (with `/api/workspace/export`) and About views.
+- `src/OpenAgronomyInfoPages.tsx` (`InfoPages.css`) renders the local-first Privacy (with verified `.zip` Workspace backup & restore via `/api/workspace/backup` and `/api/workspace/restore`, plus lightweight JSON export via `/api/workspace/export`) and About views.
 
 ## Navigation and model settings
 
@@ -49,7 +49,7 @@ Inputs are API responses, user-entered questions/field records, map geometry, pe
 
 The compact next-question context shows missing location and unsaved edits, with crop, region, and provenance behind a disclosure. Changed crop, region, jurisdiction, concern, or location on a saved server field must be acknowledged by a save before asking. Prior answers retain their own context receipts. Runtime and retained-request diagnostics remain available under **Runtime & request details**; blocked runtime/model states expand visibly. Starter actions populate and focus the question without submitting it. Answers, their safety boundaries, and **Sources & checks** remain visible.
 
-Saved conversation choices show local date and time; identical labels receive a chat number so each saved conversation remains distinguishable.
+Saved conversation choices show local date and time, strip raw internal dataset IDs from auto-generated titles, and support inline **Rename** and **Archive** (`PATCH /api/sessions/{session_id}`); identical labels receive a chat number so each saved conversation remains distinguishable.
 
 General questions do not require a fabricated field. The field wizard requires a name and a reviewed drawn or imported polygon boundary; crop and region remain optional. Legacy saved points and data-only fields remain readable without inventing boundaries. Imported geometry is reviewed before persistence. Regional overlays and calculated polygon area are labelled context/estimates, never field measurements.
 

@@ -8,9 +8,8 @@ export class WorkspaceErrorBoundary extends Component<{ children: ReactNode }, {
     if (!this.state.failed) return this.props.children
     return <main className="workspace-recovery" role="alert">
       <h1>The workspace could not be displayed.</h1>
-      <p>Your saved fields and answers remain on the local server. Question drafts remain in this browser.</p>
+      <p>Your saved fields and conversations remain on the local server, and unsent question drafts remain in this browser.</p>
       <WorkspaceRecoveryActions />
-      <p>If this repeats, share the browser error with the project maintainer. Avoid clearing browser storage while recovering a draft.</p>
     </main>
   }
 }

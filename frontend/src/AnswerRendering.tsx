@@ -61,7 +61,7 @@ export function AnswerOriginLabel({ turn }: { turn: Turn }) {
             : 'How this answer was made'}
       </summary>
       <p aria-label="Answer execution and origin">{origin.finalOrigin} · {origin.execution}</p>
-      <p>{origin.detail}</p>
+      {origin.detail ? <p>{origin.detail}</p> : null}
     </details>
   )
 }
@@ -95,9 +95,6 @@ export function AnswerContextDisclosure({
         <small>{labels.join(' · ')}</small>
       </summary>
       <div>
-        <p>
-          These map and public-source values informed this turn as regional or gridded context. They are not field measurements.
-        </p>
         <button type="button" className="text-button" onClick={onReviewEvidence}>View sources and freshness</button>
       </div>
     </details>

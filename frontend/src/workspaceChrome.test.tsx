@@ -153,7 +153,7 @@ describe('workspace navigation', () => {
     const trigger = screen.getByRole('button', { name: 'Open navigation' })
     fireEvent.click(trigger)
     const drawer = screen.getByRole('dialog', { name: 'Navigation' })
-    expect(within(drawer).getByText('Runtime unavailable · notes only')).toBeVisible()
+    expect(within(drawer).getByText('Server disconnected')).toBeVisible()
     const review = within(drawer).getByRole('navigation', { name: 'Review' })
     expect(within(review).getAllByRole('button').map(button => button.textContent)).toEqual(['Data management'])
     fireEvent.click(within(drawer).getByRole('button', { name: 'Farms' }))

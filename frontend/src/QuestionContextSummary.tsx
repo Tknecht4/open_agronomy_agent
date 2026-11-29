@@ -12,7 +12,7 @@ export function QuestionContextSummary({ kind, crop, region, geometry, edited, r
   requiresSave: boolean
   editingLocation: boolean
   season?: number | null
-  onOpenField: () => void
+  onOpenField?: () => void
 }) {
   const source = kind === 'saved' ? 'Saved field selected' : kind === 'device' ? 'Field on this device'
     : kind === 'example' ? 'Demonstration inputs' : kind === 'temporary' ? 'Temporary context' : 'General question'
@@ -22,7 +22,6 @@ export function QuestionContextSummary({ kind, crop, region, geometry, edited, r
   return (
     <><details className="question-context" aria-label="Context for next question">
       <summary>
-
         <span>{source}</span>
         <small>{kind === 'general' ? 'No field attached' : `${kind === 'saved' && season ? `${season} season` : crop || 'Crop unknown'} · ${location}`}</small>
         {edited || editingLocation ? <strong>Unsaved changes</strong> : null}
@@ -34,18 +33,18 @@ export function QuestionContextSummary({ kind, crop, region, geometry, edited, r
             <div><dt>Region</dt><dd>{region || 'Unknown'}</dd></div>
             <div><dt>Location</dt><dd>{location}</dd></div>
           </dl>
-          <p>{requiresSave ? 'Save these changed field details before asking.' : 'These are question inputs.'} Field records and mapped sources are checked separately; mapped context is not a field measurement.</p>
-          {edited ? <p>Current details have unsaved changes. Save them in Fields to update the field record.</p> : null}
+          {requiresSave ? <p>Save these changed field details before asking.</p> : null}
+          {edited ? <p>Current details have unsaved changes. Save them in Farms to update the field record.</p> : null}
           {editingLocation ? <p>Map edits are not saved. Questions use the previous location until you save the edit.</p> : null}
-          {kind === 'device' ? <p>This field is stored on this device; it is not confirmed in the server workspace.</p> : null}
-          {kind === 'example' ? <p>Demonstration data is illustrative and is not your field record.</p> : null}
-          <button type="button" className="text-button" onClick={onOpenField}>Review field details</button>
+          {kind === 'device' ? <p>Stored on this device only; not saved in the local server workspace.</p> : null}
+          {kind === 'example' ? <p>Example field for demonstration.</p> : null}
+          {onOpenField ? <button type="button" className="text-button" onClick={onOpenField}>Review field details</button> : null}
         </>}
       </div>
     </details>
-    {requiresSave ? <div className="question-context-save" role="status">
+    {requiresSave && onOpenField ? <div className="question-context-save" role="status">
       <span>Save field changes before asking.</span>
-      <button type="button" className="secondary-button" onClick={onOpenField}>Review & save</button>
+      <button type="button" className="secondary-button" onClick={onOpenField}>Review &amp; save</button>
     </div> : null}</>
   )
 }

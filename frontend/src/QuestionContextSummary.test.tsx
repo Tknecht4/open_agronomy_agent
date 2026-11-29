@@ -19,7 +19,6 @@ describe('context for the next question', () => {
     expect(screen.getByText('Unknown')).not.toBeVisible()
     fireEvent.click(screen.getByText('Saved field selected'))
     expect(screen.getByText('Unknown')).toBeVisible()
-    expect(screen.getByText(/mapped context is not a field measurement/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Review field details' }))
     expect(review).toHaveBeenCalledOnce()
   })
@@ -32,7 +31,7 @@ describe('context for the next question', () => {
     expect(screen.getByText('Wheat · Point location')).toBeVisible()
     fireEvent.click(screen.getByText('Saved field selected'))
     expect(screen.getByText(/Questions use the previous location/)).toBeVisible()
-    expect(screen.getByText(/Save them in Fields/)).toBeVisible()
+    expect(screen.getByText(/Save them in Farms/)).toBeVisible()
   })
 
   it('shows the selected season without mistaking an empty undated crop for a missing season crop', () => {
@@ -46,9 +45,9 @@ describe('context for the next question', () => {
   it('distinguishes illustrative and device-only context from server confirmation', () => {
     const { rerender } = render(<QuestionContextSummary {...defaults} kind="example" />)
     fireEvent.click(screen.getByText('Demonstration inputs'))
-    expect(screen.getByText(/not your field record/)).toBeVisible()
+    expect(screen.getByText(/Example field for demonstration/)).toBeVisible()
     rerender(<QuestionContextSummary {...defaults} kind="device" />)
     expect(screen.getByText('Field on this device')).toBeVisible()
-    expect(screen.getByText(/not confirmed in the server workspace/)).toBeVisible()
+    expect(screen.getByText(/not saved in the local server workspace/)).toBeVisible()
   })
 })

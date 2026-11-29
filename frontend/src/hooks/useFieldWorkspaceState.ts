@@ -50,7 +50,6 @@ export function useFieldWorkspaceState({
   setTurns,
   setEvidenceTurnId,
   setMessage,
-  setStatus,
   setError,
   leaveSubmissionView,
   onFieldCreatedNavigate,
@@ -64,7 +63,6 @@ export function useFieldWorkspaceState({
   setTurns: (turns: Turn[]) => void
   setEvidenceTurnId: (id: string) => void
   setMessage: (text: string) => void
-  setStatus: (text: string) => void
   setError: (text: string) => void
   leaveSubmissionView: () => void
   onFieldCreatedNavigate: (hash: string) => void
@@ -370,7 +368,6 @@ export function useFieldWorkspaceState({
     const geometry = fieldGeometryToGeoJson(geometryForLookup)
     setIsMapContextChecking(true)
     setBoundaryStatus('Checking official regional layers…')
-    setStatus('Intersecting regional layers')
     try {
       const priors = await apiPost<GeoPriors>('/api/geo/priors', { location_text: locationText, geometry })
       if (requestId !== regionalLookupRequestRef.current) return
@@ -378,19 +375,17 @@ export function useFieldWorkspaceState({
       const candidate = primaryRegionalCandidate(priors)
       setBoundaryStatus(
         candidate
-          ? `Regional context refreshed: ${candidate.system} ${candidate.code} matched. Regional context remains a prior; field applicability requires review.`
-          : 'Regional context refreshed: no regional candidate matched.',
+          ? `Regional context refreshed: ${candidate.system} ${candidate.code}.`
+          : 'Regional context refreshed: no regional match.',
       )
-      setStatus('Regional context ready')
     } catch (err) {
       if (requestId !== regionalLookupRequestRef.current) return
-      setStatus('Needs attention')
       setBoundaryStatus('Could not refresh regional context. Review the error and retry.')
       setError(String((err as Error).message || err))
     } finally {
       if (requestId === regionalLookupRequestRef.current) setIsMapContextChecking(false)
     }
-  }, [field, fieldGeometry, setError, setStatus])
+  }, [field, fieldGeometry, setError])
 
   useEffect(() => {
     const scenario = sampleProfiles.find((sample) => sample.id === scenarioId)
