@@ -76,6 +76,7 @@ export function QuestionsWorkspace({
   onOpenNewField,
   onOpenFieldDetails,
   onOpenMapInsights,
+  onManageDataPacks,
   onMapLayersChange,
   onMapStatusChange,
   questionContextKind,
@@ -156,6 +157,7 @@ export function QuestionsWorkspace({
   onOpenNewField: () => void
   onOpenFieldDetails: () => void
   onOpenMapInsights: () => void
+  onManageDataPacks?: () => void
   onMapLayersChange: (layers: string[]) => void
   onMapStatusChange: (status: string) => void
   questionContextKind: QuestionContextKind
@@ -337,6 +339,7 @@ export function QuestionsWorkspace({
             >
               <LeafletFieldMap
                 onLayerSelectionChange={onMapLayersChange}
+                onManageDataPacks={onManageDataPacks}
                 fieldKey={activeFieldContextId || scenarioId || 'general'}
                 allowNetwork={networkMode === 'online'}
                 mode="inspect"

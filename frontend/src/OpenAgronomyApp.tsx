@@ -299,6 +299,8 @@ export function OpenAgronomyApp() {
   const generalConversationLabels = conversationLabels(generalConversations, 'General chat')
   const fieldConversationLabels = conversationLabels(fieldConversations, 'Field chat')
 
+  const openMapDataPacks = () => navigateToPage('sources', new URLSearchParams({ tab: 'packs' }))
+
   const openActiveFieldDetails = () => {
     if (!fieldState.hasSavedFieldDetails) {
       navigateToPage('farms')
@@ -358,6 +360,7 @@ export function OpenAgronomyApp() {
                 refreshKey={fieldState.storedFields.map(item => `${item.id}:${item.updatedAt || ''}`).join('|')}
                 onFieldsImported={() => void fieldState.refreshStoredFields()}
                 onFieldsChanged={() => void fieldState.refreshStoredFields()}
+                onManageDataPacks={openMapDataPacks}
                 onAddField={farmId => { fieldState.setNewFieldFarmId(farmId); fieldState.setNewFieldOpen(true) }}
                 onGeneralQuestion={() => { fieldState.startNewField(); fieldState.setQuestionSeason(null); navigateToPage('analyze') }}
                 onAsk={(id, question, season, imageryJobId) => {
@@ -415,6 +418,7 @@ export function OpenAgronomyApp() {
               onOpenNewField={() => fieldState.setNewFieldOpen(true)}
               onOpenFieldDetails={openActiveFieldDetails}
               onOpenMapInsights={() => setMapInsightsOpen(true)}
+              onManageDataPacks={openMapDataPacks}
               onMapLayersChange={setMapAnalysisLayers}
               onMapStatusChange={fieldState.setBoundaryStatus}
               questionContextKind={fieldState.questionContextKind}

@@ -15,6 +15,7 @@ import type { PrivateKnowledgeInspection } from './PrivateKnowledgePanel'
 
 const PrivateKnowledgePanel = lazy(() => import('./PrivateKnowledgePanel'), 'Private references')
 const CanadianKnowledgeCoveragePanel = lazy(() => import('./CanadianKnowledgeCoveragePanel'), 'Public knowledge')
+const SpatialPacksPanel = lazy(() => import('./SpatialPacksPanel'), 'Map data packs')
 
 export type SourcesTab = 'references' | 'coverage' | 'packs' | 'connections'
 
@@ -125,16 +126,9 @@ export function SourcesPage({
         </Suspense>
       ) : null}
       {dataTab === 'packs' ? (
-        /* Integration hookup for spatial-packs (replace placeholder below once SpatialPacksPanel.tsx lands):
-           1. const SpatialPacksPanel = lazy(() => import('./SpatialPacksPanel'), 'Map data packs')
-           2. <Suspense fallback={<section className="spatial-packs-slot">Loading map data packs…</section>}>
-           3.   <SpatialPacksPanel />
-              </Suspense>
-        */
-        <section className="spatial-packs-slot" aria-label="Map data packs">
-          <h2>Map data packs</h2>
-          <p>Installable offline soil and boundary packs are managed here once the spatial packs panel is wired.</p>
-        </section>
+        <Suspense fallback={<section className="spatial-packs-slot">Loading map data packs…</section>}>
+          <SpatialPacksPanel />
+        </Suspense>
       ) : null}
       {dataTab === 'references' ? (
         <Suspense fallback={<section className="source-private-knowledge">Loading private references...</section>}>

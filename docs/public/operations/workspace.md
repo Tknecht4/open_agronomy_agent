@@ -222,8 +222,8 @@ Esri imagery credits follow the [provider's current service metadata](https://se
 ## Add and manage a field
 
 1. In **Farms**, expand the farm if you want to assign the field to it, then select **Add field**. Enter a field name. Crop, region, and province are optional. You can choose to reuse the region from a previous field.
-2. Choose **No location yet · data only**, or place a pin, draw a boundary, enter coordinates, or import one from `.geojson`, `.json`, `.zip`, or `.gpkg`. For files with multiple features, choose the intended field. A location can be added later. The map checks supplied geometry before save.
-3. Review the supplied details and any imported provenance note, then save. A polygon-derived acreage is an estimate. A pin does not establish acreage. With no location, table imports and records remain usable; map context and imagery remain unavailable.
+2. Draw a polygon boundary, enter boundary coordinates, or import a polygon from `.geojson`, `.json`, `.zip`, or `.gpkg`. For files with multiple features, choose the intended field. The map checks supplied geometry before save.
+3. Review the supplied details and any imported provenance note, then save. A polygon-derived acreage is an estimate. Legacy saved points and data-only fields remain usable for records and questions without inventing boundaries or acreage.
 
 Select a field in **Farms** and choose **Open field** to access its **Overview**, **Imagery**, **Soil & terrain**, **Records**, and **Data tables**. Use **Edit field** to change saved details or geometry and to open the detailed map context. Field-event sync and recovery are available with the records. A browser draft is not a synchronized record until the API confirms it.
 

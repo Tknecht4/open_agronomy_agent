@@ -22,10 +22,12 @@ vi.mock('./LeafletFieldMap', async () => {
       geometry,
       onGeometryChange,
       onStatusChange,
+      onManageDataPacks,
     }: {
       geometry: { kind: string; point?: { lon: number }; points?: Array<{ lon: number }> }
       onGeometryChange?: (geometry: unknown) => void
       onStatusChange?: (status: string) => void
+      onManageDataPacks?: () => void
     }) =>
       React.createElement(
         'div',
@@ -67,6 +69,13 @@ vi.mock('./LeafletFieldMap', async () => {
           },
           'Mock drop point',
         ),
+        onManageDataPacks
+          ? React.createElement(
+            'button',
+            { type: 'button', onClick: () => onManageDataPacks() },
+            'Mock manage data packs',
+          )
+          : null,
       ),
   }
 })
@@ -660,6 +669,33 @@ const installFetchMock = (
       return jsonResponse(southPriors)
     }
     if (url === '/api/tools/aafc-nasdi-agroclimate') return jsonResponse(nasdiConditions)
+    if (url === '/api/geo/packs') {
+      return jsonResponse({
+        schema_version: 'open_agronomy_agent.spatial_packs_catalog.v1',
+        network_mode: 'online',
+        install_allowed: true,
+        storage_location: '/var/lib/open-agronomy/spatial-packs',
+        packs: [
+          {
+            profile_id: 'prairie-dss-v1',
+            label: 'Prairie Detailed Soil Survey',
+            description: 'Offline AB, SK, and MB Detailed Soil Survey layers.',
+            layers: [
+              { id: 'ab_detailed_soil', label: 'Alberta Detailed Soil Survey', source_id: 'ab-dss', status: 'not_installed' },
+            ],
+            required_disk_mb: 1536,
+            estimated_download_mb: 320,
+            estimated_installed_mb: 980,
+            status: 'not_installed',
+            installed_path: null,
+            verified_at: null,
+            managed: true,
+            errors: [],
+            job: null,
+          },
+        ],
+      })
+    }
     return jsonResponse({})
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -842,14 +878,22 @@ describe('Open Agronomy map upload workflow', () => {
     expect(screen.queryByRole('button', { name: 'Use a temporary point' })).not.toBeInTheDocument()
   })
 
-  it('opens Data management directly on the Map data packs tab from #sources?tab=packs', async () => {
-    window.location.hash = '#sources?tab=packs'
-    installFetchMock()
+  it('opens Data management directly on the Map data packs tab from #sources?tab=packs and map shortcut', async () => {
+    window.location.hash = '#analyze'
+    const fetchMock = installFetchMock()
     render(<OpenAgronomyApp />)
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Map' }))
+    const managePacks = await screen.findByRole('button', { name: 'Mock manage data packs' })
+    fireEvent.click(managePacks)
+
     expect(await screen.findByRole('heading', { name: 'Data management' })).toBeVisible()
+    expect(window.location.hash).toBe('#sources?tab=packs')
     expect(await screen.findByRole('button', { name: 'Map data packs' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('region', { name: 'Map data packs' })).toBeVisible()
+    const packsRegion = await screen.findByRole('region', { name: 'Offline map data packs' })
+    expect(packsRegion).toBeVisible()
+    expect(await within(packsRegion).findByText('Prairie Detailed Soil Survey')).toBeVisible()
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/geo/packs')).toBe(true)
   })
 
   it('opens Farms from an old Benchmarks bookmark without requesting benchmark data', async () => {
@@ -1070,7 +1114,7 @@ describe('Open Agronomy map upload workflow', () => {
     expect(body.boundaryImport.selected_feature.properties).toEqual(uploadPayload.feature_summaries[1].properties)
   })
 
-  it('creates a data-only field through the wizard without requesting regional map context', async () => {
+  it('requires a drawn or imported polygon boundary in the wizard without pin or data-only shortcuts', async () => {
     const fetchMock = installFetchMock()
     render(<OpenAgronomyApp />)
 
@@ -1078,19 +1122,22 @@ describe('Open Agronomy map upload workflow', () => {
     await waitFor(() => expect(addField).toBeEnabled())
     fireEvent.click(addField)
     const setup = await screen.findByRole('dialog', { name: 'Add a field' })
-    fireEvent.change(within(setup).getByLabelText('Field name'), { target: { value: 'Table-only field' } })
+    fireEvent.change(within(setup).getByLabelText('Field name'), { target: { value: 'Boundary-only field' } })
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
-    fireEvent.click(within(setup).getByRole('button', { name: 'No location yet · data only' }))
+    expect(within(setup).queryByRole('button', { name: 'No location yet · data only' })).not.toBeInTheDocument()
+    expect(within(setup).queryByRole('button', { name: /Place a pin/i })).not.toBeInTheDocument()
+    expect(within(setup).getByRole('button', { name: 'Continue' })).toBeDisabled()
+
+    fireEvent.click(await within(setup).findByRole('button', { name: 'Mock draw boundary' }))
+    expect(within(setup).getByRole('button', { name: 'Continue' })).toBeEnabled()
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
-    expect(within(setup).getByText('Unknown · data only')).toBeInTheDocument()
-    const priorCalls = fetchMock.mock.calls.filter(([url]) => String(url) === '/api/geo/priors').length
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')).toBe(true))
     const saveCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/fields' && init?.method === 'POST')
     expect(JSON.parse(String(saveCall?.[1]?.body || '{}'))).toMatchObject({
-      name: 'Table-only field', geometry: { kind: 'none' }, regionalContext: '', geoPriors: null,
+      name: 'Boundary-only field',
+      geometry: expect.objectContaining({ kind: 'polygon' }),
     })
-    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/geo/priors')).toHaveLength(priorCalls)
     await waitFor(() => expect(new URLSearchParams(window.location.hash.split('?')[1]).get('field')).toBe('field-context-1'))
   })
 
@@ -2238,7 +2285,7 @@ describe('Open Agronomy map upload workflow', () => {
     const setup = await screen.findByRole('dialog', { name: 'Add a field' })
     fireEvent.change(within(setup).getByLabelText('Field name'), { target: { value: 'StrictMode field' } })
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
-    fireEvent.click(await within(setup).findByRole('button', { name: 'Mock drop point' }))
+    fireEvent.click(await within(setup).findByRole('button', { name: 'Mock draw boundary' }))
     fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
     fireEvent.click(within(setup).getByRole('button', { name: 'Save field' }))
     await waitFor(() => expect(new URLSearchParams(window.location.hash.split('?')[1]).get('field')).toBe('field-context-1'))
