@@ -7,6 +7,7 @@ import {
   estimatePolygonAcres,
   fieldBoundaryIssue,
   fieldGeometryIssue,
+  hasEditableBoundary,
   isBoundaryGeometry,
   isSinglePolygonGeometry,
   polygonSelfIntersects,
@@ -91,6 +92,9 @@ describe('field geometry validity', () => {
     }
     expect(isBoundaryGeometry(legacyPoint)).toBe(false)
     expect(isBoundaryGeometry(validPoly)).toBe(true)
+    expect(hasEditableBoundary({ kind: 'polygon', points: rectangle.slice(0, 1), acres: 0 })).toBe(false)
+    expect(hasEditableBoundary({ kind: 'polygon', points: rectangle.slice(0, 2), acres: 0 })).toBe(false)
+    expect(hasEditableBoundary(validPoly)).toBe(true)
     expect(fieldBoundaryIssue(legacyPoint)).toMatch(/require a polygon boundary/i)
     expect(fieldBoundaryIssue(validPoly)).toBeNull()
 

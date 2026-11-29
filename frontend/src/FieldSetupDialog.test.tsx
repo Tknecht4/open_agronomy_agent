@@ -20,9 +20,13 @@ const samplePolygon = {
 }
 
 vi.mock('./LeafletFieldMap', () => ({
-  LeafletFieldMap: ({ geometry, mode, onGeometryChange }: { geometry: { kind: string; point?: { lon: number }; points?: Array<{ lon: number }> }; mode: string; onGeometryChange: (value: unknown) => void }) =>
-    <div data-testid="mock-map" data-mode={mode} data-kind={geometry.kind} data-lon={geometry.kind === 'point' ? geometry.point?.lon : geometry.points?.[0]?.lon}>
+  LeafletFieldMap: ({ geometry, mode, onGeometryChange }: { geometry: { kind: string; point?: { lon: number }; points?: Array<{ lat: number; lon: number }> }; mode: string; onGeometryChange: (value: unknown) => void }) =>
+    <div data-testid="mock-map" data-mode={mode} data-kind={geometry.kind} data-lon={geometry.kind === 'point' ? geometry.point?.lon : geometry.points?.[0]?.lon} data-points={geometry.kind === 'polygon' ? geometry.points?.length : 0}>
       <button type="button" disabled={mode === 'inspect'} onClick={() => onGeometryChange(samplePolygon)}>Draw map boundary</button>
+      <button type="button" disabled={mode !== 'boundary'} onClick={() => {
+        const nextPoints = [...(geometry.kind === 'polygon' && geometry.points ? geometry.points : []), { lat: 53.3 + ((geometry.points?.length || 0) * 0.01), lon: -113.6 }]
+        onGeometryChange({ kind: 'polygon', points: nextPoints, acres: 0 })
+      }}>Add draft corner</button>
     </div>,
 }))
 
@@ -60,6 +64,37 @@ describe('new field setup', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  })
+
+  it('keeps boundary draw mode and disables Edit boundary while undoing incomplete 1- and 2-point drafts', async () => {
+    openWizard()
+    moveToLocation()
+    const map = await screen.findByTestId('mock-map')
+    const editBoundary = screen.getByRole('button', { name: 'Edit boundary' })
+    expect(map).toHaveAttribute('data-mode', 'boundary')
+    expect(editBoundary).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    expect(map).toHaveAttribute('data-points', '1')
+    expect(editBoundary).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    expect(map).toHaveAttribute('data-points', '2')
+    expect(editBoundary).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(map).toHaveAttribute('data-points', '1')
+    expect(map).toHaveAttribute('data-mode', 'boundary')
+    expect(editBoundary).toBeDisabled()
+
+    // Completing a polygon enables Edit boundary; undoing back to < 3 points returns to draw mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Draw map boundary' }))
+    expect(editBoundary).toBeEnabled()
+    fireEvent.click(editBoundary)
+    expect(map).toHaveAttribute('data-mode', 'edit')
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(map).toHaveAttribute('data-points', '1')
+    expect(map).toHaveAttribute('data-mode', 'boundary')
   })
 
   it('rejects point-only boundary uploads with a clear error', async () => {

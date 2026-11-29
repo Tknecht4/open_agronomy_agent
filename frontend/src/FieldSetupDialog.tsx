@@ -11,6 +11,7 @@ import {
   estimatePolygonAcres,
   fieldBoundaryIssue,
   fieldGeometryIssue,
+  hasEditableBoundary,
   isBoundaryGeometry,
   pushGeometryHistory,
   redoGeometryHistory,
@@ -107,7 +108,7 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
   const canUndo = history.index > 0
   const canRedo = history.index < history.entries.length - 1
   const issue = fieldBoundaryIssue(geometry)
-  const hasPolygon = isBoundaryGeometry(geometry)
+  const hasPolygon = hasEditableBoundary(geometry)
   const dirty = Boolean(name || crop || uploadNote || geometry.kind !== 'none')
   const requestClose = () => {
     if (busy) return
@@ -121,20 +122,29 @@ export function FieldSetupDialog({ onClose, onSave, allowNetwork, previousRegion
     setHistory(current => pushGeometryHistory(current, next))
     setUpload(null); setUploadNote(''); setSelectedFeature('')
   }
+  const syncModeAfterHistoryMove = (previous: FieldGeometry, restored: FieldGeometry) => {
+    if (!hasEditableBoundary(restored)) {
+      if (mode !== 'boundary') setMode('boundary')
+    } else if (mode !== 'edit' && (previous.kind === 'none' || mode === 'inspect')) {
+      setMode('edit')
+    }
+  }
   const undoGeometry = () => {
     if (busy || !canUndo) return
+    const previous = currentGeometryHistory(history)
     const nextHistory = undoGeometryHistory(history)
     const restored = currentGeometryHistory(nextHistory)
     setHistory(nextHistory)
-    if (isBoundaryGeometry(restored) && mode !== 'edit') setMode('edit')
+    syncModeAfterHistoryMove(previous, restored)
     setStatus('Undid boundary change.')
   }
   const redoGeometry = () => {
     if (busy || !canRedo) return
+    const previous = currentGeometryHistory(history)
     const nextHistory = redoGeometryHistory(history)
     const restored = currentGeometryHistory(nextHistory)
     setHistory(nextHistory)
-    if (isBoundaryGeometry(restored) && mode !== 'edit') setMode('edit')
+    syncModeAfterHistoryMove(previous, restored)
     setStatus('Redid boundary change.')
   }
   const chooseFeature = (payload: BoundaryResponse, id: string) => {

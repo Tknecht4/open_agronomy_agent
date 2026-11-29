@@ -237,6 +237,12 @@ export function isBoundaryGeometry(
   return geometry.kind === 'polygon' || geometry.kind === 'geojson'
 }
 
+export function hasEditableBoundary(
+  geometry: FieldGeometry,
+): geometry is Extract<FieldGeometry, { kind: 'polygon' | 'geojson' }> {
+  return geometry.kind === 'geojson' || (geometry.kind === 'polygon' && geometry.points.length >= 3)
+}
+
 export function fieldBoundaryIssue(geometry: FieldGeometry): string | null {
   if (geometry.kind === 'point') {
     return 'Fields require a polygon boundary. Draw or import a boundary to replace this legacy point.'

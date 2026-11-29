@@ -5,6 +5,7 @@ import { boundaryImportFromUpload, type BoundaryImportSnapshot } from './boundar
 import { readableError, fieldArea } from './farmTypes'
 import {
   fieldBoundaryIssue,
+  hasEditableBoundary,
   isBoundaryGeometry,
   sameFieldGeometry,
   type FieldGeometry,
@@ -226,10 +227,11 @@ export function FieldInlineEditor({
   }
 
   const hasPolygonDraft = isBoundaryGeometry(draftGeometry)
+  const hasEditablePolygon = hasEditableBoundary(draftGeometry)
   const geometryIssue = fieldBoundaryIssue(draftGeometry)
   const baselineGeometry = record?.geometry || initialGeometry
   const geometryChanged = !sameFieldGeometry(baselineGeometry, draftGeometry)
-  const canSave = !busy && !loadingRecord && !loadError && Boolean(record) && Boolean(name.trim()) && hasPolygonDraft && geometryIssue === null
+  const canSave = !busy && !loadingRecord && !loadError && Boolean(record) && Boolean(name.trim()) && hasEditablePolygon && geometryIssue === null
 
   const save = async () => {
     if (!canSave || !record) return
@@ -336,7 +338,7 @@ export function FieldInlineEditor({
       <div className="field-inline-tools" role="group" aria-label="Boundary editing tools">
         <button
           type="button"
-          disabled={busy || !hasPolygonDraft}
+          disabled={busy || !hasEditablePolygon}
           aria-pressed={mode === 'edit'}
           onClick={() => {
             setError('')

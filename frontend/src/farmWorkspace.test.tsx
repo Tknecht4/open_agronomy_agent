@@ -25,15 +25,19 @@ vi.mock('./LeafletFieldMap', () => ({
   LeafletFieldMap: ({ fieldCollection, fieldKey, geometry, mode, hideCancelAction, onSelectField, onGeometryChange, onManageDataPacks }: {
     fieldCollection: Array<{ id: string; name: string }>
     fieldKey: string
-    geometry: { kind: string }
+    geometry: { kind: string; points?: Array<{ lat: number; lon: number }> }
     mode?: string
     hideCancelAction?: boolean
     onSelectField?: (id: string) => void
     onGeometryChange?: (value: unknown) => void
     onManageDataPacks?: () => void
-  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind} data-mode={mode} data-hide-cancel={hideCancelAction ? 'true' : 'false'}>
+  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind} data-mode={mode} data-points={geometry.kind === 'polygon' ? geometry.points?.length : 0} data-hide-cancel={hideCancelAction ? 'true' : 'false'}>
     {fieldCollection.map(field => <button key={field.id} onClick={() => onSelectField?.(field.id)}>Map {field.name}</button>)}
     {mode && mode !== 'inspect' ? <button type="button" onClick={() => onGeometryChange?.(updatedMockPolygon)}>Draw mock boundary</button> : null}
+    {mode === 'boundary' ? <button type="button" onClick={() => {
+      const nextPoints = [...(geometry.kind === 'polygon' && geometry.points ? geometry.points : []), { lat: 53.3 + ((geometry.points?.length || 0) * 0.01), lon: -113.6 }]
+      onGeometryChange?.({ kind: 'polygon', points: nextPoints, acres: 0 })
+    }}>Add draft corner</button> : null}
     {onManageDataPacks ? <button type="button" onClick={onManageDataPacks}>Mock data packs</button> : null}
   </div>,
 }))
@@ -433,8 +437,22 @@ describe('farm cockpit workflows',()=>{
     expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'boundary')
     const saveButton = screen.getByRole('button', { name: 'Save changes' })
     expect(saveButton).toBeDisabled()
+    const editVertices = screen.getByRole('button', { name: 'Edit vertices' })
+    expect(editVertices).toBeDisabled()
+
+    // Placing 1 -> 2 corners then clicking Undo stays in boundary draw mode and keeps Edit vertices disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add draft corner' }))
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-points', '2')
+    expect(editVertices).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-points', '1')
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'boundary')
+    expect(editVertices).toBeDisabled()
+
     fireEvent.click(screen.getByRole('button', { name: 'Draw mock boundary' }))
     await waitFor(() => expect(saveButton).toBeEnabled())
+    expect(editVertices).toBeEnabled()
   })
 })
 

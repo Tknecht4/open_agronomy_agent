@@ -7,7 +7,7 @@ import { fieldArea, readableError, type Farm, type FarmOverview, type FieldSumma
 import {
   createGeometryHistory,
   currentGeometryHistory,
-  isBoundaryGeometry,
+  hasEditableBoundary,
   pushGeometryHistory,
   redoGeometryHistory,
   undoGeometryHistory,
@@ -131,21 +131,31 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
     setEditHistory(current => pushGeometryHistory(current, next))
   }
 
+  const syncEditModeAfterHistoryMove = (previous: FieldGeometry, restored: FieldGeometry) => {
+    if (!hasEditableBoundary(restored)) {
+      if (editMode !== 'boundary') setEditMode('boundary')
+    } else if (editMode !== 'edit' && (previous.kind === 'none' || editMode === 'inspect')) {
+      setEditMode('edit')
+    }
+  }
+
   const undoEditGeometry = () => {
     if (editBusy || !canUndoEdit) return
+    const previous = currentGeometryHistory(editHistory)
     const nextHistory = undoGeometryHistory(editHistory)
     const restored = currentGeometryHistory(nextHistory)
     setEditHistory(nextHistory)
-    if (isBoundaryGeometry(restored) && editMode !== 'edit') setEditMode('edit')
+    syncEditModeAfterHistoryMove(previous, restored)
     setEditStatus('Undid boundary change.')
   }
 
   const redoEditGeometry = () => {
     if (editBusy || !canRedoEdit) return
+    const previous = currentGeometryHistory(editHistory)
     const nextHistory = redoGeometryHistory(editHistory)
     const restored = currentGeometryHistory(nextHistory)
     setEditHistory(nextHistory)
-    if (isBoundaryGeometry(restored) && editMode !== 'edit') setEditMode('edit')
+    syncEditModeAfterHistoryMove(previous, restored)
     setEditStatus('Redid boundary change.')
   }
 
@@ -154,7 +164,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
     const currentGeometry = field?.geometry || selectedField?.geometry || emptyGeometry
     setEditingFieldId(scope.field)
     setEditHistory(createGeometryHistory(currentGeometry))
-    if (isBoundaryGeometry(currentGeometry)) {
+    if (hasEditableBoundary(currentGeometry)) {
       setEditMode('edit')
       setEditStatus('Drag corners to reshape, drag midpoints or click an edge to add a corner, or right-click / Shift-click a corner to remove it.')
     } else {
@@ -446,7 +456,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
                 onCancelDrawing={editingField && editMode === 'boundary' ? () => {
                   const restored = structuredClone(field?.geometry || selectedField?.geometry || emptyGeometry)
                   pushEditGeometry(restored)
-                  setEditMode(isBoundaryGeometry(restored) ? 'edit' : 'boundary')
+                  setEditMode(hasEditableBoundary(restored) ? 'edit' : 'boundary')
                   setEditStatus('Drawing cancelled. Restored the previous boundary.')
                 } : undefined}
                 onManageDataPacks={onManageDataPacks}
