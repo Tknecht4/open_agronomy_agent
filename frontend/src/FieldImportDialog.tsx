@@ -1,9 +1,10 @@
-import { Suspense, useRef, useState } from 'react'
-import { apiPost, apiUpload } from './api'
+import { Suspense, useMemo, useRef, useState } from 'react'
+import { ApiError, apiPost, apiUpload } from './api'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
 import { importedFieldGeometry } from './FieldSetupDialog'
 import { fieldArea, readableError, type Farm } from './farmTypes'
+import type { FieldGeometry } from './fieldGeometry'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then(m => ({ default: m.LeafletFieldMap })), 'Import map')
 type Feature = { id: string; label: string; acres: number; geometry_type: string; properties: Record<string, unknown>; duplicate: boolean; existing_field_id?: string }
@@ -22,13 +23,36 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const operation = useRef(crypto.randomUUID())
   const attempted = useRef<object | null>(null)
+
+  const parsedFeatures = useMemo(() => {
+    const geometries = new Map<string, FieldGeometry>()
+    const issues = new Map<string, string>()
+    for (const item of preview?.feature_collection.features || []) {
+      try {
+        geometries.set(item.id, importedFieldGeometry(item.geometry))
+      } catch (cause) {
+        issues.set(item.id, readableError(cause))
+      }
+    }
+    return { geometries, issues }
+  }, [preview])
+
   const upload = async (file?: File) => {
     if (!file) return
     setBusy(true); setError('')
     try {
       const form = new FormData(); form.append('file', file)
       const value = await apiUpload<Preview>('/api/field-imports/preview', form)
-      setPreview(value); setSelected(Object.fromEntries(value.features.map(item => [item.id, !item.duplicate])))
+      const invalidIds = new Set<string>()
+      for (const item of value.feature_collection.features || []) {
+        try {
+          importedFieldGeometry(item.geometry)
+        } catch {
+          invalidIds.add(item.id)
+        }
+      }
+      setPreview(value)
+      setSelected(Object.fromEntries(value.features.map(item => [item.id, !item.duplicate && !invalidIds.has(item.id)])))
       setNames(Object.fromEntries(value.features.map(item => [item.id, item.label])))
       attempted.current = null; operation.current = crypto.randomUUID()
     } catch (cause) { setError(readableError(cause)) } finally { setBusy(false) }
@@ -37,14 +61,23 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
     if (!preview) return
     setBusy(true); setError('')
     try {
-      // Preserve the exact request on a failed transport; never silently create twice.
+      // Preserve the exact request on an uncertain transport failure; never silently create twice.
       attempted.current ||= { operation_id: operation.current, farm_id: farmId || null,
-        features: preview.features.filter(item => selected[item.id]).map(item => ({ feature_id: item.id, name: names[item.id].trim() })) }
+        features: preview.features.filter(item => selected[item.id] && !parsedFeatures.issues.has(item.id)).map(item => ({ feature_id: item.id, name: names[item.id].trim() })) }
       setReceipt(await apiPost<Receipt>(`/api/field-imports/${preview.id}/commit`, attempted.current))
       onSaved()
-    } catch (cause) { setError(readableError(cause)) } finally { setBusy(false) }
+    } catch (cause) {
+      // Definite 4xx rejections mean nothing was committed for this selection; unlock editing.
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500) {
+        attempted.current = null
+        operation.current = crypto.randomUUID()
+      }
+      setError(readableError(cause))
+    } finally { setBusy(false) }
   }
-  const fields = preview?.feature_collection.features.filter(item => selected[item.id]).map(item => ({ id: item.id, name: names[item.id], geometry: importedFieldGeometry(item.geometry) })) || []
+  const fields = (preview?.feature_collection.features || [])
+    .filter(item => selected[item.id] && parsedFeatures.geometries.has(item.id))
+    .map(item => ({ id: item.id, name: names[item.id], geometry: parsedFeatures.geometries.get(item.id)! }))
   const locked = busy || Boolean(attempted.current)
   return <WorkspaceDialog title="Import fields" wide busy={busy} onClose={onClose}>
     {error ? <p role="alert" className="farm-error">{error}</p> : null}
@@ -56,10 +89,13 @@ export default function FieldImportDialog({ farms, initialFarm, allowNetwork, on
         <label>Assign to farm<select value={farmId} disabled={locked} onChange={event => setFarmId(event.target.value)}><option value="">Unassigned</option>{farms.filter(item => !item.archived).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <p>{preview.filename} · {preview.features.length} features. Identical saved boundaries are skipped on commit.</p>
         {preview.warnings.filter(warning => !warning.includes('selected by default')).map(warning => <p key={warning}>{warning}</p>)}
-        <div className="farm-table-scroll"><table className="farm-field-table"><thead><tr><th>Include</th><th>Field name</th><th>Boundary</th><th>Source attributes</th></tr></thead><tbody>{preview.features.map(item => <tr key={item.id}><td><input type="checkbox" aria-label={`Import ${item.label}`} checked={Boolean(selected[item.id])} disabled={locked || item.duplicate} onChange={event => setSelected({ ...selected, [item.id]: event.target.checked })} />{item.duplicate ? <small>Duplicate</small> : null}</td><td><input aria-label={`Name for ${item.label}`} value={names[item.id]} maxLength={160} disabled={locked} onChange={event => setNames({ ...names, [item.id]: event.target.value })} /></td><td>{item.geometry_type}<small>{fieldArea(item.acres == null ? null : item.acres * 4046.8564224)}</small></td><td><details><summary>Review attributes</summary><pre>{JSON.stringify(item.properties, null, 2)}</pre></details></td></tr>)}</tbody></table></div>
-        <div className="farm-map"><Suspense fallback={<p>Loading import map…</p>}><LeafletFieldMap mode="inspect" scenarioId="boundary-import" fieldKey={preview.id} fieldLabel="Selected imports" geometry={{ kind: 'none' }} fieldCollection={fields} collectionKey={preview.id} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} /></Suspense></div>
+        <div className="farm-table-scroll"><table className="farm-field-table"><thead><tr><th>Include</th><th>Field name</th><th>Boundary</th><th>Source attributes</th></tr></thead><tbody>{preview.features.map(item => {
+          const featureIssue = parsedFeatures.issues.get(item.id)
+          return <tr key={item.id}><td><input type="checkbox" aria-label={`Import ${item.label}`} checked={Boolean(selected[item.id]) && !featureIssue} disabled={locked || item.duplicate || Boolean(featureIssue)} onChange={event => setSelected({ ...selected, [item.id]: event.target.checked })} />{item.duplicate ? <small>Duplicate</small> : featureIssue ? <small role="alert">{featureIssue}</small> : null}</td><td><input aria-label={`Name for ${item.label}`} value={names[item.id]} maxLength={160} disabled={locked || Boolean(featureIssue)} onChange={event => setNames({ ...names, [item.id]: event.target.value })} /></td><td>{item.geometry_type}<small>{fieldArea(item.acres == null ? null : item.acres * 4046.8564224)}</small></td><td><details><summary>Review attributes</summary><pre>{JSON.stringify(item.properties, null, 2)}</pre></details></td></tr>
+        })}</tbody></table></div>
+        <div className="farm-map"><Suspense fallback={<p>Loading import map…</p>}><LeafletFieldMap mode="inspect" showContextLayers={false} scenarioId="boundary-import" fieldKey={preview.id} fieldLabel="Selected imports" geometry={{ kind: 'none' }} fieldCollection={fields} collectionKey={preview.id} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} /></Suspense></div>
         <details><summary>Coordinate reference</summary><pre>{JSON.stringify(preview.coordinate_reference, null, 2)}</pre></details>
-        <button type="button" className="primary-button" disabled={busy || !fields.length || preview.features.some(item => selected[item.id] && !names[item.id]?.trim())} onClick={() => void commit()}>{attempted.current ? 'Retry the same save' : `Save ${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`}</button>
+        <button type="button" className="primary-button" disabled={busy || !fields.length || preview.features.some(item => selected[item.id] && !parsedFeatures.issues.has(item.id) && !names[item.id]?.trim())} onClick={() => void commit()}>{attempted.current ? 'Retry the same save' : `Save ${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`}</button>
       </> : null}
     </div>}
   </WorkspaceDialog>

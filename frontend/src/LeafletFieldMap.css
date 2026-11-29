@@ -1,32 +1,75 @@
-.leaflet-fit-field {
+.leaflet-fit-field,
+.leaflet-fit-farm {
   position: absolute;
   z-index: 500;
-  top: 14px;
   left: 14px;
   border: 1px solid #526959;
   border-radius: 9px;
-  padding: 8px 12px;
+  padding: 7px 11px;
   color: #213129;
   background: #fffdfa;
   box-shadow: 0 3px 12px rgb(0 0 0 / 18%);
-  font: 700 13px/1.2 system-ui, sans-serif;
+  font: 700 12px/1.2 system-ui, sans-serif;
   cursor: pointer;
+}
+
+.leaflet-fit-field {
+  top: 12px;
+}
+
+.leaflet-fit-farm {
+  bottom: 42px;
 }
 
 .leaflet-offline-label {
   position: absolute;
   z-index: 500;
-  top: 14px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(320px, calc(100% - 120px));
+  max-width: min(240px, calc(100% - 140px));
   border-radius: 9px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   color: #213129;
   background: rgb(255 253 250 / 94%);
   box-shadow: 0 3px 12px rgb(0 0 0 / 18%);
-  font: 700 12px/1.25 system-ui, sans-serif;
+  font: 700 11px/1.25 system-ui, sans-serif;
   text-align: center;
+  pointer-events: none;
+}
+
+.field-vertex-icon.is-first span {
+  border-color: #164e3d;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px #164e3d;
+}
+
+.field-vertex-icon.is-hole span {
+  border-color: #8b3b24;
+  background: #ffd3c4;
+}
+
+.field-midpoint-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  cursor: copy;
+}
+
+.field-midpoint-icon span {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #285546;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 88%);
+  opacity: 0.78;
+  transition: transform 0.1s ease, opacity 0.1s ease;
+}
+
+.field-midpoint-icon:hover span {
+  opacity: 1;
+  transform: scale(1.25);
 }
 
 .leaflet-mode-hint {
@@ -60,7 +103,8 @@
 }
 
 .leaflet-mode-hint button:focus-visible,
-.leaflet-fit-field:focus-visible {
+.leaflet-fit-field:focus-visible,
+.leaflet-fit-farm:focus-visible {
   outline: 3px solid #134f7c;
   outline-offset: 2px;
 }

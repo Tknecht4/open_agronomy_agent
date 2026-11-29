@@ -348,4 +348,39 @@ describe('field map interactions', () => {
     expect(leaf.regions).toHaveLength(1)
   })
 
+  it('syncs basemap style and layer selection across mounted maps', async () => {
+    render(<>
+      <LeafletFieldMap {...props} fieldKey="farm-map" mode="inspect" geometry={empty} onGeometryChange={vi.fn()} />
+      <LeafletFieldMap {...props} fieldKey="setup-map" mode="inspect" geometry={empty} showContextLayers={false} onGeometryChange={vi.fn()} />
+    </>)
+    const streetsButtons = screen.getAllByRole('button', { name: 'Streets' })
+    expect(streetsButtons).toHaveLength(2)
+    fireEvent.click(streetsButtons[0])
+    expect(streetsButtons[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(streetsButtons[1]).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Map style')).toBeInTheDocument()
+  })
+
+  it('edits vertices on imported geojson boundaries while preserving holes', () => {
+    const outer = [[-113.6, 53.3], [-113.5, 53.3], [-113.5, 53.4], [-113.6, 53.3]]
+    const hole = [[-113.58, 53.32], [-113.56, 53.32], [-113.56, 53.34], [-113.58, 53.32]]
+    const geojsonField: FieldGeometry = {
+      kind: 'geojson',
+      geojson: { type: 'Polygon', coordinates: [outer, hole] },
+      acres: 100,
+    }
+    const onGeometryChange = vi.fn()
+    render(<LeafletFieldMap {...props} fieldKey="imported-holes" mode="edit" geometry={geojsonField} onGeometryChange={onGeometryChange} />)
+    const draggableMarkers = leaf.markers.filter(marker => marker.options.draggable)
+    expect(draggableMarkers).toHaveLength(6)
+    act(() => draggableMarkers[0].drag())
+    expect(onGeometryChange).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'geojson',
+      geojson: expect.objectContaining({
+        type: 'Polygon',
+        coordinates: expect.arrayContaining([hole]),
+      }),
+    }))
+  })
+
 })

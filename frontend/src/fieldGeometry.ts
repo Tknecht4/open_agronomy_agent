@@ -159,3 +159,67 @@ export function boundaryPoints(geometry: FieldGeometry): FieldPoint[] {
   const polygons = geometry.geojson.type === 'Polygon' ? [geometry.geojson.coordinates] : geometry.geojson.coordinates
   return polygons.flatMap(polygon => polygon.flatMap(ring => ring.map(([lon, lat]) => ({ lon, lat }))))
 }
+
+export type EditableRing = {
+  partIndex: number
+  ringIndex: number
+  isHole: boolean
+  points: FieldPoint[]
+}
+
+export function editableBoundaryRings(geometry: FieldGeometry): EditableRing[] {
+  if (geometry.kind === 'polygon') {
+    return [{ partIndex: 0, ringIndex: 0, isHole: false, points: geometry.points }]
+  }
+  if (geometry.kind !== 'geojson') return []
+  const polygons = geometry.geojson.type === 'Polygon' ? [geometry.geojson.coordinates] : geometry.geojson.coordinates
+  const rings: EditableRing[] = []
+  polygons.forEach((polygon, partIndex) => {
+    polygon.forEach((ring, ringIndex) => {
+      const open = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+        ? ring.slice(0, -1)
+        : ring
+      rings.push({
+        partIndex,
+        ringIndex,
+        isHole: ringIndex > 0,
+        points: open.map(([lon, lat]) => ({ lat, lon })),
+      })
+    })
+  })
+  return rings
+}
+
+export function estimateCompleteBoundaryAcres(value: CompleteBoundary): number {
+  const polygons = value.type === 'Polygon' ? [value.coordinates] : value.coordinates
+  return Math.max(
+    0,
+    polygons.reduce((total, polygon) => total + polygon.reduce((area, ring, index) =>
+      area + (index === 0 ? 1 : -1) * estimatePolygonAcres(ring.slice(0, -1).map(([lon, lat]) => ({ lon, lat }))), 0), 0),
+  )
+}
+
+export function updateBoundaryRing(
+  geometry: FieldGeometry,
+  partIndex: number,
+  ringIndex: number,
+  nextPoints: FieldPoint[],
+): FieldGeometry {
+  if (geometry.kind === 'polygon') {
+    return { kind: 'polygon', points: nextPoints, acres: estimatePolygonAcres(nextPoints) }
+  }
+  if (geometry.kind !== 'geojson' || nextPoints.length < 3) return geometry
+  const edited = structuredClone(geometry.geojson)
+  const polygons = edited.type === 'Polygon' ? [edited.coordinates] : edited.coordinates
+  if (!polygons[partIndex]?.[ringIndex]) return geometry
+  polygons[partIndex][ringIndex] = [...nextPoints, nextPoints[0]].map(point => [point.lon, point.lat])
+  return { kind: 'geojson', geojson: edited, acres: estimateCompleteBoundaryAcres(edited) }
+}
+
+export function isSinglePolygonGeometry(geometry: FieldGeometry): boolean {
+  return geometry.kind === 'polygon' || (geometry.kind === 'geojson' && geometry.geojson.type === 'Polygon')
+}
+
+export function sameFieldGeometry(left: FieldGeometry, right: FieldGeometry): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}

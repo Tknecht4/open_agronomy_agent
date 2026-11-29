@@ -111,6 +111,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
         {field.mapped_location?.message ? <p className="farm-network-note" role="status">{field.mapped_location.message}</p> : null}
         <div className="field-fact-actions">
           <button type="button" onClick={() => { const saved = field.seasons.find(item => item.season === season); setCrops(saved?.crops?.length ? saved.crops : [{ crop: saved?.crop || '', cultivar: saved?.cultivar || null }]); setCropSystem(saved?.crop_system || 'single'); setPlanting(saved?.planted_at || ''); setHarvest(saved?.harvested_at || ''); setSeasonOpen(true) }}>{field.crop ? 'Edit season' : 'Confirm crop & season'}</button>
+          {field.geometry.kind === 'none' ? <button type="button" onClick={onEdit}>Add location</button> : null}
           {field.mapped_location?.status === 'conflict' ? <button type="button" onClick={onEdit}>Review location</button> : null}
         </div>
         <div className="farm-section-heading"><div><h2>Public sources</h2></div><button type="button" disabled={requestingEnrichment || Boolean(jobId) || field.geometry.kind === 'none'} onClick={() => void refreshContext(['weather', 'soil', 'crop_cover', 'imagery'])}>Refresh sources</button></div>

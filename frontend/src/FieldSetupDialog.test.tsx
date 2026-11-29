@@ -3,9 +3,12 @@ import { StrictMode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FieldSetupDialog, importedFieldGeometry, type NewFieldDraft } from './FieldSetupDialog'
 import { WorkspaceDialog } from './WorkspaceDialog'
-import { apiUpload } from './api'
+import { ApiError, apiUpload } from './api'
 
-vi.mock('./api', () => ({ apiUpload: vi.fn() }))
+vi.mock('./api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api')>()
+  return { ...actual, apiUpload: vi.fn() }
+})
 vi.mock('./LeafletFieldMap', () => ({
   LeafletFieldMap: ({ geometry, mode, onGeometryChange }: { geometry: { kind: string; point?: { lon: number }; points?: Array<{ lon: number }> }; mode: string; onGeometryChange: (value: unknown) => void }) =>
     <div data-testid="mock-map" data-kind={geometry.kind} data-lon={geometry.kind === 'point' ? geometry.point?.lon : geometry.points?.[0]?.lon}>
@@ -66,10 +69,10 @@ describe('new field setup', () => {
     fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'Equator plot' } })
     fireEvent.change(screen.getByLabelText(/Crop/), { target: { value: 'Experimental crop' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.click(screen.getByText('Enter coordinates instead'))
-    fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: '0' } })
-    fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: '0' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Use coordinates' }))
+    fireEvent.click(screen.getByText('Edit coordinates with keyboard'))
+    fireEvent.change(screen.getByLabelText('Draft latitude'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('Draft longitude'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Set point' }))
     expect(await screen.findByTestId('mock-map')).toHaveAttribute('data-kind', 'point')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(screen.getByText('Experimental crop')).toBeInTheDocument()
@@ -82,17 +85,17 @@ describe('new field setup', () => {
   it('rejects blank, ambiguous, and out-of-range coordinates without advancing', () => {
     openWizard()
     moveToLocation()
-    fireEvent.click(screen.getByText('Enter coordinates instead'))
-    fireEvent.click(screen.getByRole('button', { name: 'Use coordinates' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/latitude between/)
+    fireEvent.click(screen.getByText('Edit coordinates with keyboard'))
+    fireEvent.click(screen.getByRole('button', { name: 'Set point' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid decimal latitude/i)
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: '0x10' } })
-    fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: '-113.6' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Use coordinates' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/latitude between/)
-    fireEvent.change(screen.getByLabelText('Latitude'), { target: { value: '91' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Use coordinates' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/latitude between/)
+    fireEvent.change(screen.getByLabelText('Draft latitude'), { target: { value: '0x10' } })
+    fireEvent.change(screen.getByLabelText('Draft longitude'), { target: { value: '-113.6' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Set point' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid decimal latitude/i)
+    fireEvent.change(screen.getByLabelText('Draft latitude'), { target: { value: '91' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Set point' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid decimal latitude/i)
     expect(screen.getByTestId('mock-map')).toHaveAttribute('data-kind', 'none')
   })
 
@@ -218,6 +221,41 @@ describe('new field setup', () => {
     expect(screen.getByRole('button', { name: 'Save field' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+  })
+
+  it('lets the grower pick a farm and rotates operationId when editing after a 4xx rejection', async () => {
+    const onSave = vi.fn()
+      .mockRejectedValueOnce(new ApiError(422, 'Name rejected'))
+      .mockResolvedValueOnce(undefined)
+    render(
+      <FieldSetupDialog
+        onSave={onSave}
+        onClose={vi.fn()}
+        allowNetwork={false}
+        initialFarmId="farm-a"
+        farms={[
+          { id: 'farm-a', workspace_id: 'ws', name: 'Home farm', revision: 1, archived: 0 },
+          { id: 'farm-b', workspace_id: 'ws', name: 'North farm', revision: 1, archived: 0 },
+        ]}
+      />,
+    )
+    const farmSelect = screen.getByLabelText('Assign to farm')
+    expect(farmSelect).toHaveValue('farm-a')
+    fireEvent.change(farmSelect, { target: { value: 'farm-b' } })
+    moveToLocation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Set map point' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Name rejected')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Field name'), { target: { value: 'North field revised' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+    expect(onSave.mock.calls[1][0]).toMatchObject({ name: 'North field revised', farmId: 'farm-b' })
+    expect(onSave.mock.calls[1][0].operationId).not.toBe(onSave.mock.calls[0][0].operationId)
   })
 })
 

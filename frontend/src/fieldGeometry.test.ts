@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimatePolygonAcres, fieldGeometryIssue, polygonSelfIntersects } from './fieldGeometry'
+import {
+  editableBoundaryRings,
+  estimatePolygonAcres,
+  fieldGeometryIssue,
+  isSinglePolygonGeometry,
+  polygonSelfIntersects,
+  sameFieldGeometry,
+  updateBoundaryRing,
+  type FieldGeometry,
+} from './fieldGeometry'
 
 describe('field geometry validity', () => {
   const rectangle = [
@@ -31,5 +40,28 @@ describe('field geometry validity', () => {
     const invalid = [{ lat: Number.NaN, lon: -99.965 }, ...rectangle.slice(1)]
     expect(estimatePolygonAcres(invalid)).toBe(0)
     expect(fieldGeometryIssue({ kind: 'polygon', points: invalid, acres: Number.NaN })).toMatch(/coordinates are invalid/i)
+  })
+
+  it('extracts and updates polygon and geojson rings while preserving holes and parts', () => {
+    const outer = [[-113.6, 53.3], [-113.5, 53.3], [-113.5, 53.4], [-113.6, 53.3]]
+    const hole = [[-113.58, 53.32], [-113.56, 53.32], [-113.56, 53.34], [-113.58, 53.32]]
+    const geojson: FieldGeometry = {
+      kind: 'geojson',
+      geojson: { type: 'Polygon', coordinates: [outer, hole] },
+      acres: 100,
+    }
+    expect(isSinglePolygonGeometry(geojson)).toBe(true)
+    const rings = editableBoundaryRings(geojson)
+    expect(rings).toHaveLength(2)
+    expect(rings[0].isHole).toBe(false)
+    expect(rings[1].isHole).toBe(true)
+    const updated = updateBoundaryRing(geojson, 0, 1, [
+      { lat: 53.321, lon: -113.58 },
+      { lat: 53.32, lon: -113.56 },
+      { lat: 53.34, lon: -113.56 },
+    ])
+    expect(sameFieldGeometry(geojson, updated)).toBe(false)
+    expect(updated.kind === 'geojson' && updated.geojson.coordinates[0]).toEqual(outer)
+    expect(updated.kind === 'geojson' && updated.geojson.coordinates[1][0]).toEqual([-113.58, 53.321])
   })
 })

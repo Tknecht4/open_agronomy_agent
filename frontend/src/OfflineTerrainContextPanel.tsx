@@ -22,6 +22,9 @@ type OfflineTerrainContextPanelProps = {
 const isQuebecJurisdiction = (jurisdiction: string): boolean =>
   ['quebec', 'québec', 'qc'].includes(jurisdiction.trim().toLowerCase())
 
+const isPolygonKind = (kind: OfflineTerrainContextPanelProps['k']): boolean =>
+  kind === 'polygon' || kind === 'geojson'
+
 const initialStatus = ({
   id,
   m,
@@ -31,7 +34,7 @@ const initialStatus = ({
   if (!id || m !== 'account_workspace') {
     return 'Save or load the field in this workspace first.'
   }
-  if (!isQuebecJurisdiction(area) || k !== 'polygon') {
+  if (!isQuebecJurisdiction(area) || !isPolygonKind(k)) {
     return 'This preparation lane currently requires a saved Quebec polygon field.'
   }
   return 'Saved Quebec field ready for an offline terrain availability check.'
@@ -43,7 +46,7 @@ export default function OfflineTerrainContextPanel(props: OfflineTerrainContextP
   const eligible = Boolean(
     props.id
     && props.m === 'account_workspace'
-    && props.k === 'polygon'
+    && isPolygonKind(props.k)
     && isQuebecJurisdiction(props.area),
   )
 

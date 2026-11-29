@@ -89,7 +89,6 @@
 .farm-map .leaflet-map-shell, .farm-map .leaflet-map { height: 100%; min-height: 100%; }
 .farm-workspace .field-open { border: 0; background: transparent; padding: 0; text-align: left; font-weight: 600; min-height: 32px; color: var(--ink); overflow-wrap: anywhere; }
 .farm-workspace .field-open:hover { text-decoration: underline; background: transparent; }
-.leaflet-fit-farm { position: absolute; z-index: 450; bottom: 55px; left: 12px; background: #fff; }
 .farm-map-inspector {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   min-height: 66px; padding: 10px 14px;
@@ -321,3 +320,29 @@
 .imagery-selected-scene { padding-block: 8px; border-block: 1px solid var(--farm-line); }
 .farm-workspace .imagery-selected-scene p { margin: 4px 0; }
 .imagery-record-actions { margin-top: 6px; }
+
+/* Inline field and boundary editing in the Farm left column. */
+.field-inline-editor { display: grid; gap: 14px; padding: 4px 0 12px; }
+.field-inline-editor-header p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.field-inline-name, .field-inline-feature-select { display: grid; gap: 6px; font-size: 13px; font-weight: 500; }
+.field-inline-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.field-inline-tools button,
+.field-inline-upload {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px;
+  border: 1px solid var(--farm-line); border-radius: 7px; background: var(--paper);
+  color: var(--ink); font-size: 12px; font-weight: 550; cursor: pointer;
+}
+.field-inline-tools button[aria-pressed=true] {
+  border-color: var(--green); background: var(--wash); color: var(--green); font-weight: 650;
+}
+.field-inline-tools button:disabled { opacity: 0.45; cursor: not-allowed; }
+.field-inline-upload { position: relative; overflow: hidden; }
+.field-inline-upload input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.field-inline-summary { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--farm-line); border-radius: 8px; background: var(--wash); font-size: 13px; }
+.field-inline-summary small { font-size: 12px; }
+.field-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.field-inline-danger { border-top: 1px solid var(--farm-line); padding-top: 12px; margin-top: 4px; }
+.farm-workspace .field-inline-delete-trigger { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: transparent; color: var(--muted); padding-inline: 4px; font-size: 12px; }
+.farm-workspace .field-inline-delete-trigger:hover { color: var(--phase6-color-regulated); }
+.field-inline-delete-confirm { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--phase6-color-regulated); border-radius: 8px; background: var(--phase6-color-regulated-bg); font-size: 13px; }
+.field-inline-delete-confirm p { margin: 0; }

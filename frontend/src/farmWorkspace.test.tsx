@@ -3,16 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import FarmWorkspace from './FarmWorkspace'
 import type { FarmField } from './farmTypes'
 vi.mock('./LeafletFieldMap', () => ({
-  LeafletFieldMap: ({ fieldCollection, fieldKey, geometry, onSelectField }: {
+  LeafletFieldMap: ({ fieldCollection, fieldKey, geometry, mode, onSelectField, onGeometryChange }: {
     fieldCollection: Array<{ id: string; name: string }>
     fieldKey: string
     geometry: { kind: string }
-    onSelectField: (id: string) => void
-  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind}>
-    {fieldCollection.map(field => <button key={field.id} onClick={() => onSelectField(field.id)}>Map {field.name}</button>)}
+    mode?: string
+    onSelectField?: (id: string) => void
+    onGeometryChange?: (value: unknown) => void
+  }) => <div data-testid="farm-map" data-field={fieldKey} data-geometry={geometry.kind} data-mode={mode}>
+    {fieldCollection.map(field => <button key={field.id} onClick={() => onSelectField?.(field.id)}>Map {field.name}</button>)}
+    {mode && mode !== 'inspect' ? <button type="button" onClick={() => onGeometryChange?.({ kind: 'point', point: { lat: 53.5, lon: -113.5 } })}>Move mock point</button> : null}
   </div>,
 }))
-vi.mock('./FieldSyncPanel',()=>({FieldSyncPanel:()=>null}))
 const field = (id:string,name:string,farm:string,located:boolean):FarmField=>({id,name,farm_id:farm,assignment_revision:1,season:2026,crop:null,crop_status:'unknown',season_revision:0,legacy_undated_crop:'Wheat',geometry:located?{kind:'point',point:{lat:53,lon:-113}}:{kind:'none'},geometry_revision_id:'revision',geometry_sha256:'hash',geometry_status:located?'point':'unknown',boundary_area_m2:null,boundary_perimeter_m:null,record_count:0,last_record_at:null,updated_at:'2026-11-05',country:null})
 const fields=[field('west','West','a',true),field('east','East','b',false)]
 const farms=[{id:'a',name:'Home',revision:1,archived:0},{id:'b',name:'Second',revision:1,archived:0}]
@@ -331,6 +333,45 @@ describe('farm cockpit workflows',()=>{
     render(<FarmWorkspace {...props} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Saved farm information could not be read')
     expect(screen.queryByText('Add your first farm')).not.toBeInTheDocument()
+  })
+
+  it('edits field name and boundary inline on the farm map and refreshes on save', async () => {
+    window.history.replaceState(null, '', '#farms?season=2026&field=west')
+    const onFieldsChanged = vi.fn()
+    let savedPatch: Record<string, unknown> | null = null
+    let currentName = 'West'
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      let result: unknown = {}
+      if (url === '/api/farms') result = { farms }
+      else if (url.startsWith('/api/farms/overview')) result = { fields: [{ ...fields[0], name: currentName }, fields[1]], coverage: { boundary_area_m2: null } }
+      else if (url.startsWith('/api/fields/west/summary')) result = { ...fields[0], name: currentName, seasons: [], geometry_revisions: [], source_status: {}, public_context: {} }
+      else if (url === '/api/demo/fields') result = { fields: [{ id: 'west', name: currentName, crop: '', region: '', jurisdiction: '', acres: '', concern: '', notes: '', geometry: fields[0].geometry, updatedAt: '2026-11-05T00:00:00Z' }] }
+      else if (url === '/api/demo/fields/west' && init?.method === 'PATCH') {
+        savedPatch = JSON.parse(String(init.body))
+        currentName = String(savedPatch?.name || currentName)
+        result = { field: { id: 'west', name: currentName } }
+      }
+      return { ok: true, status: 200, json: async () => result, text: async () => JSON.stringify(result) } as Response
+    })
+    vi.stubGlobal('fetch', request)
+    render(<FarmWorkspace {...props} onFieldsChanged={onFieldsChanged} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit field' }))
+    expect(await screen.findByRole('region', { name: 'Edit field and boundary' })).toBeInTheDocument()
+    expect(screen.getByTestId('farm-map')).toHaveAttribute('data-mode', 'point')
+    const nameInput = screen.getByLabelText('Field name')
+    await waitFor(() => expect(nameInput).toBeEnabled())
+    fireEvent.change(nameInput, { target: { value: 'West quarter updated' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move mock point' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(savedPatch).not.toBeNull())
+    expect(savedPatch).toMatchObject({
+      name: 'West quarter updated',
+      geometry: { kind: 'point', point: { lat: 53.5, lon: -113.5 } },
+      expectedUpdatedAt: '2026-11-05T00:00:00Z',
+    })
+    expect(onFieldsChanged).toHaveBeenCalledOnce()
+    expect(await screen.findByRole('heading', { level: 2, name: 'West quarter updated' })).toBeInTheDocument()
   })
 })
 
