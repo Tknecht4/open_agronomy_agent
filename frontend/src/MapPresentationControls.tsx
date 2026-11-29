@@ -18,7 +18,7 @@ export function MapPresentationControls({ preferences, onChange, layers, allowNe
     ? { style: 'satellite', layers: DEFAULT_MAP_LAYERS, opacity: 35 }
     : { ...preferences, style: 'satellite' })
   return <details className="map-presentation" data-workspace-menu>
-    <summary aria-label={showContextLayers ? 'Map appearance and layers' : 'Map style'} title={showContextLayers ? 'Choose a basemap and mapped context' : 'Choose a basemap style'}>
+    <summary aria-label={showContextLayers ? 'Map appearance and layers' : 'Map display style'} title={showContextLayers ? 'Choose a basemap and mapped context' : 'Choose a basemap style'}>
       <Layers3 size={17} /><span>{showContextLayers ? 'Map & layers' : 'Map style'}</span>
     </summary>
     <aside className="map-presentation-panel" aria-label="Map appearance">

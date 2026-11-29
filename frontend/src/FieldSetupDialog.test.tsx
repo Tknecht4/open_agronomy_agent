@@ -153,8 +153,9 @@ describe('new field setup', () => {
 
   it('preserves holes and multipart geometry without flattening the saved boundary', async () => {
     const exterior = polygon(-113.6).coordinates[0]
+    const interiorHole = [[-113.594, 53.301], [-113.591, 53.301], [-113.591, 53.304], [-113.594, 53.301]]
     const complete = { type: 'MultiPolygon', coordinates: [[exterior], [polygon(-114).coordinates[0]]] }
-    const holes = { type: 'Polygon', coordinates: [exterior, polygon(-113.59).coordinates[0]] }
+    const holes = { type: 'Polygon', coordinates: [exterior, interiorHole] }
     expect(importedFieldGeometry(holes)).toMatchObject({ kind: 'geojson', geojson: holes })
     expect(importedFieldGeometry(complete)).toMatchObject({ kind: 'geojson', geojson: complete })
     uploadMock.mockResolvedValueOnce(uploadPayload(complete) as never)

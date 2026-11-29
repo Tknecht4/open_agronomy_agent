@@ -358,7 +358,7 @@ describe('field map interactions', () => {
     fireEvent.click(streetsButtons[0])
     expect(streetsButtons[0]).toHaveAttribute('aria-pressed', 'true')
     expect(streetsButtons[1]).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByLabelText('Map style')).toBeInTheDocument()
+    expect(screen.getByLabelText('Map display style')).toBeInTheDocument()
   })
 
   it('edits vertices on imported geojson boundaries while preserving holes', () => {
