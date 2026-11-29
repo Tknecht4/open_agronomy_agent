@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { phase6DesignTokens, requiredPhase6SemanticColorTokens } from './designTokens'
 
 const css = readFileSync('src/design-tokens.css', 'utf-8')
-const styles = readFileSync('src/styles.css', 'utf-8')
+const styles = readFileSync('src/WorkspaceShell.css', 'utf-8')
 
 const cssVariable = (name: string) => {
   const match = css.match(new RegExp(`--${name}:\\s*([^;]+);`))

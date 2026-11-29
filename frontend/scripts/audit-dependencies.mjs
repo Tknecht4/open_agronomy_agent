@@ -68,26 +68,27 @@ export function evaluateAudit(report, lock, policy, { exitCode, now = new Date()
   const hasBlocking = Object.values(graph).some(v => blocking.has(v.severity))
   requireValue(exitCode === (hasBlocking ? 1 : 0), 'Audit process outcome disagrees with report')
   const production = productionNodes(lock)
-  const reviewed = Date.parse(policy.reviewed_at)
-  const expiry = Date.parse(policy.expires_at)
+  const activePolicy = policy?.active_exception === null ? null : (policy?.active_exception ?? policy)
+  const reviewed = activePolicy ? Date.parse(activePolicy.reviewed_at) : Number.NaN
+  const expiry = activePolicy ? Date.parse(activePolicy.expires_at) : Number.NaN
   const current = now.getTime()
-  const exceptionCurrent = policy.schema_version === 1 && Number.isFinite(current)
-    && Number.isInteger(policy.advisory_source) && policy.advisory_source > 0
+  const exceptionCurrent = Boolean(activePolicy) && policy.schema_version === 1 && Number.isFinite(current)
+    && Number.isInteger(activePolicy.advisory_source) && activePolicy.advisory_source > 0
     && Number.isFinite(reviewed) && Number.isFinite(expiry) && reviewed <= current && current < expiry
   const accepts = (name, visiting = new Set()) => {
-    if (!exceptionCurrent || visiting.has(name)) return false
+    if (!exceptionCurrent || !activePolicy || visiting.has(name)) return false
     const item = graph[name]
     if (!item || item.severity !== 'high') return false
     if (!item.nodes.every(node => lock.packages[node]?.dev === true && !production.has(node)
-      && policy.development_nodes[node] === lock.packages[node].version)) return false
+      && activePolicy.development_nodes[node] === lock.packages[node].version)) return false
     const next = new Set(visiting).add(name)
     return item.via.every(cause => {
       if (typeof cause === 'string') return accepts(cause, next)
-      return name === policy.affected_package && cause?.name === policy.affected_package
-        && cause.dependency === policy.affected_package && cause.severity === 'high'
-        && cause.url === policy.advisory
-        && cause.source === policy.advisory_source
-        && item.nodes.every(node => lock.packages[node].version === policy.affected_version)
+      return name === activePolicy.affected_package && cause?.name === activePolicy.affected_package
+        && cause.dependency === activePolicy.affected_package && cause.severity === 'high'
+        && cause.url === activePolicy.advisory
+        && cause.source === activePolicy.advisory_source
+        && item.nodes.every(node => lock.packages[node].version === activePolicy.affected_version)
     })
   }
   const findings = Object.entries(graph).filter(([, value]) => blocking.has(value.severity))
@@ -98,10 +99,10 @@ export function evaluateAudit(report, lock, policy, { exitCode, now = new Date()
     raw_vulnerability_counts: counts,
     accepted_development_findings: accepted,
     blocking_findings: rejected,
-    exception_advisory: accepted.length ? policy.advisory : null,
-    exception_expires_at: accepted.length ? policy.expires_at : null,
+    exception_advisory: accepted.length ? activePolicy.advisory : null,
+    exception_expires_at: accepted.length ? activePolicy.expires_at : null,
     production_nodes_checked: production.size,
-    boundary: accepted.length ? policy.boundary : null,
+    boundary: accepted.length ? activePolicy.boundary : null,
   }
 }
 

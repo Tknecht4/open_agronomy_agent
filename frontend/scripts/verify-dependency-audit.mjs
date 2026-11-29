@@ -3,7 +3,21 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { evaluateAudit, productionNodes } from './audit-dependencies.mjs'
 
-const policy = JSON.parse(fs.readFileSync(new URL('../dependency-audit-policy.json', import.meta.url)))
+const repoPolicy = JSON.parse(fs.readFileSync(new URL('../dependency-audit-policy.json', import.meta.url)))
+const policy = {
+  schema_version: 1,
+  reviewed_at: '2026-11-17T00:00:00Z',
+  expires_at: '2026-11-24T00:00:00Z',
+  advisory: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf',
+  advisory_source: 1247710,
+  affected_package: 'picomatch',
+  affected_version: '4.0.7',
+  development_nodes: {
+    'node_modules/picomatch': '4.0.7',
+    'node_modules/vite': '8.3.6',
+  },
+  boundary: 'Temporary accepted build-tool risk, not a vulnerability fix.',
+}
 const now = new Date('2026-11-18T12:00:00Z')
 const fixture = () => ({
   lock: { lockfileVersion: 3, packages: {
@@ -129,6 +143,16 @@ test('a clean audit needs no exception, even after the temporary policy expires'
   const result = evaluate(f, { exitCode: 0, now: new Date('2026-12-01T00:00:00Z') })
   assert.equal(result.status, 'pass')
   assert.deepEqual(result.accepted_development_findings, [])
+})
+
+test('repository dependency policy carries no expired exception and blocks unreviewed findings', () => {
+  assert.equal(repoPolicy.schema_version, 1)
+  assert.equal(repoPolicy.active_exception, null)
+  const f = fixture()
+  assert.equal(evaluateAudit(f.report, f.lock, repoPolicy, { now: new Date('2026-11-29T00:00:00Z'), exitCode: 1 }).status, 'fail')
+  f.report.vulnerabilities = {}
+  f.report.metadata.vulnerabilities = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 }
+  assert.equal(evaluateAudit(f.report, f.lock, repoPolicy, { now: new Date('2026-11-29T00:00:00Z'), exitCode: 0 }).status, 'pass')
 })
 
 test('the inherited high threshold leaves a separate moderate finding visible', () => {
