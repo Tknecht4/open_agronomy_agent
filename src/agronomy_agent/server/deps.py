@@ -112,15 +112,16 @@ def run_corpus_audit(settings: ServerSettings, store: Any) -> str:
     root = repo_path(".").resolve()
     config_path = repo_path(settings.default_rag_config).resolve()
 
-    stat_key: tuple[Any, ...] | None = None
+    cache_key: tuple[str, tuple[Any, ...]] | None = None
     try:
         stat_key = runtime_corpus_stat_fingerprint(root=root, rag_config_path=config_path)
+        cache_key = (settings.default_rag_config, stat_key)
     except OSError:
-        stat_key = None
+        cache_key = None
 
-    if stat_key is not None:
+    if cache_key is not None:
         with _CORPUS_AUDIT_CACHE_LOCK:
-            cached = _CORPUS_AUDIT_CACHE.get(stat_key)
+            cached = _CORPUS_AUDIT_CACHE.get(cache_key)
         if cached is not None:
             audit_id, corpus_hash, corpus_count, bundle_sha = cached
             store.create_corpus_audit(
@@ -139,9 +140,9 @@ def run_corpus_audit(settings: ServerSettings, store: Any) -> str:
             audit_id = str(persisted["id"])
             corpus_hash = str(persisted["corpus_hash"])
             corpus_count = int(persisted["corpus_count"])
-            if stat_key is not None:
+            if cache_key is not None:
                 with _CORPUS_AUDIT_CACHE_LOCK:
-                    _CORPUS_AUDIT_CACHE[stat_key] = (audit_id, corpus_hash, corpus_count, bundle_sha)
+                    _CORPUS_AUDIT_CACHE[cache_key] = (audit_id, corpus_hash, corpus_count, bundle_sha)
             return audit_id
 
     report = audit_runtime_corpora(root=root, rag_config_path=config_path)
@@ -173,9 +174,9 @@ def run_corpus_audit(settings: ServerSettings, store: Any) -> str:
         corpus_count,
         verified_bundle_sha256=bundle_sha,
     )
-    if stat_key is not None:
+    if cache_key is not None:
         with _CORPUS_AUDIT_CACHE_LOCK:
-            _CORPUS_AUDIT_CACHE[stat_key] = (audit_id, corpus_hash, corpus_count, bundle_sha)
+            _CORPUS_AUDIT_CACHE[cache_key] = (audit_id, corpus_hash, corpus_count, bundle_sha)
     return audit_id
 
 

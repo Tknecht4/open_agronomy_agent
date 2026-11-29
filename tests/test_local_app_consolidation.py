@@ -227,3 +227,138 @@ def test_corpus_audit_reuses_verified_sqlite_receipt_across_cold_starts(
     app2 = create_app(settings)
     assert app2.state.app_context.settings.corpus_audit_id == first_audit_id
     assert calls["full_audit"] == 0
+
+
+def test_cookie_csrf_cannot_be_bypassed_by_authorization_or_dev_email_headers(tmp_path: Path) -> None:
+    import hashlib
+    import secrets
+
+    raw_token = secrets.token_urlsafe(32)
+    settings = build_settings(
+        db_path=tmp_path / "csrf.sqlite3",
+        artifact_root=tmp_path / "artifacts",
+        network_mode="offline",
+        allow_local_dev_auth=False,
+        local_pairing_token_sha256=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        oidc_session_secret="test-session-secret-0123456789abcdef",
+    )
+    client = TestClient(create_app(settings), base_url="https://127.0.0.1:8000")
+    paired = client.post("/auth/local-pair", json={"token": raw_token})
+    assert paired.status_code == 200, paired.text
+    csrf_token = paired.json()["csrf_token"]
+    assert client.cookies.get("agronomy_session")
+
+    payload = {"name": "CSRF Test Field", "field": {}, "geometry": {"kind": "none"}}
+    for spoofed_headers in (
+        {},
+        {"Authorization": "Bearer fake-token"},
+        {"X-Agronomy-User-Email": "attacker@example.test"},
+        {"Authorization": "Bearer fake", "X-Agronomy-User-Email": "attacker@example.test"},
+    ):
+        rejected = client.post("/api/fields", headers=spoofed_headers, json=payload)
+        assert rejected.status_code == 403, f"expected 403 for {spoofed_headers}, got {rejected.status_code}"
+
+    accepted = client.post("/api/fields", headers={"X-CSRF-Token": csrf_token}, json=payload)
+    assert accepted.status_code == 201, accepted.text
+
+
+def test_partial_geometry_patch_does_not_inherit_stale_priors_region_boundary_or_acreage(tmp_path: Path) -> None:
+    settings = build_settings(
+        db_path=tmp_path / "partial-patch.sqlite3",
+        artifact_root=tmp_path / "artifacts",
+        network_mode="offline",
+    )
+    client = TestClient(create_app(settings))
+    created = client.post(
+        "/api/fields",
+        headers=OWNER,
+        json={
+            "name": "South Quarter",
+            "field": {"crop": "wheat", "acres": "85.0", "region": "Old Region"},
+            "regionalContext": "Old Ecozone Label",
+            "sourceBoundary": "Custom old boundary note",
+            "geometry": {"kind": "polygon", "points": POLYGON_POINTS},
+            "geoPriors": {
+                "location_text": "Old location",
+                "regional_intersections": [
+                    {
+                        "layer_id": "canada_ecozones",
+                        "name": "Old Remote Ecozone",
+                        "system": "Ecozone",
+                        "code": "OLD_1",
+                        "source": "official_arcgis_feature_service",
+                        "confidence": 0.9,
+                        "match_reason": "polygon intersection",
+                    }
+                ],
+                "candidate_regions": [],
+                "evidence": ["official_polygon_intersection"],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    field_id = created.json()["field"]["id"]
+
+    # Partial PATCH changing geometry must NOT inherit stale priors, label, sourceBoundary, or acres
+    moved = client.patch(
+        f"/api/fields/{field_id}",
+        headers=OWNER,
+        json={"geometry": {"kind": "geojson", "geojson": GEOJSON_SQUARE}},
+    )
+    assert moved.status_code == 200, moved.text
+    moved_field = moved.json()["field"]
+    assert moved_field["crop"] == "wheat"
+    assert moved_field["acres"] != "85.0"
+    assert abs(float(moved_field["acres"]) - moved_field["geometry"]["acres"]) < 0.05
+    assert moved_field["regionalContext"] != "Old Ecozone Label"
+    assert moved_field["sourceBoundary"] != "Custom old boundary note"
+    remote_codes = [
+        item.get("code")
+        for item in (moved_field.get("geoPriors") or {}).get("regional_intersections", [])
+        if isinstance(item, dict)
+    ]
+    assert "OLD_1" not in remote_codes
+
+    # Clearing geometry to kind="none" clears stale acreage, priors, label, and sourceBoundary
+    cleared = client.patch(
+        f"/api/fields/{field_id}",
+        headers=OWNER,
+        json={"geometry": {"kind": "none"}},
+    )
+    assert cleared.status_code == 200, cleared.text
+    cleared_field = cleared.json()["field"]
+    assert cleared_field["geometry"] == {"kind": "none"}
+    assert cleared_field["acres"] == ""
+    assert cleared_field["regionalContext"] == "regional context pending"
+    assert cleared_field["sourceBoundary"] != "Custom old boundary note"
+
+
+def test_corpus_audit_cache_key_includes_rag_config_inode_ctime_and_corpus_release(tmp_path: Path) -> None:
+    from agronomy_agent.corpus_governance import (
+        CORPUS_AUDIT_IMPLEMENTATION_PATHS,
+        runtime_corpus_stat_fingerprint,
+    )
+    from agronomy_agent.paths import repo_path
+
+    assert "src/agronomy_agent/corpus_release.py" in CORPUS_AUDIT_IMPLEMENTATION_PATHS
+    fp = runtime_corpus_stat_fingerprint(
+        root=repo_path(".").resolve(),
+        rag_config_path=repo_path("configs/rag.yaml").resolve(),
+    )
+    # Each stat entry has (path, exists, st_ino, st_size, st_mtime_ns, st_ctime_ns)
+    entries = fp[2]
+    assert entries and all(len(entry) == 6 for entry in entries)
+    assert any(entry[0].endswith("src/agronomy_agent/corpus_release.py") and entry[1] is True for entry in entries)
+
+    server_deps._CORPUS_AUDIT_CACHE.clear()
+    settings = build_settings(
+        db_path=tmp_path / "cache-key.sqlite3",
+        artifact_root=tmp_path / "artifacts",
+        network_mode="offline",
+    )
+    create_app(settings)
+    assert any(
+        isinstance(key, tuple) and len(key) == 2 and key[0] == settings.default_rag_config
+        for key in server_deps._CORPUS_AUDIT_CACHE
+    )
+

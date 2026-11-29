@@ -129,10 +129,6 @@ def requires_cookie_csrf(request: Request) -> bool:
         return False
     if not request.cookies.get("agronomy_session"):
         return False
-    if request.headers.get("authorization"):
-        return False
-    if request.headers.get("x-agronomy-user-email"):
-        return False
     return True
 
 

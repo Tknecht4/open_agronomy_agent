@@ -421,19 +421,35 @@ def _merge_partial_field_patch(current: dict[str, Any], payload: dict[str, Any])
     merged = dict(payload)
     if "name" not in merged:
         merged["name"] = current.get("display_name")
+    prev_geometry = previous.get("geometry") or {"kind": "none"}
+    geometry_changed = False
     if "geometry" not in merged:
-        merged["geometry"] = previous.get("geometry") or {"kind": "none"}
-    prev_field = previous.get("field") if isinstance(previous.get("field"), dict) else {}
-    if "field" not in merged or not isinstance(merged.get("field"), dict):
-        merged["field"] = dict(prev_field)
+        merged["geometry"] = prev_geometry
     else:
-        merged["field"] = {**prev_field, **merged["field"]}
-    if "regionalContext" not in merged and previous.get("regional_context_label"):
-        merged["regionalContext"] = previous["regional_context_label"]
-    if "sourceBoundary" not in merged and previous.get("source_boundary"):
-        merged["sourceBoundary"] = previous["source_boundary"]
-    if "geoPriors" not in merged and previous.get("geo_priors"):
-        merged["geoPriors"] = previous["geo_priors"]
+        validated_new = validate_field_geometry(merged["geometry"])
+        try:
+            validated_prev = validate_field_geometry(prev_geometry)
+        except HTTPException:
+            validated_prev = prev_geometry
+        merged["geometry"] = validated_new
+        geometry_changed = validated_new != validated_prev
+    prev_field = previous.get("field") if isinstance(previous.get("field"), dict) else {}
+    raw_field = payload.get("field")
+    if not isinstance(raw_field, dict):
+        merged_field = dict(prev_field)
+    else:
+        merged_field = {**prev_field, **raw_field}
+    if geometry_changed and not (isinstance(raw_field, dict) and "acres" in raw_field):
+        new_acres = merged["geometry"].get("acres")
+        merged_field["acres"] = f"{float(new_acres):.2f}" if isinstance(new_acres, (int, float)) else ""
+    merged["field"] = merged_field
+    if not geometry_changed:
+        if "regionalContext" not in merged and previous.get("regional_context_label"):
+            merged["regionalContext"] = previous["regional_context_label"]
+        if "sourceBoundary" not in merged and previous.get("source_boundary"):
+            merged["sourceBoundary"] = previous["source_boundary"]
+        if "geoPriors" not in merged and previous.get("geo_priors"):
+            merged["geoPriors"] = previous["geo_priors"]
     return merged
 
 

@@ -35,6 +35,7 @@ CANADIAN_PROVINCES = {
 }
 CORPUS_AUDIT_IMPLEMENTATION_PATHS = (
     "src/agronomy_agent/corpus_governance.py",
+    "src/agronomy_agent/corpus_release.py",
     "src/agronomy_agent/high_consequence.py",
     "src/agronomy_agent/security_evidence.py",
 )
@@ -468,12 +469,12 @@ def runtime_corpus_stat_fingerprint(*, root: Path, rag_config_path: Path) -> tup
     root = root.resolve()
     rag_config_path = rag_config_path.resolve()
 
-    def _stat_entry(path: Path) -> tuple[str, bool, int, int]:
+    def _stat_entry(path: Path) -> tuple[str, bool, int, int, int, int]:
         try:
             st = path.stat()
-            return (str(path), True, st.st_size, st.st_mtime_ns)
+            return (str(path), True, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
         except OSError:
-            return (str(path), False, 0, 0)
+            return (str(path), False, 0, 0, 0, 0)
 
     config = yaml.safe_load(rag_config_path.read_text(encoding="utf-8")) or {}
     retrieval = config.get("retrieval") if isinstance(config.get("retrieval"), dict) else {}
@@ -483,7 +484,7 @@ def runtime_corpus_stat_fingerprint(*, root: Path, rag_config_path: Path) -> tup
         if artifact_root_value
         else root
     )
-    entries: list[tuple[str, bool, int, int]] = [_stat_entry(rag_config_path)]
+    entries: list[tuple[str, bool, int, int, int, int]] = [_stat_entry(rag_config_path)]
     policy_manifest_rel = retrieval.get("corpus_policy_manifest")
     if policy_manifest_rel:
         entries.append(_stat_entry((artifact_root / str(policy_manifest_rel)).resolve()))
