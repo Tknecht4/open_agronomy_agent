@@ -470,6 +470,7 @@ export function useFieldWorkspaceState({
     if (!fieldsHydrated) throw new Error('Field storage is still connecting. Please wait before saving.')
     setSavingField(true)
     try {
+      const targetFarmId = draft.farmId !== undefined ? draft.farmId : newFieldFarmId
       const sourceBoundary = draft.geometry.kind === 'none'
         ? 'No location or boundary supplied; regional map context and imagery are unavailable.'
         : 'User-entered location. Calculated area and regional maps are context, not a survey or field measurement.'
@@ -485,7 +486,7 @@ export function useFieldWorkspaceState({
           acres: draft.acres,
           notes: draft.notes,
         },
-        farmId: newFieldFarmId,
+        farmId: targetFarmId,
         geometry: draft.geometry,
         regionalContext: '',
         geoPriors: null,
@@ -510,7 +511,7 @@ export function useFieldWorkspaceState({
       loadStoredField(saved)
       setNewFieldOpen(false)
       const savedId = saved.field_context_id || saved.id
-      onFieldCreatedNavigate(`#farms?season=${draft.season}&field=${encodeURIComponent(savedId)}${newFieldFarmId ? `&farm=${encodeURIComponent(newFieldFarmId)}` : ''}`)
+      onFieldCreatedNavigate(`#farms?season=${draft.season}&field=${encodeURIComponent(savedId)}${targetFarmId ? `&farm=${encodeURIComponent(targetFarmId)}` : ''}`)
       setNewFieldFarmId(null)
     } finally {
       setSavingField(false)

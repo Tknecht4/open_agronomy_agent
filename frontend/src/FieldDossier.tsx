@@ -6,6 +6,7 @@ import { WorkspaceDialog } from './WorkspaceDialog'
 import { fieldArea, readableError, type Farm, type FieldSummary, type SeasonCrop, type CropSystem } from './farmTypes'
 import { displayDate } from './fieldLabels'
 import { FieldSourceSummary, sourceStateLabel as stateLabel } from './FieldSourceSummary'
+import { FieldBoundaryTechnicalDetails, FieldRegionalRecord } from './FieldTechnicalDetails'
 
 const OfflineTerrainContextPanel = lazy(() => import('./OfflineTerrainContextPanel'), 'Terrain context')
 const FieldDataPanel = lazy(() => import('./FieldDataPanel'), 'Field tables')
@@ -121,7 +122,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
         <details className="field-source-details"><summary>Sources &amp; boundary details</summary>
           {allowNetwork ? <p className="farm-network-note">Refreshing shares the field location with the selected public providers.</p> : null}
           <div className="field-source-summaries">{Object.entries(field.source_status).map(([source, result]) => <FieldSourceSummary key={source} source={source} result={result} />)}</div>
-          <pre>{JSON.stringify({ mapped_location: field.mapped_location, boundary_import: field.boundary_import, location_confirmation: field.location_confirmation, geometry_revisions: field.geometry_revisions }, null, 2)}</pre>
+          <FieldBoundaryTechnicalDetails field={field} />
         </details>
       </> : null}
       {(tab === 'overview' || tab === 'soil') && enrichment ? <p role="status">{enrichment}{jobId ? <button type="button" disabled={requestingEnrichment} onClick={() => void cancelContextRefresh()}>Cancel update</button> : null}</p> : null}
@@ -135,7 +136,7 @@ export default function FieldDossier({ field, summaryError, fieldId, season, tab
           <p>{field.geometry.kind === 'none' ? 'Add a field location to check mapped soil.' : allowNetwork ? 'Refresh may share the field location with a public soil data provider.' : 'Offline · using saved data and installed sources.'}</p>
           <FieldSourceSummary source="soil" result={field.source_status.soil || { availability: 'not_requested', freshness: 'unknown' }} />
           <OfflineTerrainContextPanel key={`${field.geometry_revision_id}:${field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''}`} id={fieldId} m="account_workspace" k={field.geometry.kind} area={field.mapped_location?.province_state || field.confirmed_facts?.province_state || ''} />
-          <details className="field-source-details"><summary>Technical regional record</summary><pre>{JSON.stringify(field.public_context, null, 2)}</pre></details>
+          <details className="field-source-details"><summary>Technical regional record</summary><FieldRegionalRecord publicContext={field.public_context} /></details>
         </> : null}
         {tab === 'records' ? <FarmRecords key={`${fieldId}:${season}`} fieldId={fieldId} fields={[field]} season={season} onChanged={onChanged} /> : null}
         {tab === 'tables' ? <FieldDataPanel fieldContextId={fieldId} geometryKey={field.geometry_revision_id} geometryKind={field.geometry.kind} imageryReady={false} showImagery={false} onAskQuestion={onAsk} /> : null}

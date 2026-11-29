@@ -27,7 +27,7 @@ export function FieldBoundaryTechnicalDetails({ field }: { field: FieldSummary }
             {mapped ? (
               <>
                 <strong>{mapped.label || [mapped.county_rm, mapped.province_state, mapped.country].filter(Boolean).join(', ') || 'Location recorded'}</strong>
-                <span> · {readableLabel(mapped.status)}</span>
+                {mapped.status ? <span> · {readableLabel(mapped.status)}</span> : null}
                 {mapped.message ? <small>{mapped.message}</small> : null}
               </>
             ) : 'Not resolved yet'}

@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { apiGet } from './api'
 import { rememberConversation } from './conversationSelection'
+import type { Farm } from './farmTypes'
 import { useFieldWorkspaceState } from './hooks/useFieldWorkspaceState'
 import { useRuntimeSession, type RecoverySnapshot } from './hooks/useRuntimeSession'
 import { useTurnSubmission } from './hooks/useTurnSubmission'
@@ -61,6 +62,7 @@ export function OpenAgronomyApp() {
   const [mapInsightsOpen, setMapInsightsOpen] = useState(false)
   const [mapAnalysisLayers, setMapAnalysisLayers] = useState<string[]>([])
   const [evidenceOpen, setEvidenceOpen] = useState(false)
+  const [setupFarms, setSetupFarms] = useState<Farm[] | undefined>(undefined)
   const [workspaceView, setWorkspaceView] = useState<'chat' | 'split' | 'map'>('split')
   const [wideWorkspace, setWideWorkspace] = useState(() =>
     typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1051px)').matches,
@@ -259,6 +261,20 @@ export function OpenAgronomyApp() {
   }, [])
 
   useEffect(() => {
+    if (!fieldState.newFieldOpen || fieldState.fieldStorageMode !== 'account_workspace') {
+      setSetupFarms(undefined)
+      return
+    }
+    let active = true
+    apiGet<{ farms: Farm[] }>('/api/farms')
+      .then((result) => {
+        if (active && Array.isArray(result.farms)) setSetupFarms(result.farms)
+      })
+      .catch(() => undefined)
+    return () => { active = false }
+  }, [fieldState.newFieldOpen, fieldState.fieldStorageMode])
+
+  useEffect(() => {
     if (page !== 'evidence' && !evidenceOpen) return
     let active = true
     ;(async () => {
@@ -444,20 +460,14 @@ export function OpenAgronomyApp() {
         <WorkspaceSectionBoundary key={page} label="This page">
           {page === 'farms' || page === 'records' ? (
             <Suspense fallback={<p role="status">Opening farm workspace…</p>}>
-              {/* Integration merge seam: pass onFieldsChanged={() => void fieldState.refreshStoredFields()} once map-engineer's FarmWorkspace lands. */}
               <FarmWorkspace
                 mode={page}
                 allowNetwork={runtime.networkMode === 'online'}
                 refreshKey={fieldState.storedFields.map(item => `${item.id}:${item.updatedAt || ''}`).join('|')}
                 onFieldsImported={() => void fieldState.refreshStoredFields()}
+                onFieldsChanged={() => void fieldState.refreshStoredFields()}
                 onAddField={farmId => { fieldState.setNewFieldFarmId(farmId); fieldState.setNewFieldOpen(true) }}
                 onGeneralQuestion={() => { fieldState.startNewField(); fieldState.setQuestionSeason(null); navigateToPage('analyze') }}
-                onEditField={id => {
-                  const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
-                  params.set('field', id)
-                  params.delete('view')
-                  navigateToPage('farms', params)
-                }}
                 onAsk={(id, question, season, imageryJobId) => {
                   const selected = fieldState.storedFields.find(item => (item.field_context_id || item.id) === id)
                   if (!selected) {
@@ -617,12 +627,13 @@ export function OpenAgronomyApp() {
 
       {fieldState.newFieldOpen ? (
         <Suspense fallback={<div role="status">Opening field setup…</div>}>
-          {/* Integration merge seam: pass farms and initialFarmId={fieldState.newFieldFarmId} once map-engineer's FieldSetupDialog lands. */}
           <FieldSetupDialog
             onClose={() => fieldState.setNewFieldOpen(false)}
             onSave={fieldState.createFieldFromDraft}
             allowNetwork={runtime.networkMode === 'online'}
             previousRegion={fieldState.storedFields[0]}
+            farms={setupFarms}
+            initialFarmId={fieldState.newFieldFarmId}
           />
         </Suspense>
       ) : null}
