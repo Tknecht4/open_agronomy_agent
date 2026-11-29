@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FieldSyncPanel } from './FieldSyncPanel'
+import { FieldRecordTransfer } from './FieldRecordTransfer'
 
 const apiGetMock = vi.hoisted(() => vi.fn())
 
-vi.mock('./api', () => ({ apiGet: apiGetMock }))
+vi.mock('./api', () => ({ apiGet: apiGetMock, csrfHeaders: () => ({}) }))
 
 const FIELD_ID = 'field-context-1'
 const schemaVersion = 'open_agronomy_agent.field_event_sync.v1'
@@ -49,21 +49,12 @@ function openPanel() {
   fireEvent.click(screen.getByText('Move field records between devices'))
 }
 
-describe('FieldSyncPanel', () => {
+describe('FieldRecordTransfer', () => {
   beforeEach(() => {
     apiGetMock.mockReset()
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: testStorage(),
-    })
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      value: vi.fn(() => 'blob:field-records'),
-    })
-    Object.defineProperty(URL, 'revokeObjectURL', {
-      configurable: true,
-      value: vi.fn(),
-    })
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: testStorage() })
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:field-records') })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
   })
 
@@ -82,7 +73,7 @@ describe('FieldSyncPanel', () => {
       events: [{ id: 'event-1', field_context_id: FIELD_ID }],
     })
     const onImported = vi.fn()
-    render(<FieldSyncPanel fieldContextId={FIELD_ID} onImported={onImported} />)
+    render(<FieldRecordTransfer fieldContextId={FIELD_ID} onImported={onImported} />)
     openPanel()
 
     fireEvent.click(screen.getByRole('button', { name: 'Export records' }))
@@ -101,7 +92,7 @@ describe('FieldSyncPanel', () => {
     }))
     vi.stubGlobal('fetch', fetchMock)
     const onImported = vi.fn()
-    render(<FieldSyncPanel fieldContextId={FIELD_ID} onImported={onImported} />)
+    render(<FieldRecordTransfer fieldContextId={FIELD_ID} onImported={onImported} />)
     openPanel()
 
     fireEvent.change(screen.getByLabelText('Import records'), {
@@ -127,7 +118,7 @@ describe('FieldSyncPanel', () => {
       },
     }, 409)))
     const onImported = vi.fn()
-    render(<FieldSyncPanel fieldContextId={FIELD_ID} onImported={onImported} />)
+    render(<FieldRecordTransfer fieldContextId={FIELD_ID} onImported={onImported} />)
     openPanel()
 
     fireEvent.change(screen.getByLabelText('Import records'), {
@@ -143,7 +134,7 @@ describe('FieldSyncPanel', () => {
   it('rejects malformed and cross-field files before contacting the server', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    render(<FieldSyncPanel fieldContextId={FIELD_ID} onImported={vi.fn()} />)
+    render(<FieldRecordTransfer fieldContextId={FIELD_ID} onImported={vi.fn()} />)
     openPanel()
     const input = screen.getByLabelText('Import records')
 

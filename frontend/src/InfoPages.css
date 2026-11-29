@@ -1,0 +1,18 @@
+/* Privacy & About pages */
+.privacy-page, .about-page { display: grid; gap: 20px; width: 100%; max-width: 1180px; margin: 0; padding: 0; align-items: start; }
+.privacy-hero, .privacy-boundary, .about-page section { padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.privacy-hero h2, .privacy-flow h2, .privacy-boundary h2, .about-page h2 { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
+.privacy-hero p, .privacy-boundary p, .about-page p { margin: 0; color: #52685b; line-height: 1.7; max-width: 72ch; }
+.privacy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.privacy-grid article { display: grid; grid-template-rows: auto 1fr; align-content: start; gap: 8px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.privacy-grid article p { margin: 0; font-size: 13px; color: #52685b; line-height: 1.6; }
+.privacy-flow { display: grid; gap: 12px; }
+.privacy-flow > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.privacy-flow article { display: grid; grid-template-rows: auto auto 1fr; align-content: start; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fafcf8; }
+.privacy-flow article > span { justify-self: start; font-size: 11px; font-weight: 600; color: #285546; background: #edf3e7; padding: 2px 8px; border-radius: 5px; }
+.privacy-flow article p { margin: 0; font-size: 13px; color: #52685b; line-height: 1.6; }
+.manifest-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 15px; border: 1px solid #285546; border-radius: 8px; background: #285546; color: #fff; font-size: 13px; font-weight: 600; }
+
+@media (max-width: 680px) {
+  .privacy-grid, .privacy-flow > div { grid-template-columns: 1fr; }
+}

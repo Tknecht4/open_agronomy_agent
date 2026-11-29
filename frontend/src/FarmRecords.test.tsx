@@ -5,7 +5,7 @@ import RecordEntryDialog from './RecordEntryDialog'
 import { RecordDetails, recordLabel, type SavedRecord } from './RecordDetails'
 import type { FarmField } from './farmTypes'
 
-vi.mock('./FieldSyncPanel', () => ({ FieldSyncPanel: () => null }))
+vi.mock('./FieldRecordTransfer', () => ({ FieldRecordTransfer: () => null }))
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 const originalId = '550e8400-e29b-41d4-a716-446655440000'
 const savedId = '550e8400-e29b-41d4-a716-446655440001'
