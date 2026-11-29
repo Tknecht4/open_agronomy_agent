@@ -101,11 +101,6 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
     field_authorize: Callable[[Request, str, bool], tuple[dict[str, Any], dict[str, Any]]],
     normalize_field: Callable[..., dict[str, Any]],
 ) -> None:
-    def local() -> None:
-        from agronomy_agent.server.storage.db import TraceStore
-        if not isinstance(store, TraceStore):
-            raise HTTPException(503, "Farm persistence is available on the local SQLite runtime; this backend has not been migrated.")
-
     def call(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         try:
             return function(*args, **kwargs)
@@ -117,52 +112,44 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
     @app.get("/api/farms")
     def farms(request: Request, workspace_id: str | None = None) -> dict[str, Any]:
         workspace, _ = workspace_authorize(request, False, workspace_id)
-        local()
         return {"workspace_id": workspace["id"], "farms": farm_store.list_farms(store, workspace["id"]), "unassigned_label": "Unassigned fields"}
 
     @app.post("/api/farms", status_code=201)
     def create_farm(payload: FarmCreate, request: Request, workspace_id: str | None = None) -> dict[str, Any]:
         workspace, actor = workspace_authorize(request, True, workspace_id)
-        local()
         return call(farm_store.save_farm, store, workspace["id"], actor["id"], payload.name)
 
     @app.get("/api/farms/overview")
     def all_farms_overview(request: Request, season: int | None = Query(default=None, ge=1900, le=2200),
                            workspace_id: str | None = None, unassigned: bool = False) -> dict[str, Any]:
         workspace, _ = workspace_authorize(request, False, workspace_id)
-        local()
         return farm_summary.overview(store, workspace["id"], season=season, unassigned=unassigned)
 
     @app.get("/api/farms/{farm_id}")
     def farm(farm_id: str, request: Request, workspace_id: str | None = None) -> dict[str, Any]:
         workspace, _ = workspace_authorize(request, False, workspace_id)
-        local()
         return call(farm_store.get_farm, store, workspace["id"], farm_id)
 
     @app.patch("/api/farms/{farm_id}")
     def update_farm(farm_id: str, payload: FarmUpdate, request: Request, workspace_id: str | None = None) -> dict[str, Any]:
         workspace, actor = workspace_authorize(request, True, workspace_id)
-        local()
         return call(farm_store.save_farm, store, workspace["id"], actor["id"], payload.name,
             farm_id=farm_id, expected_revision=payload.expected_revision, archived=payload.archived)
 
     @app.get("/api/farms/{farm_id}/overview")
     def farm_overview(farm_id: str, request: Request, season: int | None = Query(default=None, ge=1900, le=2200), workspace_id: str | None = None) -> dict[str, Any]:
         workspace, _ = workspace_authorize(request, False, workspace_id)
-        local()
         selected = call(farm_store.get_farm, store, workspace["id"], farm_id)
         return {**farm_summary.overview(store, workspace["id"], farm_id=farm_id, season=season), "farm": selected}
 
     @app.patch("/api/fields/{field_id}/farm")
     def move_field(field_id: str, payload: Assignment, request: Request) -> dict[str, Any]:
         field, actor = field_authorize(request, field_id, True)
-        local()
         return call(farm_store.assign_field, store, field["workspace_id"], actor["id"], field_id, payload.farm_id, payload.expected_revision)
 
     @app.put("/api/fields/{field_id}/seasons/{season}")
     def update_season(field_id: str, season: int, payload: SeasonUpdate, request: Request) -> dict[str, Any]:
         field, actor = field_authorize(request, field_id, True)
-        local()
         if not 1900 <= season <= 2200:
             raise HTTPException(422, "Season must be a year between 1900 and 2200")
         return call(farm_store.save_season, store, field["workspace_id"], actor["id"], field_id, season,
@@ -171,7 +158,6 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
     @app.get("/api/fields/{field_id}/summary")
     def summary(field_id: str, request: Request, season: int | None = Query(default=None, ge=1900, le=2200)) -> dict[str, Any]:
         field, _ = field_authorize(request, field_id, False)
-        local()
         return farm_summary.field_summary(store, field, season)
 
     @app.get("/api/records")
@@ -183,7 +169,6 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
             field, _ = field_authorize(request, field_id, False)
             workspace_id = field["workspace_id"]
         workspace, _ = workspace_authorize(request, False, workspace_id)
-        local()
         if farm_id and farm_id != "unassigned":
             call(farm_store.get_farm, store, workspace["id"], farm_id)
         return field_record_store.timeline(store, workspace["id"], farm_id=farm_id, field_id=field_id, season=season, event_type=event_type, offset=offset, limit=limit)
@@ -197,7 +182,6 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
     @app.post("/api/fields/{field_id}/confirm-location")
     def confirm_location(field_id: str, payload: LocationConfirmation, request: Request) -> dict[str, Any]:
         field, actor = field_authorize(request, field_id, True)
-        local()
         from agronomy_agent.server.services.field_location import suggestions
         candidate = next((row for row in suggestions(field)["candidates"] if row["id"] == payload.suggestion_id and row["confirmable"]), None)
         if candidate is None:
@@ -215,14 +199,12 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
     @app.post("/api/fields/{field_id}/records", status_code=201)
     def save_records(field_id: str, payload: RecordBundle, request: Request) -> dict[str, Any]:
         field, actor = field_authorize(request, field_id, True)
-        local()
         return call(field_record_store.append_bundle, store, field, actor["id"], str(payload.operation_id),
             [event.model_dump(mode="json", exclude_none=True) for event in payload.events])
 
     @app.post("/api/fields/{field_id}/enrichment-jobs", status_code=202)
     def request_enrichment(field_id: str, payload: EnrichmentRequest, request: Request, background: BackgroundTasks) -> dict[str, Any]:
         field, _ = field_authorize(request, field_id, True)
-        local()
         try:
             job, created = field_context_store.queue_job(store, field, payload.sources, settings.network_mode)
         except ValueError as exc:
@@ -234,7 +216,6 @@ def register_farm_routes(app: FastAPI, *, store: Any, settings: Any,
         return job
 
     def authorized_job(request: Request, job_id: str, write: bool) -> dict[str, Any]:
-        local()
         job = field_context_store.get_job(store, job_id)
         if not job:
             raise HTTPException(404, "Field update not found")

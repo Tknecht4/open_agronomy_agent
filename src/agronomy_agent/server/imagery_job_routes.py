@@ -83,13 +83,7 @@ def execute_job(store: Any, settings: Any, job_id: str) -> None:
 
 
 def register_imagery_job_routes(app: FastAPI, *, store: Any, settings: Any, authorize: Callable) -> None:
-    def local() -> None:
-        from agronomy_agent.server.storage.db import TraceStore
-        if not isinstance(store, TraceStore):
-            raise HTTPException(503, "Image history requires the migrated local runtime")
-
     def accessible(request: Request, job_id: str, write: bool = False) -> tuple[dict, dict]:
-        local()
         job = jobs.get_job(store, job_id)
         if not job:
             raise HTTPException(404, "Image analysis not found")
@@ -115,7 +109,6 @@ def register_imagery_job_routes(app: FastAPI, *, store: Any, settings: Any, auth
         from agronomy_agent.server.field_data_routes import _stored_geometry
 
         field, _ = authorize(request, field_id, False)
-        local()
         revision = payload.expected_geometry_revision_id
         if jobs.current_geometry_revision(store, field_id) != revision:
             raise HTTPException(409, "The saved boundary changed. Open the field again.")
@@ -136,7 +129,6 @@ def register_imagery_job_routes(app: FastAPI, *, store: Any, settings: Any, auth
     @app.post("/api/fields/{field_id}/imagery-jobs", status_code=202)
     def create_job(field_id: str, payload: ImageryJobRequest, request: Request, background: BackgroundTasks) -> dict:
         field, _ = authorize(request, field_id, True)
-        local()
         values = payload.model_dump(exclude={"operation_id", "expected_geometry_revision_id"})
         try:
             # Validate provider/scene/dates/support before accepting a durable job.
@@ -154,13 +146,11 @@ def register_imagery_job_routes(app: FastAPI, *, store: Any, settings: Any, auth
     @app.get("/api/fields/{field_id}/imagery-jobs")
     def history(field_id: str, request: Request) -> dict:
         authorize(request, field_id, False)
-        local()
         return {"jobs": [public(job) for job in jobs.list_jobs(store, field_id)], "limit": 30}
 
     @app.get("/api/fields/{field_id}/imagery-series")
     def series_history(field_id: str, request: Request, response: Response) -> dict:
         authorize(request, field_id, False)
-        local()
         response.headers["Cache-Control"] = "private, no-store"
         return {"jobs": [public(job) for job in jobs.list_jobs(store, field_id, limit=8, series=True)]}
 
@@ -170,7 +160,6 @@ def register_imagery_job_routes(app: FastAPI, *, store: Any, settings: Any, auth
         from agronomy_agent.server.field_data_routes import _stored_geometry
 
         field, _ = authorize(request, field_id, True)
-        local()
         if settings.network_mode != "online":
             raise HTTPException(409, "Connect to search for new imagery.")
         if imagery_service.readiness(settings)["status"] != "ready":

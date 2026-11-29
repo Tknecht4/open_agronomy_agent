@@ -15,12 +15,7 @@ from agronomy_agent.model_assets import ModelAsset, pinned_model_assets, verifie
 from agronomy_agent.offline_readiness import build_offline_readiness
 from agronomy_agent.runtime_profiles import DEFAULT_MODEL_CONFIG
 from agronomy_agent.server.app import _demo_model_policy, create_app
-from agronomy_agent.server.services.model_adaptation_service import model_adaptation_readiness
 from agronomy_agent.server.services import model_installation
-from agronomy_agent.server.services.model_decision_service import (
-    CONFERENCE_MODEL_CONFIG_PATH,
-    conference_model_decision,
-)
 from agronomy_agent.server.services.chat_service import _build_mlx_generator
 from agronomy_agent.server.settings import build_settings
 from agronomy_agent.training.postprocess_sft import build_parser as build_sft_parser
@@ -147,8 +142,6 @@ def test_pre_demo_profile_pins_every_selectable_local_model() -> None:
 
 
 def test_live_readiness_and_model_decision_defaults_use_release_profile(tmp_path: Any) -> None:
-    assert CONFERENCE_MODEL_CONFIG_PATH == DEFAULT_MODEL_CONFIG
-
     offline = build_offline_readiness(
         root=tmp_path,
         runtime_manifest_path=tmp_path / "missing-runtime-manifest.json",
@@ -156,16 +149,6 @@ def test_live_readiness_and_model_decision_defaults_use_release_profile(tmp_path
     )
     model_check = next(row for row in offline["checks"] if row["id"] == "model_snapshot")
     assert DEFAULT_MODEL_CONFIG in model_check["detail"]
-
-    conference = conference_model_decision()
-    adaptation = model_adaptation_readiness()
-    if conference.get("available"):
-        assert conference["active_runtime_configuration"]["config_path"] == DEFAULT_MODEL_CONFIG
-    if adaptation.get("available"):
-        assert (
-            adaptation["conference_answer_model"]["active_runtime_configuration"]["config_path"]
-            == DEFAULT_MODEL_CONFIG
-        )
 
 
 def test_bare_model_download_resolves_the_pinned_release_profile() -> None:

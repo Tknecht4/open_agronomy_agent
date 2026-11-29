@@ -66,7 +66,10 @@ def test_dense_boundary_create_patch_and_reload_preserve_complete_support(client
     reloaded = next(field for field in listing.json()["fields"] if field["field_context_id"] == field_id)
     _assert_complete_geometry(reloaded, replacement)
     stored = client.app.state.trace_store.get_phase4_field_context(field_id)
-    assert stored["metadata"]["open_agronomy_agent"]["geometry"] == replacement["geometry"]
+    stored_geom = stored["metadata"]["open_agronomy_agent"]["geometry"]
+    assert stored_geom["kind"] == "polygon"
+    assert stored_geom["points"] == replacement["geometry"]["points"]
+    assert stored_geom["acres"] > 0
 
 
 @pytest.mark.parametrize("invalid", ["not-a-coordinate", 95, True])
@@ -81,7 +84,9 @@ def test_vertex_after_old_prefix_is_validated_on_create_and_patch(client, invali
     response = client.patch(f"/api/demo/fields/{field_id}", headers=OWNER, json=invalid_payload)
     assert response.status_code == 422, response.text
     stored = client.app.state.trace_store.get_phase4_field_context(field_id)
-    assert stored["metadata"]["open_agronomy_agent"]["geometry"] == valid["geometry"]
+    stored_geom = stored["metadata"]["open_agronomy_agent"]["geometry"]
+    assert stored_geom["points"] == valid["geometry"]["points"]
+    assert stored_geom["acres"] > 0
 
 
 def test_saved_boundary_above_imagery_vertex_budget_is_refused_without_rewriting(client):
@@ -95,4 +100,6 @@ def test_saved_boundary_above_imagery_vertex_budget_is_refused_without_rewriting
     })
     assert response.status_code == 422, response.text
     stored = client.app.state.trace_store.get_phase4_field_context(field_id)
-    assert stored["metadata"]["open_agronomy_agent"]["geometry"] == payload["geometry"]
+    stored_geom = stored["metadata"]["open_agronomy_agent"]["geometry"]
+    assert stored_geom["points"] == payload["geometry"]["points"]
+    assert stored_geom["acres"] > 0

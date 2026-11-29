@@ -18,6 +18,8 @@ from agronomy_agent.runtime_profiles import DEFAULT_MODEL_CONFIG, DEFAULT_RAG_CO
 
 
 RETIRED_HOSTED_BACKEND_ENV_VARS = (
+    "AGRONOMY_AGENT_DB_BACKEND",
+    "AGRONOMY_AGENT_DATABASE_URL",
     "AGRONOMY_AGENT_RATE_LIMIT_BACKEND",
     "AGRONOMY_AGENT_RATE_LIMIT_FAIL_OPEN",
     "AGRONOMY_AGENT_REDIS_URL",
@@ -181,7 +183,7 @@ def build_settings(
     )
     if retired_environment:
         raise ValueError(
-            "Redis/S3 hosted backends were removed from the local-private runtime; "
+            "Postgres/Redis/S3 hosted backends were removed from the local-private runtime; "
             "unset retired environment variables: " + ", ".join(retired_environment)
         )
     db = _coerce_path(str(db_path or os.getenv("AGRONOMY_AGENT_DB_PATH") or "outputs/cockpit/phase3.sqlite3"))
@@ -192,12 +194,10 @@ def build_settings(
     artifact.mkdir(parents=True, exist_ok=True)
     if static_path is not None:
         static_path.mkdir(parents=True, exist_ok=True)
-    db_backend = (database_backend or os.getenv("AGRONOMY_AGENT_DB_BACKEND") or "sqlite").strip().lower()
-    if db_backend not in {"sqlite", "postgres"}:
-        raise ValueError("AGRONOMY_AGENT_DB_BACKEND must be 'sqlite' or 'postgres'")
-    db_url = database_url or os.getenv("AGRONOMY_AGENT_DATABASE_URL") or os.getenv("DATABASE_URL")
-    if db_backend == "postgres" and not db_url:
-        raise ValueError("AGRONOMY_AGENT_DATABASE_URL or DATABASE_URL is required when AGRONOMY_AGENT_DB_BACKEND=postgres")
+    db_backend = (database_backend or "sqlite").strip().lower()
+    if db_backend != "sqlite" or database_url is not None:
+        raise ValueError("Postgres hosted backend was removed from the local-private runtime; only SQLite is supported")
+    db_url = None
     limit_value = rate_limit_requests if rate_limit_requests is not None else os.getenv("AGRONOMY_AGENT_RATE_LIMIT_REQUESTS", "600")
     window_value = (
         rate_limit_window_seconds

@@ -131,7 +131,7 @@ def _corpus_load_contract(metadata: dict[str, Any]) -> tuple[dict[str, Any], boo
 
 def build_report(*, base_url: str, container_name: str, runtime_manifest_path: Path) -> dict[str, Any]:
     base_url = base_url.rstrip("/")
-    health = _request(base_url + "/health")
+    health = _request(base_url + "/api/health")
     data_use = _request(base_url + "/api/data-use")
     advisory_readiness = _request(base_url + "/api/advisory/readiness")
     session = _request(
