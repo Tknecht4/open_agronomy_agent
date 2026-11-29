@@ -11,10 +11,7 @@ New field setup saves a crop against the season shown in the form. A field's cur
 The overview reads retained summaries. **Refresh sources** explicitly requests bounded weather, mapped soil, historical crop cover and imagery discovery. Connected requests send the saved location/boundary to the relevant public services; offline mode keeps external calls blocked. Each result retains its source, dates, coverage and freshness. Failed checks remain distinct from no matches, with prior successful results labeled separately. Country-specific checks require a confirmed jurisdiction. When the administrative pack is installed, the backend looks up country, province or state, and municipality or county from the saved boundary or point. Open **Sources & boundary details** for the map sources. If the field crosses a boundary, the app shows the levels it can resolve. The [field services setup](local-browser-setup.md#field-location-and-imagery) installs the pack.
 
 **Soil & terrain** shows the retained mapped-soil check and its source details. Use
-**Refresh mapped soil** to check that source on its own. The Quebec terrain
-availability check uses the installed MAPAQ tile index for eligible saved fields.
-It identifies source tiles for preparation and leaves terrain derivation to the
-operator workflow.
+**Refresh mapped soil** to check that source on its own.
 
 Use **Add another crop** to record an intercrop mixture, crops grown in sequence, or crops in separate parts of a field. Each crop retains its cultivar. Dates describe the season as a whole; the record does not establish crop shares, per-crop dates or spatial allocation.
 

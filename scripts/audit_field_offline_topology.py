@@ -272,14 +272,14 @@ def build_report(
         ),
         "disconnected_client_is_notes_only": _contains(
             root / CAPABILITY.relative_to(ROOT),
-            "Runtime unavailable · notes only",
-            "This device cannot generate an answer.",
+            "Server disconnected",
+            "local server is unreachable",
             "canGenerateAnswer: false",
         ),
         "disconnected_client_behavior_is_integration_tested": _contains(
             root / WORKFLOW_TEST.relative_to(ROOT),
-            "Runtime unavailable · notes only",
-            "This device cannot generate an answer",
+            "Server disconnected",
+            "local server is unreachable",
         ),
         "non_loopback_bind_refuses_anonymous_local_auth": _contains(
             root / RUN_COCKPIT.relative_to(ROOT),
