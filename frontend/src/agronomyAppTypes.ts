@@ -243,6 +243,7 @@ export type StoredField = FieldProfile & {
   field_context_id?: string
   name: string
   geometry: FieldGeometry
+  boundary_area_m2?: number | null
   regionalContext: string
   createdAt: string
   updatedAt?: string
@@ -445,9 +446,23 @@ export const sessionContextValue = (session: SessionRecord, key: string): string
   return ''
 }
 
+export const cleanSessionTitle = (raw: string | undefined, fallback: string): string => {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return fallback
+  const cleaned = trimmed
+    .replace(/\b(?:AAFC\s+)?(?:Alberta|Saskatchewan|Manitoba|British Columbia|Ontario|Quebec)?\s*Detailed Soil Survey\s+(?:[A-Z]{2,4}_)?SOIL_[A-Z0-9_-]+/gi, '')
+    .replace(/\b(?:AB|SK|MB|BC|ON|QC|CA|US)_(?:SOIL|DSS|SLC|MLRA)_[A-Z0-9_-]+\b/g, '')
+    .replace(/\bSOIL_[A-Z0-9]{6,}\b/g, '')
+    .replace(/\s*[·\-|:]+\s*$/g, '')
+    .replace(/^\s*[·\-|:]+\s*/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return cleaned || fallback
+}
+
 export const conversationLabels = (sessions: SessionRecord[], fallback: string): Map<string, string> => {
   const labels = sessions.map(session => {
-    const title = session.title?.trim() || fallback
+    const title = cleanSessionTitle(session.title, fallback)
     const timestamp = session.updated_at || session.created_at
     const date = timestamp ? new Date(timestamp) : null
     const when = date && Number.isFinite(date.getTime())
@@ -475,6 +490,7 @@ export const sessionForField = (
   fieldContextId = '',
 ): SessionRecord | undefined =>
   candidates.find((session) => {
+    if (session.archived || session.status === 'archived') return false
     const sessionFieldId = sessionContextValue(session, 'field_context_id')
     const sessionKey = sessionContextValue(session, 'field_conversation_key')
     return fieldConversationKey

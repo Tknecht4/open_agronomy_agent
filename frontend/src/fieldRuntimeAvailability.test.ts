@@ -2,23 +2,28 @@ import { describe, expect, it } from 'vitest'
 import { fieldAnswerCapability, isRuntimeTransportFailure } from './fieldRuntimeAvailability'
 
 describe('farmer-facing runtime availability', () => {
-  it('distinguishes an internet-blocked local runtime from a disconnected client', () => {
+  it('distinguishes offline mode, connected mode, and server disconnection with plain labels', () => {
+    expect(fieldAnswerCapability('available', 'online')).toMatchObject({
+      canGenerateAnswer: true,
+      state: 'runtime_online',
+      badge: 'Connected',
+    })
     expect(fieldAnswerCapability('available', 'offline')).toMatchObject({
       canGenerateAnswer: true,
       state: 'runtime_offline',
-      badge: 'Local runtime · internet blocked',
+      badge: 'Offline',
     })
     expect(fieldAnswerCapability('unavailable', 'offline')).toMatchObject({
       canGenerateAnswer: false,
       state: 'notes_only',
-      badge: 'Runtime unavailable · notes only',
+      badge: 'Server disconnected',
     })
   })
 
   it('does not imply live-source availability when runtime source mode is unknown', () => {
     expect(fieldAnswerCapability('available', 'unknown')).toMatchObject({
       canGenerateAnswer: true,
-      badge: 'Local runtime · source mode unknown',
+      badge: 'Local only',
     })
   })
 

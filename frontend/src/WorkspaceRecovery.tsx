@@ -30,8 +30,7 @@ export function WorkspaceRecoveryActions() {
     }
   }
   return <div className="workspace-recovery-actions">
-    <p>Server address: <strong>{window.location.origin}</strong>. A cached page can open even when this server is stopped.</p>
-    <p>Reconnect or start the server for this address, then retry. If you started a different local address, use the URL printed in its terminal. Browser drafts stay with the address where you entered them; do not clear browser storage.</p>
+    <p>Local server: <strong>{window.location.origin}</strong>. Start or reconnect the server, then check the connection.</p>
     <button type="button" className="secondary-button" disabled={checking} onClick={() => void reconnect()}>
       {checking ? 'Checking connection…' : 'Check connection'}
     </button>

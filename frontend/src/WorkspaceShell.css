@@ -170,7 +170,6 @@ body {
 .workspace-dialog input, .workspace-dialog select { width: 100%; min-height: 40px; background: #fff; color: var(--phase6-color-text); padding: 9px 12px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 7px; }
 .workspace-dialog summary { cursor: pointer; font-size: 12px; color: #68805c; padding: 8px 0; }
 .optional { font-size: 10px; color: #829375; font-weight: 400; }
-.workspace-dialog .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 10px; }
 .setup-footer { position: sticky; bottom: 0; z-index: 900; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 19px 26px; background: #fff; border-top: 1px solid #e4eadf; }
 .setup-footer > span { color: #657653; font-size: 11px; }
 .location-methods { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 12px; }
@@ -349,7 +348,6 @@ body {
   .setup-footer { padding: 15px 18px; }
   .setup-footer > span { display: none; }
   .setup-map { height: 270px; }
-  .workspace-dialog .field-grid { grid-template-columns: 1fr; }
   .setup-review dl > div { grid-template-columns: 70px 1fr; gap: 10px; }
   .field-map-insights { padding: 16px; }
   .insights-intro { gap: 12px; }

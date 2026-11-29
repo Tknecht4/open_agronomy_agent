@@ -65,10 +65,10 @@ describe('FormattedAnswer', () => {
 
     expect(screen.getByText('Context used')).toBeInTheDocument()
     expect(screen.getByText('AAFC Alberta Detailed Soil Survey · NASA POWER daily weather')).toBeInTheDocument()
-    expect(screen.queryByText(/These map and public-source values/)).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'View sources and freshness' })).not.toBeVisible()
 
     fireEvent.click(screen.getByText('Context used'))
-    expect(screen.getByText(/These map and public-source values/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'View sources and freshness' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'View sources and freshness' }))
     expect(onReviewEvidence).toHaveBeenCalledOnce()
   })

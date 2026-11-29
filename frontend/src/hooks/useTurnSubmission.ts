@@ -91,8 +91,6 @@ export function useTurnSubmission({
   onTurnCompleted,
   isAnalyzing,
   setIsAnalyzing,
-  status,
-  setStatus,
 }: {
   mode: DemoMode
   modelId: string
@@ -149,8 +147,6 @@ export function useTurnSubmission({
   onTurnCompleted: () => void
   isAnalyzing: boolean
   setIsAnalyzing: React.Dispatch<React.SetStateAction<boolean>>
-  status: string
-  setStatus: React.Dispatch<React.SetStateAction<string>>
 }) {
   const [message, setMessage] = useState('')
   const [draftHydratedFor, setDraftHydratedFor] = useState('')
@@ -326,7 +322,6 @@ export function useTurnSubmission({
     setStreamProgress([])
     setPendingQuestion('')
     setError('')
-    setStatus('Fresh chat ready')
   }, [activeFieldContextId, activeFieldConversationKey, leaveSubmissionView, scenarioId, setActiveFieldConversationKey, setError, setEvidenceTurnId, setSessionId, setTurns])
 
   const openSavedConversation = useCallback((id: string) => {
@@ -349,7 +344,6 @@ export function useTurnSubmission({
     setPendingQuestion('')
     setVisibleTurnCount(20)
     setError('')
-    setStatus('Saved chat selected')
     onNavigateAnalyze()
   }, [activeFieldContextId, conversationBaseKey, leaveSubmissionView, onNavigateAnalyze, onStartNewField, sessions, setActiveFieldConversationKey, setError, setEvidenceTurnId, setQuestionSeason, setSessionId, setTurns])
 
@@ -360,13 +354,11 @@ export function useTurnSubmission({
     }
     if (!answerCapability.canGenerateAnswer) {
       savePhase6ChatDraft(activeFieldConversationKey, message, { imagery: draftImagery })
-      setStatus('Notes only')
       setError('The local agronomy runtime is unavailable. Your question draft remains on this device; reconnect to the prepared runtime before asking.')
       return
     }
     if (!questionModelReady) {
       savePhase6ChatDraft(activeFieldConversationKey, message, { imagery: draftImagery })
-      setStatus('Model setup required')
       setError('This question needs the selected model, or a current server calculation-readiness check. Your draft remains on this device.')
       return
     }
@@ -387,7 +379,6 @@ export function useTurnSubmission({
     let rejectedByServer = false
     followConversationRef.current = true
     setError('')
-    setStatus(activeFieldContextId || scenarioId ? 'Analyzing field context' : 'Analyzing question')
     setIsAnalyzing(true)
     setPendingQuestion(message.trim())
     setStreamDraft('')
@@ -484,10 +475,8 @@ export function useTurnSubmission({
               streamEvent.event === 'progress.heartbeat' ? 'heartbeat' : 'step',
             )
             setStreamProgress((current) => [...current, nextStep].slice(-12))
-            setStatus(nextStep.label)
           }
           if (streamEvent.event === 'generation.token') {
-            setStatus('Writing answer')
             const token = typeof streamEvent.payload.token === 'string' ? streamEvent.payload.token : ''
             if (token) setStreamDraft((current) => `${current}${token}`)
           }
@@ -537,14 +526,12 @@ export function useTurnSubmission({
       clearPhase6ChatDraft(submissionConversationKey)
       setDraftImagery(undefined)
       setMessage('')
-      setStatus('Answer ready')
       onNavigateAnalyze()
     } catch (err) {
       if (!stillCurrent()) return
       if (submitted && dispatched && !appliedCompleted && !rejectedByServer) rememberUncertainSubmission(submitted)
       inflightSubmissionRef.current = null
       if (isRuntimeTransportFailure(err)) setRuntimeAccess('unavailable')
-      setStatus('Needs attention')
       setError(String((err as Error).message || err))
     } finally {
       if (stillCurrent()) {
@@ -579,8 +566,6 @@ export function useTurnSubmission({
     checkingTurnReadiness,
     questionModelReady,
     showModelReadinessNotice,
-    status,
-    setStatus,
     isAnalyzing,
     pendingQuestion,
     streamDraft,

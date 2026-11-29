@@ -1,4 +1,5 @@
 import { StructuredEvidenceCard, ToolInvocation, Turn } from './types'
+import { formatUtcDateRange } from './weatherPresentation'
 
 export type PublicToolCard = {
   name: string
@@ -370,11 +371,7 @@ const structuredEvidenceFacts = (card: StructuredEvidenceCard): string[] => {
 
 const structuredEvidenceLimitation = (card: StructuredEvidenceCard): string => {
   const limitations = asStringArray(card.known_limitations)
-  if (limitations.length) return limitations[0]
-  if (card.source_type === 'map_context') {
-    return 'Official map context is a regional prior, not a replacement for soil tests, scouting, labels, grower records, or legal boundary evidence.'
-  }
-  return 'Use as decision-support context only; verify against field records before acting.'
+  return limitations[0] || ''
 }
 
 const toolTitle = (name: string, summary: JsonRecord): string => {
@@ -621,7 +618,8 @@ const nasaPowerFacts = (summary: JsonRecord): string[] => {
   const facts = []
   const first = asString(summary.observation_start)
   const last = asString(summary.observation_end)
-  if (first && last) facts.push(`Observed UTC ${first}${first === last ? '' : `–${last}`}`)
+  const range = formatUtcDateRange(first, last)
+  if (range) facts.push(`Observed ${range}`)
   const observed = asNumber(summary.observed_day_count)
   const requested = asNumber(summary.requested_day_count)
   if (observed !== undefined && requested !== undefined) facts.push(`${observed} of ${requested} requested days had usable observations`)
@@ -752,25 +750,15 @@ const unavailableFacts = (summary: JsonRecord, status: string): string[] => {
 }
 
 const toolLimitation = (name: string, payload: JsonRecord, status: string): string => {
-  if (isCanadaSourceLane(name)) return asString(payload.boundary) || 'Canadian source lane is identified for review; live intersected facts are not returned yet.'
-  if (isPublicSourceCard(name)) return asString(payload.boundary) || 'Source card is a decision framework, not live field proof.'
-  if (name === 'nasa_power_daily' && status === 'partial_available') return 'Partial weather window: values include only published observations. NASA POWER is gridded context, not an on-field sensor.'
+  if (isCanadaSourceLane(name)) return asString(payload.boundary) || ''
+  if (isPublicSourceCard(name)) return asString(payload.boundary) || ''
+  if (name === 'nasa_power_daily' && status === 'partial_available') return 'Partial window — values reflect published gridded observations only.'
   if (status !== 'available') {
-    const boundary = asString(payload.boundary)
-    return boundary
-      ? `${boundary} Treat this source as missing until it is configured or returns records.`
-      : 'The answer should treat this source as missing until it is configured or returns records.'
+    return asString(payload.boundary) || 'Source unavailable for this check.'
   }
-  if (name.startsWith('nrcs_')) return 'Soil survey is a map-unit prior, not a lab result or field truth.'
-  if (name.startsWith('cropland_data_layer')) return 'CDL is sampled crop-cover context, not a planting record, acreage proof, or crop-insurance evidence.'
-  if (name === 'nasa_power_daily') return 'NASA POWER is gridded weather context, not an on-field sensor.'
-  if (name === 'daymet_single_pixel_daily') return 'Daymet is historical gridded climate context, not a current forecast.'
-  if (name === 'openet_point_timeseries') return 'OpenET is ET context, not an irrigation prescription.'
-  if (name === 'nass_quickstats_crop_stats') return 'Quick Stats is regional statistics, not field yield prediction.'
   if (name === 'epa_ppls_product_search') {
     const summary = asRecord(payload.summary)
-    const note = asString(summary.disambiguation_note)
-    return note || 'PPLS metadata is not legal label interpretation.'
+    return asString(summary.disambiguation_note) || ''
   }
-  return asString(payload.boundary) || 'Use as public context only; verify against field records before acting.'
+  return asString(payload.boundary) || ''
 }

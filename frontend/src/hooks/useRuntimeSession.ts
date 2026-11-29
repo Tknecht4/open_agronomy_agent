@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiGet, apiPost } from '../api'
+import { apiGet, apiPatch, apiPost } from '../api'
 import type { ModelProfile } from '../ModelSettings'
 import { fieldAnswerCapability, type RuntimeAccess } from '../fieldRuntimeAvailability'
 import {
+  cleanSessionTitle,
   sessionContextValue,
   sessionForField,
   type ConfigResponse,
@@ -164,7 +165,7 @@ export function useRuntimeSession({
       return matchingSession.session_id
     }
     const created = await apiPost<SessionRecord>('/api/sessions', {
-      title: message.trim().slice(0, 72) || (scope.activeFieldContextId ? fieldName : 'General chat'),
+      title: cleanSessionTitle(message.trim().slice(0, 72), scope.activeFieldContextId ? fieldName || 'Field chat' : 'General chat'),
       tags: ['open-agronomy-agent', scope.activeFieldContextId ? 'field-analysis' : 'general-question'],
       consent: {
         local_trace_capture: true,
@@ -267,6 +268,49 @@ export function useRuntimeSession({
     setRuntimeAccess('unavailable')
   }, [])
 
+  const renameConversation = useCallback(async (id: string, title: string) => {
+    const nextTitle = title.trim().slice(0, 120)
+    if (!id || !nextTitle) return
+    try {
+      const updated = await apiPatch<SessionRecord>(`/api/sessions/${encodeURIComponent(id)}`, { title: nextTitle })
+      setSessions((current) => current.map((item) => item.session_id === id
+        ? {
+            ...item,
+            ...updated,
+            title: updated.title ?? nextTitle,
+            turns: updated.turns ?? item.turns,
+            turns_included: updated.turns_included ?? item.turns_included,
+          }
+        : item))
+      setError('')
+    } catch (err) {
+      setError(String((err as Error).message || err))
+      throw err
+    }
+  }, [setError])
+
+  const archiveConversation = useCallback(async (id: string) => {
+    if (!id) return
+    try {
+      const updated = await apiPatch<SessionRecord>(`/api/sessions/${encodeURIComponent(id)}`, {
+        archived: true,
+        status: 'archived',
+      })
+      setSessions((current) => current.map((item) => item.session_id === id
+        ? { ...item, ...updated, archived: true, status: 'archived' }
+        : item))
+      if (activeSessionRef.current === id) {
+        setSessionId('')
+        setTurns([])
+        setEvidenceTurnId('')
+      }
+      setError('')
+    } catch (err) {
+      setError(String((err as Error).message || err))
+      throw err
+    }
+  }, [setError])
+
   return {
     sessions,
     setSessions,
@@ -292,6 +336,8 @@ export function useRuntimeSession({
     ragConfig,
     retrieveConversation,
     refreshConversation,
+    renameConversation,
+    archiveConversation,
     ensureSession,
     recoverRuntime,
   }

@@ -16,39 +16,39 @@ export function fieldAnswerCapability(
     return {
       canGenerateAnswer: false,
       state: 'notes_only',
-      badge: 'Runtime unavailable · notes only',
-      detail: 'This device cannot generate an answer. Your question draft and field notes stay on this device.',
+      badge: 'Server disconnected',
+      detail: 'The local server is unreachable. Your question draft and field notes stay on this device.',
     }
   }
   if (runtimeAccess === 'checking') {
     return {
       canGenerateAnswer: false,
       state: 'checking',
-      badge: 'Checking local runtime',
-      detail: 'Checking whether this device can reach the local agronomy service.',
+      badge: 'Checking connection',
+      detail: 'Checking connection to the local agronomy server.',
     }
   }
   if (networkMode === 'offline') {
     return {
       canGenerateAnswer: true,
       state: 'runtime_offline',
-      badge: 'Local runtime · internet blocked',
-      detail: 'Local answers are available. Public internet and live sources are blocked.',
+      badge: 'Offline',
+      detail: 'Local answers are available. Live public internet lookups are paused.',
     }
   }
   if (networkMode === 'online') {
     return {
       canGenerateAnswer: true,
       state: 'runtime_online',
-      badge: 'Local runtime · connected mode',
-      detail: 'Local answers are available. Live source checks run only when requested and are recorded in the answer trace.',
+      badge: 'Connected',
+      detail: 'Local answers and on-request public source checks are available.',
     }
   }
   return {
     canGenerateAnswer: true,
     state: 'runtime_offline',
-    badge: 'Local runtime · source mode unknown',
-    detail: 'The local service is reachable, but public-source availability has not been declared.',
+    badge: 'Local only',
+    detail: 'The local service is reachable; online source mode is not declared.',
   }
 }
 

@@ -38,11 +38,11 @@ const AnswerSourcesDialog = lazy(() => import('./AnswerSourcesDialog'), 'Sources
 const SourcesPage = lazy(() => import('./SourcesPage'), 'Data management')
 const OpenAgronomyInfoPages = lazy(() => import('./OpenAgronomyInfoPages'), 'Information page')
 
+const DEFAULT_MODE: DemoMode = 'agronomic_rag'
+
 export function OpenAgronomyApp() {
   const [page, setPage] = useState<Page>(() => currentHashPage())
-  const [mode] = useState<DemoMode>('agronomic_rag')
   const [error, setError] = useState('')
-  const [status, setStatus] = useState('Ready')
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [privateKnowledge, setPrivateKnowledge] = useState<PrivateKnowledgeInspection[]>([])
   const [offlineStorageRepair, setOfflineStorageRepair] = useState<Phase6OfflineStorageRepairDetail | null>(null)
@@ -103,7 +103,6 @@ export function OpenAgronomyApp() {
     setTurns: runtime.setTurns,
     setEvidenceTurnId: runtime.setEvidenceTurnId,
     setMessage: (text) => setMessageRef.current(text),
-    setStatus,
     setError,
     leaveSubmissionView: () => leaveSubmissionViewRef.current(),
     onFieldCreatedNavigate: (hash) => {
@@ -145,7 +144,7 @@ export function OpenAgronomyApp() {
   }
 
   const submission = useTurnSubmission({
-    mode,
+    mode: DEFAULT_MODE,
     modelId: runtime.modelId,
     selectedModelProfile: runtime.selectedModelProfile,
     selectedModelReady: runtime.selectedModelReady,
@@ -193,8 +192,6 @@ export function OpenAgronomyApp() {
     onTurnCompleted: () => fieldState.setReadinessContextRevision((rev) => rev + 1),
     isAnalyzing,
     setIsAnalyzing,
-    status,
-    setStatus,
   })
 
   leaveSubmissionViewRef.current = submission.leaveSubmissionView
@@ -402,6 +399,7 @@ export function OpenAgronomyApp() {
               scenarioId={fieldState.scenarioId}
               fieldName={fieldState.fieldName}
               field={fieldState.field}
+              boundaryAreaM2={fieldState.savedField?.boundary_area_m2 ?? null}
               questionSeason={submission.questionSeason}
               hasSavedFieldDetails={fieldState.hasSavedFieldDetails}
               geometryReady={fieldState.geometryReady}
@@ -425,7 +423,6 @@ export function OpenAgronomyApp() {
               questionContextEdited={fieldState.questionContextEdited}
               questionContextRequiresSave={fieldState.questionContextRequiresSave}
               fieldGeometry={fieldState.fieldGeometry}
-              sessions={runtime.sessions}
               sessionId={runtime.sessionId}
               generalConversations={generalConversations}
               fieldConversations={fieldConversations}
@@ -433,6 +430,8 @@ export function OpenAgronomyApp() {
               fieldConversationLabels={fieldConversationLabels}
               conversationBaseKey={submission.conversationBaseKey}
               onOpenSavedConversation={submission.openSavedConversation}
+              onRenameConversation={runtime.renameConversation}
+              onArchiveConversation={runtime.archiveConversation}
               onResetChat={submission.resetChat}
               onRefreshConversation={() => void runtime.refreshConversation(isAnalyzing)}
               onRecoverRuntime={triggerRuntimeRecovery}
@@ -486,7 +485,7 @@ export function OpenAgronomyApp() {
           ) : null}
 
           {page === 'privacy' || page === 'about' ? (
-            <Suspense fallback={null}>
+            <Suspense fallback={<p role="status">Loading…</p>}>
               <OpenAgronomyInfoPages page={page} />
             </Suspense>
           ) : null}
@@ -514,7 +513,6 @@ export function OpenAgronomyApp() {
             onClose={() => fieldState.setNewFieldOpen(false)}
             onSave={fieldState.createFieldFromDraft}
             allowNetwork={runtime.networkMode === 'online'}
-            previousRegion={fieldState.storedFields[0]}
             farms={setupFarms}
             initialFarmId={fieldState.newFieldFarmId}
           />

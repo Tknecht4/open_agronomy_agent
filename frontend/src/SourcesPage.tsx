@@ -1,13 +1,10 @@
 import { Suspense, useEffect, useState } from 'react'
-import { ArrowUpRight, Database } from 'lucide-react'
 import './SourcesPage.css'
-import { CredentialPreflightPanel, PublicAdapterReadinessPanel } from './AdapterReadinessPanel'
+import { PublicAdapterReadinessPanel } from './AdapterReadinessPanel'
 import { apiGet } from './api'
-import { CapabilityReadinessStatus } from './CapabilityReadinessStatus'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
 import {
   fallbackAdapterReadiness,
-  readableLabel,
   type ConfigResponse,
   type PublicAdapterReadiness,
 } from './agronomyAppTypes'
@@ -40,8 +37,8 @@ export function SourcesPage({
     typeof window === 'undefined' ? 'references' : sourcesTabFromHash(window.location.hash),
   )
   const [adapterReadiness, setAdapterReadiness] = useState<PublicAdapterReadiness>(fallbackAdapterReadiness)
-  const [sourceStatus, setSourceStatus] = useState('Loading adapters')
-  const [packageStatus, setPackageStatus] = useState('Update status unavailable')
+  const [connectionsState, setConnectionsState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [networkMode, setNetworkMode] = useState<'online' | 'offline' | 'unknown'>('unknown')
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -70,40 +67,43 @@ export function SourcesPage({
   useEffect(() => {
     if (dataTab !== 'connections') return
     let active = true
+    setConnectionsState('loading')
     apiGet<PublicAdapterReadiness>('/api/tools/public-adapter-readiness')
       .then((readiness) => {
         if (active) {
           setAdapterReadiness(readiness)
-          setSourceStatus(
-            `${readiness.summary.ready_count || 0}/${readiness.summary.adapter_count || 0} source adapters configured`,
-          )
+          setConnectionsState('ready')
         }
       })
       .catch(() => {
         if (active) {
           setAdapterReadiness(fallbackAdapterReadiness)
-          setSourceStatus('Source adapter evidence unavailable')
+          setConnectionsState('unavailable')
         }
       })
     apiGet<ConfigResponse>('/api/configs')
-      .then(({ knowledge_update: update }) => {
+      .then(({ network }) => {
         if (active) {
-          setPackageStatus(
-            update?.status === 'active'
-              ? `${update.package_id || 'Knowledge'} · seq ${update.release_sequence || '?'} · until ${update.expires_at?.slice(0, 10) || '?'}${
-                update.signature_mode === 'threshold_policy'
-                  ? ` · ${update.trust_policy_threshold || '?'}-signature policy`
-                  : update.signature_mode === 'legacy_single_key'
-                    ? ' · legacy single-key'
-                    : ''
-              }`
-              : `Update ${readableLabel(update?.status || 'not configured')}`,
+          setNetworkMode(
+            network?.mode === 'offline' ? 'offline' : network?.mode === 'online' ? 'online' : 'unknown',
           )
         }
       })
       .catch(() => undefined)
     return () => { active = false }
   }, [dataTab])
+
+  const readyCount = adapterReadiness.summary.ready_count || 0
+  const totalCount = adapterReadiness.summary.adapter_count || adapterReadiness.adapters.length
+  const summaryLine = connectionsState === 'loading'
+    ? 'Checking public data connections…'
+    : connectionsState === 'unavailable'
+      ? 'Could not check public data connections from the local server.'
+      : networkMode === 'offline'
+        ? 'Offline mode is active. Live public weather, imagery, and soil lookups are paused.'
+        : totalCount > 0
+          ? `${readyCount} of ${totalCount} public open-API sources ready for weather, imagery, soil, and crop-cover lookups.`
+          : 'No public data connections reported.'
 
   return (
     <div className="sources-page">
@@ -121,7 +121,7 @@ export function SourcesPage({
         ))}
       </div>
       {dataTab === 'coverage' ? (
-        <Suspense fallback={<section className="canadian-knowledge-coverage">Loading governed Canadian knowledge...</section>}>
+        <Suspense fallback={<section className="canadian-knowledge-coverage">Loading installed public knowledge…</section>}>
           <CanadianKnowledgeCoveragePanel />
         </Suspense>
       ) : null}
@@ -131,7 +131,7 @@ export function SourcesPage({
         </Suspense>
       ) : null}
       {dataTab === 'references' ? (
-        <Suspense fallback={<section className="source-private-knowledge">Loading private references...</section>}>
+        <Suspense fallback={<section className="source-private-knowledge">Loading private references…</section>}>
           <PrivateKnowledgePanel
             privateKnowledge={privateKnowledge}
             onAdded={onPrivateKnowledgeAdded}
@@ -139,34 +139,18 @@ export function SourcesPage({
           />
         </Suspense>
       ) : null}
-      {dataTab === 'references' ? (
-        <section className="data-next-step">
-          <Database size={22} />
-          <div>
-            <h3>Build on your own knowledge.</h3>
-            <p>For a lasting shared corpus, the ingestion tools preserve source rights, versioned data, and retrieval policy.</p>
-            <a href="https://tknecht4.github.io/open_agronomy_agent/knowledge-and-data/" target="_blank" rel="noreferrer">
-              Explore governed data ingestion <ArrowUpRight size={13} />
-            </a>
-          </div>
-        </section>
-      ) : null}
       {dataTab === 'connections' ? (
         <>
           <section className="source-coverage-hero">
-            <h2>Private and public sources</h2>
-            <div className="benchmark-status">
-              <span>{sourceStatus}</span>
-              <span>{packageStatus}</span>
-              <CapabilityReadinessStatus />
-            </div>
+            <h2>Public data connections</h2>
+            <p className="connections-summary">{summaryLine}</p>
           </section>
-          <details className="workspace-disclosure source-diagnostics">
-            <summary>Connection &amp; adapter diagnostics</summary>
-            <PublicAdapterReadinessPanel readiness={adapterReadiness} compact />
-            <CredentialPreflightPanel readiness={adapterReadiness} />
-            <p className="source-boundary-panel">{adapterReadiness.boundary}</p>
-          </details>
+          <PublicAdapterReadinessPanel
+            readiness={adapterReadiness}
+            loading={connectionsState === 'loading'}
+            unavailable={connectionsState === 'unavailable'}
+            offline={networkMode === 'offline'}
+          />
         </>
       ) : null}
     </div>
