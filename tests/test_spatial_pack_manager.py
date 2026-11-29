@@ -479,3 +479,41 @@ def test_manager_concurrency_disk_space_and_failure_cleanup(
     monkeypatch.setenv("AGRONOMY_AGENT_ADMINISTRATIVE_PACK_ROOT", str(ext_admin))
     with pytest.raises(SpatialPackUnmanagedError):
         manager.remove_pack("field-location-v1")
+
+
+def test_sibling_symlink_destination_is_rejected_on_remove_and_install(tmp_path: Path) -> None:
+    app_data = tmp_path / "app-data"
+    sibling_pack = _write_verified_pack(
+        app_data / "spatial-packs" / "field-location-v1",
+        profile_id="field-location-v1",
+    )
+    symlink_path = app_data / "spatial-packs" / "prairie-dss-v1"
+    symlink_path.symlink_to(sibling_pack)
+
+    def fake_setup_runner(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        profile_id = command[command.index("--profile") + 1]
+        data_root = Path(command[command.index("--data-root") + 1])
+        if "--build" in command:
+            _write_verified_pack(data_root / "spatial-pack" / profile_id, profile_id=profile_id)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"status": "pass"}), stderr="")
+
+    manager = SpatialPackManager(app_data_dir=app_data, command_runner=fake_setup_runner)
+
+    # remove_pack must refuse the sibling symlink and leave the sibling pack intact.
+    with pytest.raises(SpatialPackUnmanagedError, match="symlinked"):
+        manager.remove_pack("prairie-dss-v1")
+    assert symlink_path.is_symlink()
+    assert sibling_pack.is_dir()
+    assert (sibling_pack / "ca_statcan_2021_provinces_territories.sqlite3").is_file()
+
+    # run_install must refuse to replace the sibling symlink and leave the sibling pack intact.
+    started, _ = manager.start_install("prairie-dss-v1", network_mode="online")
+    assert started is True
+    manager.run_install("prairie-dss-v1")
+    job = manager._jobs["prairie-dss-v1"]
+    assert job["stage"] == "failed"
+    assert "symlinked" in (job["error"] or "")
+    assert symlink_path.is_symlink()
+    assert sibling_pack.is_dir()
+    assert (sibling_pack / "ca_statcan_2021_provinces_territories.sqlite3").is_file()
+

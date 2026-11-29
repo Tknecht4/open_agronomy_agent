@@ -636,11 +636,33 @@ class SpatialPackManager:
         if completed.returncode != 0:
             raise SpatialPackInstallError(_extract_setup_error(completed))
 
+    def _validated_managed_pack_path(
+        self,
+        profile_id: str,
+        *,
+        error_cls: type[SpatialPackError],
+        message: str,
+    ) -> Path:
+        """Return ``spatial_packs_root / profile_id`` after rejecting symlinks before ``resolve()``."""
+        if not profile_id or Path(profile_id).name != profile_id or profile_id in {".", ".."}:
+            raise error_cls(message)
+        if self.spatial_packs_root.is_symlink():
+            raise error_cls(message)
+        raw_path = self.spatial_packs_root / profile_id
+        if raw_path.is_symlink():
+            raise error_cls(message)
+        if raw_path.parent != self.spatial_packs_root:
+            raise error_cls(message)
+        resolved = raw_path.resolve()
+        if resolved != raw_path or resolved.parent != self.spatial_packs_root:
+            raise error_cls(message)
+        return raw_path
+
     def _promote_pack(self, *, built_pack: Path, destination: Path, staging_root: Path) -> None:
         backup = staging_root / "previous-pack"
-        had_existing = destination.exists() or destination.is_symlink()
         if destination.is_symlink():
             raise SpatialPackInstallError("Refusing to replace a symlinked spatial pack destination.")
+        had_existing = destination.exists()
         try:
             if had_existing:
                 os.replace(destination, backup)
@@ -706,9 +728,11 @@ class SpatialPackManager:
                 detail = "; ".join(inspection["errors"][:3]) or "pack failed verification"
                 raise SpatialPackInstallError(f"Built spatial pack failed integrity verification: {detail}")
 
-            destination = (self.spatial_packs_root / profile_id).resolve()
-            if destination.parent != self.spatial_packs_root:
-                raise SpatialPackInstallError("Invalid spatial pack destination path.")
+            destination = self._validated_managed_pack_path(
+                profile_id,
+                error_cls=SpatialPackInstallError,
+                message="Refusing to replace a symlinked or non-managed spatial pack destination.",
+            )
             self._promote_pack(built_pack=built_pack, destination=destination, staging_root=staging_root)
 
             with self._lock:
@@ -783,9 +807,11 @@ class SpatialPackManager:
             raise SpatialPackUnmanagedError(
                 "This spatial data pack is configured externally and cannot be removed from app storage."
             )
-        target = (self.spatial_packs_root / profile_id).resolve()
-        if target.parent != self.spatial_packs_root or target.is_symlink():
-            raise SpatialPackUnmanagedError("Refusing to remove a non-managed or symlinked spatial pack path.")
+        target = self._validated_managed_pack_path(
+            profile_id,
+            error_cls=SpatialPackUnmanagedError,
+            message="Refusing to remove a non-managed or symlinked spatial pack path.",
+        )
         if target.exists():
             shutil.rmtree(target)
         with self._lock:
