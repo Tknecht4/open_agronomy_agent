@@ -6,25 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agronomy_agent.server.app import create_app
-from agronomy_agent.server.rate_limit import FixedWindowRateLimiter
 from agronomy_agent.server.settings import (
     RETIRED_HOSTED_BACKEND_ENV_VARS,
     build_settings,
 )
-from agronomy_agent.server.storage.object_store import LocalObjectStore
-
-
-def test_local_rate_limiter_has_no_remote_backend() -> None:
-    limiter = FixedWindowRateLimiter(limit=2, window_seconds=60)
-
-    first = limiter.check("local-user", now=1.0)
-    second = limiter.check("local-user", now=2.0)
-    blocked = limiter.check("local-user", now=3.0)
-
-    assert limiter.backend == "memory"
-    assert first.allowed is True
-    assert second.allowed is True
-    assert blocked.allowed is False
 
 
 def test_incomplete_local_snapshot_has_a_specific_setup_error(tmp_path: Path) -> None:
@@ -103,28 +88,6 @@ def test_unrelated_missing_file_is_not_misreported_as_model_setup(
     assert "local_model_setup_required" not in response.text
 
 
-def test_local_artifact_store_round_trips_root_relative_references(
-    tmp_path: Path,
-) -> None:
-    store = LocalObjectStore(tmp_path / "artifacts")
-
-    stored = store.put_text("exports/thread-1/report.md", "local private report")
-
-    assert store.backend == "local"
-    assert stored.path.is_file()
-    assert store.reference_for_uri(stored.uri) == "exports/thread-1/report.md"
-    assert store.get_bytes("exports/thread-1/report.md") == b"local private report"
-    assert store.delete_uri("exports/thread-1/report.md") is True
-    assert store.delete_uri("exports/thread-1/report.md") is False
-
-
-def test_local_artifact_store_rejects_paths_outside_its_root(tmp_path: Path) -> None:
-    store = LocalObjectStore(tmp_path / "artifacts")
-
-    with pytest.raises(ValueError, match="escapes storage root"):
-        store.put_text("../outside.txt", "blocked")
-
-
 @pytest.mark.parametrize("variable", RETIRED_HOSTED_BACKEND_ENV_VARS)
 def test_retired_hosted_backend_environment_fails_closed(
     variable: str,
@@ -175,48 +138,14 @@ def test_health_reports_fixed_local_private_backends(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["object_store"] == {"backend": "local"}
-    assert payload["rate_limit"] == {"backend": "memory", "fail_open": False}
+    assert payload["storage"] == "sqlite"
+    assert "db_path" not in payload
     assert payload["job_queue"] == {
         "backend": "database-recorded",
         "database_backend": "sqlite",
         "fail_open": False,
         "scope": "application_private",
     }
-
-
-def test_rate_limit_bounds_peers_without_evicting_active_budget():
-    limiter = FixedWindowRateLimiter(limit=1, window_seconds=10, max_keys=2)
-    assert limiter.check('a', now=0).allowed
-    assert limiter.check('b', now=1).allowed
-    assert not limiter.check('c', now=2).allowed
-    assert len(limiter._windows) == 2
-    assert not limiter.check('a', now=3).allowed
-    # Expiration at the exact boundary releases one slot without resetting b.
-    assert limiter.check('c', now=10).allowed
-    assert not limiter.check('b', now=10).allowed
-    assert len(limiter._windows) == 2
-    assert limiter.check('d', now=21).allowed
-    assert list(limiter._windows) == ['d']
-
-
-@pytest.mark.parametrize("local_dev", [True, False])
-def test_public_routes_cannot_buy_rate_budget_with_rotating_identity_headers(tmp_path, local_dev):
-    settings = build_settings(db_path=tmp_path/'rate.sqlite3', artifact_root=tmp_path/'artifacts',
-                              rate_limit_requests=2, rate_limit_window_seconds=60, allow_local_dev_auth=local_dev)
-    # Explicit origin keeps this independent of the shared TestClient default.
-    client = TestClient(create_app(settings), base_url='http://127.0.0.1:8000')
-    for i in range(2):
-        response = client.get('/api/configs', headers={'Authorization': f'Bearer invalid-{i}',
-                              'X-Agronomy-User-Email': f'synthetic-{i}@example.test'})
-        assert response.status_code == 200
-    denied = client.get('/api/configs', headers={'Authorization':'Bearer another', 'X-Agronomy-User-Email':'other@example.test'})
-    assert denied.status_code == 429
-    assert denied.headers['X-RateLimit-Remaining'] == '0'
-    assert 1 <= int(denied.headers['Retry-After']) <= 60
-    # Health remains a deliberately minimal readiness exemption.
-    assert client.get('/api/health').status_code == 200
-    assert 'db_path' not in client.get('/api/health').json()
 
 
 @pytest.mark.parametrize('headers', [

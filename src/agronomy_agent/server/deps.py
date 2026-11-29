@@ -19,7 +19,6 @@ from agronomy_agent.corpus_governance import (
 from agronomy_agent.model_assets import pinned_model_assets
 from agronomy_agent.paths import repo_path
 from agronomy_agent.server import auth as server_auth
-from agronomy_agent.server.rate_limit import FixedWindowRateLimiter
 from agronomy_agent.server.services.attachment_scanner import LocalAttachmentScanner
 from agronomy_agent.server.services.geospatial_service import refresh_local_layers
 from agronomy_agent.server.services.model_installation import ModelInstallation
@@ -186,9 +185,6 @@ def run_corpus_audit(settings: ServerSettings, store: Any) -> str:
 class AppContext:
     settings: ServerSettings
     store: TraceStore
-    object_store: Any
-    rate_limiter: FixedWindowRateLimiter
-    telemetry: Any
     runtime_model_config: dict[str, Any]
     serving_model_id: str
     assistant_model_id: str

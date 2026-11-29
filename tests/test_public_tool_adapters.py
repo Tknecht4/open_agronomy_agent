@@ -857,6 +857,27 @@ def test_public_adapter_readiness_rejects_a_stale_or_wrong_smoke_contract(
     }
 
 
+def test_http_public_adapter_readiness_returns_200(tmp_path) -> None:
+    from fastapi.testclient import TestClient
+
+    from agronomy_agent.server.app import create_app
+    from agronomy_agent.server.settings import build_settings
+
+    settings = build_settings(
+        db_path=tmp_path / "readiness.sqlite3",
+        artifact_root=tmp_path / "artifacts",
+        network_mode="offline",
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/tools/public-adapter-readiness")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["schema_version"] == "open_agronomy_agent.public_adapter_readiness.v1"
+    assert payload["network_mode"] == "offline"
+    assert payload["summary"]["adapter_count"] == len(payload["adapters"])
+    assert payload["adapters"]
+
+
 def test_aci_latest_catalog_receipt_does_not_change_pinned_year(monkeypatch, tmp_path):
     data = {'services': [{'name': f'annual_crop_inventory/{year}', 'type': 'ImageServer'} for year in [2024, 2025, 9999]] + [{'name': 'elsewhere/2026', 'type': 'ImageServer'}]}
     raw = json.dumps(data).encode()

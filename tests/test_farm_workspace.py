@@ -19,7 +19,7 @@ def settings(tmp_path, monkeypatch):
 
 
 def create_field(client, geometry=None):
-    response = client.post("/api/demo/fields", headers=OWNER, json={"name": "North quarter", "field": {"crop": "Wheat"}, "geometry": geometry or {"kind": "none"}})
+    response = client.post("/api/fields", headers=OWNER, json={"name": "North quarter", "field": {"crop": "Wheat"}, "geometry": geometry or {"kind": "none"}})
     assert response.status_code == 201, response.text
     return response.json()["field"]
 
@@ -45,7 +45,7 @@ def test_farms_and_explicit_season_survive_reload_without_promoting_legacy_crop(
         assert result["fields"][0]["id"] == field["id"]
         assert result["fields"][0]["crop"] == "Canola"
         assert client.get(f"/api/fields/{field['id']}/summary?season=2025", headers=OWNER).json()["crop"] is None
-        assert client.get("/api/demo/fields", headers=OWNER).json()["fields"][0]["crop"] == "Wheat"
+        assert client.get("/api/fields", headers=OWNER).json()["fields"][0]["crop"] == "Wheat"
 
 
 def test_cross_workspace_assignment_and_stale_updates_are_rejected(settings):
@@ -67,7 +67,7 @@ def test_cross_workspace_assignment_and_stale_updates_are_rejected(settings):
 def test_geometry_revisions_and_field_edit_precondition(settings):
     with TestClient(create_app(settings)) as client:
         field = create_field(client, {"kind": "point", "point": {"lat": 53.3, "lon": -113.6}})
-        path = f"/api/demo/fields/{field['id']}"
+        path = f"/api/fields/{field['id']}"
         body = {"name": "Renamed", "field": {"crop": "Wheat"}, "geometry": field["geometry"], "expectedUpdatedAt": field["updatedAt"]}
         first = client.patch(path, headers=OWNER, json=body)
         assert first.status_code == 200, first.text
@@ -104,7 +104,7 @@ def test_complete_geometry_and_holes_survive_field_save_reload(settings):
         field = create_field(client, {"kind": "geojson", "geojson": complete, "acres": 999999})
         assert field["geometry"]["geojson"] == complete
         assert 0 < field["geometry"]["acres"] < 1000
-        assert client.get("/api/demo/fields", headers=OWNER).json()["fields"][0]["geometry"] == field["geometry"]
+        assert client.get("/api/fields", headers=OWNER).json()["fields"][0]["geometry"] == field["geometry"]
         summary = client.get(f"/api/fields/{field['id']}/summary", headers=OWNER).json()
         assert summary["geometry"]["geojson"] == complete
         assert summary["boundary_area_m2"] == pytest.approx(field["geometry"]["acres"] * 4046.8564224)
@@ -132,7 +132,7 @@ def test_record_bundle_is_atomic_idempotent_and_season_bound(settings):
         invalid = {"operation_id": str(uuid.uuid4()), "events": [body["events"][0], {"event_type": "correction", "corrects_event_id": str(uuid.uuid4()), "payload": {"summary": "No such record"}}]}
         assert client.post(path, headers=OWNER, json=invalid).status_code == 409
         assert client.get(f"/api/records?field_id={field['id']}", headers=OWNER).json()["total"] == 2
-        assert client.get(f"/api/demo/fields/{field['id']}/events", headers=OWNER).json()["chain"]["valid"] is True
+        assert client.get(f"/api/fields/{field['id']}/history", headers=OWNER).json()["event_chain"]["valid"] is True
 
 
 def test_field_creation_farm_assignment_and_retry_are_atomic(settings):
@@ -140,14 +140,14 @@ def test_field_creation_farm_assignment_and_retry_are_atomic(settings):
     with TestClient(create_app(settings)) as client:
         farm = client.post("/api/farms", headers=OWNER, json={"name": "Home"}).json()
         body = {"name": "North", "field": {}, "geometry": {"kind": "none"}, "farmId": farm["id"], "operationId": str(uuid.uuid4())}
-        first = client.post("/api/demo/fields", headers=OWNER, json=body)
+        first = client.post("/api/fields", headers=OWNER, json=body)
         assert first.status_code == 201, first.text
-        second = client.post("/api/demo/fields", headers=OWNER, json=body)
+        second = client.post("/api/fields", headers=OWNER, json=body)
         assert second.json()["field"]["id"] == first.json()["field"]["id"]
         assert len(client.get(f"/api/farms/{farm['id']}/overview", headers=OWNER).json()["fields"]) == 1
         body["farmId"] = str(uuid.uuid4()); body["operationId"] = str(uuid.uuid4())
-        assert client.post("/api/demo/fields", headers=OWNER, json=body).status_code == 404
-        assert len(client.get("/api/demo/fields", headers=OWNER).json()["fields"]) == 1
+        assert client.post("/api/fields", headers=OWNER, json=body).status_code == 404
+        assert len(client.get("/api/fields", headers=OWNER).json()["fields"]) == 1
 
 
 def test_enrichment_partial_results_cache_and_receipt_integrity(settings, monkeypatch):
@@ -270,16 +270,16 @@ def test_new_field_crop_is_explicitly_season_bound_and_retry_is_atomic(settings)
     with TestClient(create_app(settings)) as client:
         body = {"name": "New dated field", "field": {"crop": "Wheat"}, "season": 2025,
                 "geometry": {"kind": "none"}, "operationId": str(uuid4())}
-        created = client.post("/api/demo/fields", headers=OWNER, json=body)
+        created = client.post("/api/fields", headers=OWNER, json=body)
         assert created.status_code == 201, created.text
         field_id = created.json()["field"]["id"]
-        assert client.post("/api/demo/fields", headers=OWNER, json=body).json()["field"]["id"] == field_id
+        assert client.post("/api/fields", headers=OWNER, json=body).json()["field"]["id"] == field_id
         result = client.get(f"/api/fields/{field_id}/summary?season=2025", headers=OWNER).json()
         assert result["crop"] == "Wheat" and result["legacy_undated_crop"] is None
         assert len(result["seasons"]) == 1
         assert client.get(f"/api/fields/{field_id}/summary?season=2026", headers=OWNER).json()["crop"] is None
-        assert client.post("/api/demo/fields", headers=OWNER, json={**body, "season": True}).status_code == 422
-        assert len(client.get("/api/demo/fields", headers=OWNER).json()["fields"]) == 1
+        assert client.post("/api/fields", headers=OWNER, json={**body, "season": True}).status_code == 422
+        assert len(client.get("/api/fields", headers=OWNER).json()["fields"]) == 1
 
 
 @pytest.mark.parametrize('column,value', [('expires_at', '2099-01-01T00:00:00+00:00'), ('availability', 'no_match'), ('result_json', 'broken JSON')])
@@ -544,7 +544,7 @@ def test_verified_retained_nrcs_soil_reaches_offline_answer_evidence(settings, m
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx")
     monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args: CapturingBackend())
     with TestClient(create_app(settings)) as client:
-        response = client.post("/api/demo/fields", headers=OWNER, json={
+        response = client.post("/api/fields", headers=OWNER, json={
             "name": "US soil fixture", "field": {"jurisdiction": "Iowa"},
             "geometry": {"kind": "point", "point": {"lat": 41, "lon": -96}},
         })
@@ -642,3 +642,92 @@ def test_invalid_administrative_outline_cannot_authorize_location(monkeypatch, t
     assert location["status"] == "ambiguous"
     assert location["country"] is None and location["province_state"] is None
     assert field_location.routing_location(field, location) == (None, None)
+
+
+def test_mapped_canadian_jurisdiction_resolves_priors_and_imagery_status_reflects_latest_job(settings, monkeypatch):
+    import uuid
+    from shapely.geometry import box
+
+    from agronomy_agent.server import app as app_module
+    from agronomy_agent.server.services import field_location, geospatial_service as geo
+    from agronomy_agent.server.storage import imagery_job_store
+
+    alberta = {"code": "PR_48", "name": "Alberta", "province_abbreviation": "AB"}
+
+    def fake_candidates(layer, geom, root):
+        if layer == field_location.LAYER:
+            return {"status": "verified", "observed": {"database_sha256": "ca-prov"}}, [
+                (alberta, box(-120, 49, -110, 60))
+            ]
+        return {"status": "missing"}, []
+
+    monkeypatch.setattr(field_location, "_candidates", fake_candidates)
+    captured_scopes = []
+    original_intersect = geo.intersect_region_layers
+
+    def spy_intersect(*args, **kwargs):
+        captured_scopes.append(kwargs.get("country_scope"))
+        return original_intersect(*args, **kwargs)
+
+    monkeypatch.setattr(geo, "intersect_region_layers", spy_intersect)
+    monkeypatch.setattr(app_module, "intersect_region_layers", spy_intersect)
+    with TestClient(create_app(settings)) as client:
+        # 1) Blank jurisdiction with Edmonton, AB point uses mapped Canada scope for regional priors
+        saved = client.post(
+            "/api/fields",
+            headers=OWNER,
+            json={
+                "name": "Edmonton field",
+                "field": {},
+                "geometry": {"kind": "point", "point": {"lat": 53.5461, "lon": -113.4938}},
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        field = saved.json()["field"]
+        assert "Canada" in captured_scopes
+        assert field["geoContextLineage"]["country_scope"] == "Canada"
+
+        # 2) Comma-formatted "Alberta, Canada" resolves country and does not conflict with mapped Alberta
+        named = client.post(
+            "/api/fields",
+            headers=OWNER,
+            json={
+                "name": "Edmonton named",
+                "field": {"jurisdiction": "Alberta, Canada"},
+                "geometry": {"kind": "point", "point": {"lat": 53.5461, "lon": -113.4938}},
+            },
+        )
+        assert named.status_code == 201, named.text
+        named_summary = client.get(f"/api/fields/{named.json()['field']['id']}/summary", headers=OWNER).json()
+        assert named_summary["country"] == "Canada"
+        assert named_summary["mapped_location"]["status"] in {"resolved", "partial"}
+        assert named_summary["mapped_location"]["country"] == "Canada"
+
+        # 3) Retained completed imagery job populates source_status.imagery instead of "not_requested"
+        store = client.app.state.trace_store
+        field_row = store.get_phase4_field_context(field["id"])
+        summary_before = client.get(f"/api/fields/{field['id']}/summary", headers=OWNER).json()
+        assert summary_before["source_status"]["imagery"]["availability"] == "not_requested"
+        job, _ = imagery_job_store.queue(
+            store,
+            field_row,
+            {"provider_id": "sentinel-2-l2a-planetary-computer", "scene_id": "S2A_SYNTHETIC_20260715"},
+            str(uuid.uuid4()),
+            summary_before["geometry_revision_id"],
+        )
+        imagery_job_store.set_status(
+            store,
+            job["id"],
+            "completed",
+            result={
+                "provider_id": "sentinel-2-l2a-planetary-computer",
+                "scene_id": "S2A_SYNTHETIC_20260715",
+                "source": {"acquired_at": "2026-07-15T18:30:00Z"},
+                "support_assessment": {"status": "supported"},
+            },
+        )
+        summary_after = client.get(f"/api/fields/{field['id']}/summary", headers=OWNER).json()
+        assert summary_after["latest_image"] is not None
+        assert summary_after["source_status"]["imagery"]["availability"] == "available"
+        assert summary_after["source_status"]["imagery"]["freshness"] == "current"
+        assert summary_after["source_status"]["imagery"]["scene_id"] == "S2A_SYNTHETIC_20260715"

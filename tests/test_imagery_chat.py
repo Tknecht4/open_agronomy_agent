@@ -98,17 +98,19 @@ def test_selected_job_reaches_actual_turn_prompt_verifier_and_source_card_offlin
         assert "imagery_observation" not in session["context"]["field_context"]
         assert client.app.state.trace_store.list_phase4_field_events(field_id) == []
 
-        stored_field = client.get("/api/demo/fields", headers=OWNER).json()["fields"][0]
-        changed = client.patch(f"/api/demo/fields/{field_id}", headers=OWNER, json={
+        stored_field = client.get("/api/fields", headers=OWNER).json()["fields"][0]
+        changed = client.patch(f"/api/fields/{field_id}", headers=OWNER, json={
             "name": "Moved", "field": {}, "geometry": {"kind": "point", "point": {"lat": 40.2, "lon": -103.2}},
             "expectedUpdatedAt": stored_field["updatedAt"],
         })
         assert changed.status_code == 200, changed.text
-        replay = client.post("/api/replay", headers=OWNER, json={"base_turn_id": turn["turn_id"], "pipeline": "full"})
-        assert replay.status_code == 200, replay.text
-        replay_imagery = replay.json()["turn"]["trace"]["metadata"]["field_context_compiler"]["imagery_observation"]
-        assert replay_imagery["geometry_status"] == "historical"
-        assert replay_imagery["result_sha256"] == imagery["result_sha256"]
+        follow_up = client.post(f"/api/sessions/{sid}/turns", headers=OWNER, json={
+            "message": QUESTION, "mode": "agronomic_rag", "imagery_job_id": job["id"],
+        })
+        assert follow_up.status_code == 200, follow_up.text
+        historical_imagery = follow_up.json()["turn"]["trace"]["metadata"]["field_context_compiler"]["imagery_observation"]
+        assert historical_imagery["geometry_status"] == "historical"
+        assert historical_imagery["result_sha256"] == imagery["result_sha256"]
         assert "original historical boundary" in verifier_inputs[-1]
 
         store = client.app.state.trace_store
@@ -132,7 +134,7 @@ def test_selection_is_scoped_and_client_payload_cannot_supply_an_observation(sav
     sid = _session(client, field_id)
     assert _preview(client, sid, turn, OUTSIDER).status_code in (403, 404)
     assert _preview(client, _session(client), turn).status_code == 404
-    other = client.post("/api/demo/fields", headers=OWNER, json={"name": "Other", "field": {}, "geometry": GEOMETRY})
+    other = client.post("/api/fields", headers=OWNER, json={"name": "Other", "field": {}, "geometry": GEOMETRY})
     assert other.status_code == 201, other.text
     assert _preview(client, _session(client, other.json()["field"]["field_context_id"]), turn).status_code == 404
 
@@ -147,15 +149,4 @@ def test_selection_is_scoped_and_client_payload_cannot_supply_an_observation(sav
 def test_retired_date_comparison_cannot_be_run_again(runtime):
     client, field_id, _ = runtime
     assert client.post(f"/api/fields/{field_id}/imagery-comparison", headers=OWNER, json={}).status_code == 404
-
-    sid = _session(client, field_id)
-    store = client.app.state.trace_store
-    turn_id = store.create_turn(
-        sid, "What changed between the images?", "Historical comparison answer.",
-        parent_turn_id=None, system_state={"mode": "agronomic_rag"}, objectives={},
-        trace={"metadata": {"field_context_compiler": {"imagery_comparison": {"status": "descriptive_only"}}}},
-    )
-    response = client.post("/api/replay", headers=OWNER, json={"base_turn_id": turn_id, "pipeline": "full"})
-    assert response.status_code == 409, response.text
-    saved = client.get(f"/api/sessions/{sid}", headers=OWNER).json()["turns"]
-    assert [turn["answer"] for turn in saved] == ["Historical comparison answer."]
+    assert client.post("/api/replay", headers=OWNER, json={"base_turn_id": "turn-1", "pipeline": "full"}).status_code == 404

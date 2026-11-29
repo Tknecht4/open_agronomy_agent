@@ -23,8 +23,7 @@ from agronomy_agent.server.field_import_routes import register_field_import_rout
 from agronomy_agent.server.imagery_job_routes import register_imagery_job_routes
 from agronomy_agent.server.local_origin import development_origin_error, loopback_origin
 from agronomy_agent.server.map_analysis_routes import register_map_analysis_routes
-from agronomy_agent.server.observability import build_telemetry, log_request, request_id
-from agronomy_agent.server.rate_limit import FixedWindowRateLimiter
+from agronomy_agent.server.observability import log_request, request_id
 from agronomy_agent.server.routers.fields import (
     build_field_write_payload,
     register_field_routes,
@@ -54,7 +53,6 @@ from agronomy_agent.server.settings import ServerSettings, build_settings
 from agronomy_agent.server.storage.db import build_trace_store
 from agronomy_agent.server.storage.field_context_store import recover_interrupted as recover_field_enrichment_jobs
 from agronomy_agent.server.storage.imagery_job_store import recover_interrupted as recover_imagery_jobs
-from agronomy_agent.server.storage.object_store import LocalObjectStore
 
 
 def _corpus_audit(settings: ServerSettings, store: Any) -> str:
@@ -67,15 +65,6 @@ def _demo_model_policy(active_model_id: str) -> str:
         "only after a candidate passes the current release gate and preserves "
         "the local/open deployment contract."
     )
-
-
-def _rate_limit_key(request: Request) -> str:
-    client_host = request.client.host if request.client else "unknown"
-    return f"client:{client_host}"
-
-
-def _rate_limit_exempt_path(path: str) -> bool:
-    return path in {"/api/health", "/docs", "/redoc", "/openapi.json", "/favicon.ico"} or path.startswith("/assets/")
 
 
 def create_app(settings: ServerSettings | None = None) -> FastAPI:
@@ -134,12 +123,6 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
     ctx = AppContext(
         settings=settings,
         store=store,
-        object_store=LocalObjectStore(settings.artifact_root),
-        rate_limiter=FixedWindowRateLimiter(
-            limit=settings.rate_limit_requests,
-            window_seconds=settings.rate_limit_window_seconds,
-        ),
-        telemetry=build_telemetry(enabled=settings.otel_enabled, service_name=settings.otel_service_name),
         runtime_model_config=runtime_model_config,
         serving_model_id=serving_model_id,
         assistant_model_id=assistant_model_id,
@@ -163,35 +146,6 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
     app.state.trace_store = store
     app.state.app_context = ctx
     app.state.local_pairing_consumed = False
-
-    @app.middleware("http")
-    async def enforce_rate_limit(request: Request, call_next: Any) -> Any:
-        if _rate_limit_exempt_path(request.url.path):
-            return await call_next(request)
-        result = ctx.rate_limiter.check(_rate_limit_key(request), now=time.monotonic())
-        headers = {
-            "X-RateLimit-Limit": str(result.limit),
-            "X-RateLimit-Remaining": str(result.remaining),
-            "X-RateLimit-Reset": str(result.reset_after_seconds),
-            "X-RateLimit-Backend": ctx.rate_limiter.backend,
-        }
-        if not result.allowed:
-            headers["Retry-After"] = str(result.reset_after_seconds)
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "detail": {
-                        "error": "rate limit exceeded",
-                        "limit": result.limit,
-                        "window_seconds": settings.rate_limit_window_seconds,
-                        "retry_after_seconds": result.reset_after_seconds,
-                    }
-                },
-                headers=headers,
-            )
-        response = await call_next(request)
-        response.headers.update(headers)
-        return response
 
     @app.middleware("http")
     async def enforce_cookie_csrf(request: Request, call_next: Any) -> Any:
@@ -224,16 +178,9 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
     async def structured_access_log(request: Request, call_next: Any) -> Any:
         request_id_value = request_id(request)
         started_at = time.perf_counter()
-        span = None
         try:
-            with ctx.telemetry.start_http_span(request, request_id_value) as span:
-                response = await call_next(request)
-                if span is not None:
-                    span.set_attribute("http.response.status_code", response.status_code)
+            response = await call_next(request)
         except Exception as exc:
-            if span is not None:
-                span.record_exception(exc)
-                span.set_attribute("http.response.status_code", 500)
             if settings.structured_access_logs:
                 log_request(
                     request=request,
@@ -250,7 +197,6 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
                 request_id_value=request_id_value,
                 status_code=response.status_code,
                 started_at=started_at,
-                rate_limited=response.status_code == 429,
             )
         return response
 

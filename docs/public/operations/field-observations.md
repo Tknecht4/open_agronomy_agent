@@ -112,8 +112,7 @@ Identical sensor names are not required when a documented harmonization makes
 the observations comparable. [NASA's HLS algorithms](https://hls.gsfc.nasa.gov/algorithms/)
 explain cross-sensor corrections and shared spatial support; QA, crop stage and
 remaining measurement uncertainty still need review.
-An empty terrain clip also requires source coverage and acquisition-age checks;
-see [Quebec terrain preparation](quebec-terrain.md).
+An empty terrain clip also requires source coverage and acquisition-age checks.
 
 One water sample is a dated observation. Interpret water EC and SAR together
 with soil texture, infiltration, root-zone tests, crop stage and system

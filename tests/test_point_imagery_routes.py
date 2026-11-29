@@ -30,7 +30,7 @@ def runtime(tmp_path):
         imagery_cache_root=tmp_path / "cache", imagery_worker_python=sys.executable, network_mode="online")
     app = create_app(settings)
     with TestClient(app) as client:
-        made = client.post("/api/demo/fields", headers=OWNER, json={"name": "Research point", "field": {}, "geometry": POINT})
+        made = client.post("/api/fields", headers=OWNER, json={"name": "Research point", "field": {}, "geometry": POINT})
         assert made.status_code == 201, made.text
         yield client, made.json()["field"]["field_context_id"], settings
 
@@ -82,16 +82,29 @@ def worker(settings, cache, geometry, payload):
     return result
 
 
+def _queue_point_job(client, field_id, payload=BODY, headers=OWNER):
+    from uuid import uuid4
+
+    revision = client.get(f"/api/fields/{field_id}/summary", headers=OWNER).json()["geometry_revision_id"]
+    return client.post(
+        f"/api/fields/{field_id}/imagery-jobs",
+        headers=headers,
+        json={**payload, "operation_id": str(uuid4()), "expected_geometry_revision_id": revision},
+    )
+
+
 def test_point_sampling_http_cache_authority_and_saved_geometry(runtime, monkeypatch):
     client, field_id, settings = runtime
     monkeypatch.setattr(service, "_run_worker", worker)
-    path = f"/api/demo/fields/{field_id}"
-    availability = client.get(path+"/imagery/analytics", headers=OWNER).json()
+    path = f"/api/fields/{field_id}"
+    availability = client.get(path + "/imagery/analytics", headers=OWNER).json()
     assert availability["sampling_modes"] == ["field_polygon", "point_pixel", "point_buffer"]
     assert availability["sample_radius_bounds_m"] == {"min": 15, "max": 1500}
-    result = client.post(path+"/imagery/analyze", headers=OWNER, json=BODY)
-    assert result.status_code == 200, result.text
-    result = result.json()
+    queued = _queue_point_job(client, field_id)
+    assert queued.status_code == 202, queued.text
+    job = client.get(f"/api/imagery-jobs/{queued.json()['id']}", headers=OWNER).json()
+    assert job["status"] == "completed"
+    result = job["result"]
     assert result["sampling"]["original_geometry"] == INPUT
     assert result["sampling"]["mode"] == "point_pixel"
     assert result["request"] == {"provider_id": BODY["provider_id"], "scene_id": None,
@@ -107,48 +120,52 @@ def test_point_sampling_http_cache_authority_and_saved_geometry(runtime, monkeyp
     assert result["support_assessment"]["support_area_m2"] == 900
     assert result["support_assessment"]["qa_clear_fraction"] == 1
     assert result["support_assessment"]["representativeness"] == "not_assessed"
-    assert client.get(result["preview_url"], headers=OWNER).status_code == 200
-    assert client.get(result["preview_url"], headers=OUTSIDER).status_code == 403
-    assert client.post(path+"/imagery/analyze", headers=OUTSIDER, json=BODY).status_code == 403
-    fields = client.get("/api/demo/fields", headers=OWNER).json()["fields"]
+    preview_url = f"/api/imagery-jobs/{job['id']}/preview.png"
+    assert client.get(preview_url, headers=OWNER).status_code == 200
+    assert client.get(preview_url, headers=OUTSIDER).status_code == 403
+    assert _queue_point_job(client, field_id, headers=OUTSIDER).status_code == 403
+    fields = client.get("/api/fields", headers=OWNER).json()["fields"]
     assert next(f for f in fields if f["field_context_id"] == field_id)["geometry"] == POINT
     monkeypatch.setattr(service, "_run_worker", lambda *args: pytest.fail("verified cache invoked worker"))
-    cached = client.post(path+"/imagery/analyze", headers=OWNER, json={**BODY,"sampling_mode":"point_pixel"})
-    assert cached.json()["cache_hit"] is True
-    assert service.analyze(replace(settings, network_mode="offline"), {"workspace_id":"other", "id":field_id}, INPUT, BODY)["status"] == "blocked_offline"
-    changed = client.patch(path, headers=OWNER, json={"name":"Moved point", "field":{}, "geometry":{
-        "kind":"point", "point":{"lat":40.15,"lon":-103.151}}})
+    cached_q = _queue_point_job(client, field_id, payload={**BODY, "sampling_mode": "point_pixel"})
+    assert cached_q.status_code == 202, cached_q.text
+    cached = client.get(f"/api/imagery-jobs/{cached_q.json()['id']}", headers=OWNER).json()["result"]
+    assert cached["cache_hit"] is True
+    assert service.analyze(replace(settings, network_mode="offline"), {"workspace_id": "other", "id": field_id}, INPUT, BODY)["status"] == "blocked_offline"
+    changed = client.patch(path, headers=OWNER, json={"name": "Moved point", "field": {}, "geometry": {
+        "kind": "point", "point": {"lat": 40.15, "lon": -103.151}}})
     assert changed.status_code == 200
-    assert client.get(result["preview_url"], headers=OWNER).status_code == 404
 
 
 @pytest.mark.parametrize("extra", [
-    {"sampling_mode":"field_polygon"}, {"sampling_mode":"point_buffer"},
-    {"sampling_mode":"point_pixel", "sample_radius_m":60},
-    {"sampling_mode":"point_buffer", "sample_radius_m":True},
-    {"sampling_mode":"point_buffer", "sample_radius_m":60.5},
-    {"sampling_mode":"point_buffer", "sample_radius_m":1501},
-    {"sampling_mode":"point_buffer", "sample_radius_m":14}, {"buffer_m":30},
-    {"geometry": {"type":"Point","coordinates":[0,0]}},
+    {"sampling_mode": "field_polygon"}, {"sampling_mode": "point_buffer"},
+    {"sampling_mode": "point_pixel", "sample_radius_m": 60},
+    {"sampling_mode": "point_buffer", "sample_radius_m": True},
+    {"sampling_mode": "point_buffer", "sample_radius_m": 60.5},
+    {"sampling_mode": "point_buffer", "sample_radius_m": 1501},
+    {"sampling_mode": "point_buffer", "sample_radius_m": 14}, {"buffer_m": 30},
+    {"geometry": {"type": "Point", "coordinates": [0, 0]}},
 ])
 def test_invalid_point_requests_never_reach_worker(runtime, monkeypatch, extra):
     client, field_id, _ = runtime
     monkeypatch.setattr(service, "_run_worker", lambda *args: pytest.fail("invalid request invoked worker"))
-    response = client.post(f"/api/demo/fields/{field_id}/imagery/analyze", headers=OWNER, json=BODY|extra)
+    response = _queue_point_job(client, field_id, payload=BODY | extra)
     assert response.status_code == 422, response.text
 
 
-def test_point_to_polygon_change_during_analysis_holds_result(runtime, monkeypatch):
+def test_point_to_polygon_change_during_analysis_supersedes_job(runtime, monkeypatch):
     client, field_id, _ = runtime
-    path = f"/api/demo/fields/{field_id}"
+    path = f"/api/fields/{field_id}"
     def changing_worker(*args):
         result = worker(*args)
-        assert client.patch(path, headers=OWNER, json={"name":"Reviewed boundary","field":{},"geometry":{
-            "kind":"polygon","points":[{"lat":40.15,"lon":-103.15},{"lat":40.15,"lon":-103.14},{"lat":40.16,"lon":-103.15}]}}).status_code == 200
+        assert client.patch(path, headers=OWNER, json={"name": "Reviewed boundary", "field": {}, "geometry": {
+            "kind": "polygon", "points": [{"lat": 40.15, "lon": -103.15}, {"lat": 40.15, "lon": -103.14}, {"lat": 40.16, "lon": -103.15}]}}).status_code == 200
         return result
     monkeypatch.setattr(service, "_run_worker", changing_worker)
-    result = client.post(path+"/imagery/analyze", headers=OWNER, json=BODY)
-    assert result.status_code == 409, result.text
+    queued = _queue_point_job(client, field_id)
+    assert queued.status_code == 202, queued.text
+    job = client.get(f"/api/imagery-jobs/{queued.json()['id']}", headers=OWNER).json()
+    assert job["status"] == "superseded"
 
 
 @pytest.mark.parametrize("change", ["missing", "field_area", "radius", "request_radius", "geometry", "role", "pixel_count", "hash", "footprint", "grid_type", "index_unsupported", "index_area", "index_order", "nodata_negative", "index_negative_overlap", "index_denominator_overlap", "missing_reason", "extra_reason", "nonfinite_reason"])
@@ -228,8 +245,9 @@ def test_point_buffer_public_support_uses_sample_area_and_distinct_index_support
         ImageryStore(cache).put(result, validate_point_receipt(result))
         return result
     monkeypatch.setattr(service, "_run_worker", partial_worker)
-    result = client.post(f"/api/demo/fields/{field_id}/imagery/analyze", headers=OWNER,
-        json=BODY | {"sampling_mode": "point_buffer", "sample_radius_m": 60}).json()
+    queued = _queue_point_job(client, field_id, payload=BODY | {"sampling_mode": "point_buffer", "sample_radius_m": 60})
+    assert queued.status_code == 202, queued.text
+    result = client.get(f"/api/imagery-jobs/{queued.json()['id']}", headers=OWNER).json()["result"]
     assert result["status"] == "available"
     assessment = result["support_assessment"]
     assert assessment["support_kind"] == "point_buffer"

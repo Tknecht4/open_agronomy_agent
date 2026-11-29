@@ -18,11 +18,11 @@ def test_simultaneous_field_mount_and_first_workspace_keep_authority(tmp_path):
     owner = {"X-Agronomy-User-Email": "mounted-owner@example.test"}
     newcomer = {"X-Agronomy-User-Email": "newcomer@example.test"}
     with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/api/demo/fields", headers=owner, json={
+        response = client.post("/api/fields", headers=owner, json={
             "name": "Concurrent study", "field": {}, "geometry": {"kind": "none"}})
         assert response.status_code == 201, response.text
         field_id = response.json()["field"]["field_context_id"]
-        base = f"/api/demo/fields/{field_id}"
+        base = f"/api/fields/{field_id}"
         upload = client.post(base + "/data/preview", headers=owner, json={
             "filename": "measurements.csv", "base64_content": base64.b64encode(b"sample,yield\na,2\nb,4\n").decode()})
         assert upload.status_code == 201, upload.text
@@ -32,7 +32,7 @@ def test_simultaneous_field_mount_and_first_workspace_keep_authority(tmp_path):
             "columns": [{"column": "yield", "label": "Yield", "unit": "kg/ha",
                          "role": "measurement", "aggregation": "mean", "evidence_role": "observation"}]}})
         assert committed.status_code == 200, committed.text
-        paths = [base + "/data", base + "/history", base + "/imagery/analytics", base + "/events/sync"]
+        paths = [base + "/data", base + "/history", base + "/imagery/analytics", base + "/summary"]
 
         def batch(headers, expected):
             barrier = threading.Barrier(8)
@@ -57,5 +57,10 @@ def test_simultaneous_field_mount_and_first_workspace_keep_authority(tmp_path):
         store = app.state.trace_store
         user = store.upsert_phase4_user(email=newcomer["X-Agronomy-User-Email"])
         assert len(store.list_phase4_workspaces_for_user(user["id"])) == 1
-        assert len(store.list_phase4_organizations_for_user(user["id"])) == 1
+        with store._cursor() as cursor:
+            org_count = cursor.execute(
+                "SELECT COUNT(*) FROM phase4_memberships WHERE user_id = ? AND status = 'active'",
+                (user["id"],),
+            ).fetchone()[0]
+        assert org_count == 1
         assert len(store.list_phase4_field_events(field_id)) == 0

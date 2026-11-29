@@ -5105,6 +5105,8 @@ def _normalize_field_country(value: Any) -> str | None:
 def _country_for_jurisdiction(value: Any) -> str | None:
     """Resolve exact regional aliases; CA as a subdivision means California."""
     normalized = str(value or "").strip().upper()
+    if not normalized:
+        return None
     if normalized.startswith("CA-") and normalized[3:] in CANADIAN_PROVINCE_CODES:
         return "Canada"
     if normalized.startswith("US-") and normalized[3:] in US_STATE_NAME_TO_ALPHA.values():
@@ -5118,7 +5120,26 @@ def _country_for_jurisdiction(value: Any) -> str | None:
         return "Canada"
     if normalized in US_STATE_NAME_TO_ALPHA or normalized in US_STATE_NAME_TO_ALPHA.values():
         return "United States"
-    return _normalize_field_country(normalized)
+    direct_country = _normalize_field_country(normalized)
+    if direct_country is not None:
+        return direct_country
+    if "," in normalized:
+        parts = [part.strip() for part in normalized.split(",") if part.strip()]
+        if len(parts) >= 2:
+            tail_country = _normalize_field_country(parts[-1])
+            if tail_country is not None:
+                head_countries = {
+                    country
+                    for part in parts[:-1]
+                    if (country := _country_for_jurisdiction(part)) is not None
+                }
+                if not head_countries or head_countries == {tail_country}:
+                    return tail_country
+                return None
+            tail_subdivision = _country_for_jurisdiction(parts[-1])
+            if tail_subdivision is not None:
+                return tail_subdivision
+    return None
 
 
 def _field_country_from_context(field_context: dict[str, Any]) -> str | None:

@@ -356,37 +356,3 @@ def test_blocked_same_session_http_turn_keeps_health_responsive(tmp_path, monkey
             assert (await asyncio.wait_for(first, timeout=15)).status_code == 200
 
     asyncio.run(exercise())
-
-
-def test_replay_generation_keeps_health_responsive(tmp_path, monkeypatch):  # noqa: ANN001
-    settings = build_settings(
-        db_path=tmp_path / "replay.sqlite3", artifact_root=tmp_path / "artifacts",
-        network_mode="offline", allow_model_id_override=True,
-    )
-    app = create_app(settings)
-    started, release = Event(), Event()
-    backend = WaitingBackend(started, release)
-    monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
-        lambda *_args, **_kwargs: backend,
-    )
-
-    async def exercise() -> None:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8000") as client:
-            created = await client.post("/api/sessions", headers=OWNER, json={"title": "Replay", "consent": {}, "context": {"field_conversation_key": "general"}})
-            sid = created.json()["session_id"]
-            original = await client.post(f"/api/sessions/{sid}/turns", headers=OWNER, json={"message": "First question about crops?", "mode": "mock"})
-            assert original.status_code == 200
-            replay = asyncio.create_task(client.post("/api/replay", headers=OWNER, json={
-                "base_turn_id": original.json()["turn_id"], "pipeline": "full", "mode": "baseline",
-                "model_id": settings.default_model_id,
-            }))
-            try:
-                assert await asyncio.to_thread(started.wait, 10)
-                health = await asyncio.wait_for(client.get("/api/health"), timeout=3)
-                assert health.status_code == 200
-            finally:
-                release.set()
-            assert (await asyncio.wait_for(replay, timeout=15)).status_code == 200
-
-    asyncio.run(exercise())

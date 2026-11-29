@@ -16,7 +16,9 @@ configured application database, which defaults to SQLite.
 - `settings.py:build_settings` resolves environment and local defaults (local SQLite only; retired Postgres/Redis/S3 variables fail closed).
 - `services/chat_service.py` coordinates the primary conversational path.
 - `services/field_context_compiler.py` builds bounded field context.
-- `services/tool_service.py`, `retrieval_service.py`, and `geospatial_service.py` expose capability domains.
+- `services/tool_service.py` and `geospatial_service.py` expose capability domains.
+- `services/knowledge_coverage_service.py` reports installed local offline corpora and knowledge graphs from `configs/rag.yaml` and `data/manifests/runtime_corpus_policy.json`.
+- `services/workspace_backup_service.py` packages verified local `.zip` workspace backups (`POST /api/workspace/backup`) and performs zip-slip/symlink-guarded atomic restores with live SQLite reconnection (`POST /api/workspace/restore`).
 - `services/answer_renderer.py` produces the user-facing answer/source structure.
 - `storage/db.py` composes local SQLite persistence from `sqlite_base.py`, `schema.py`, `session_store.py`, `local_workspace_store.py`, and `field_store.py` alongside `farm_store.py`, `field_context_store.py`, `field_data_store.py`, `field_record_store.py`, and `imagery_job_store.py`.
 
@@ -218,20 +220,7 @@ but it is not an atomic transaction with filesystem copies. These checks cover t
 specified artifact root and optional knowledge-update tree, not the separately
 configured imagery cache or arbitrary operator output directories.
 
-### Actor-bound field-event operation protocol v2
-
-`GET /api/demo/fields/{id}/events/operation-scope` uses the existing demo-field principal and write authorization. SQLite returns `protocol`, `actor_user_id`, `workspace_id`, `field_context_id`. It does not grant permission or change memberships. Unsupported receipt storage returns 501.
-
-New clients include `client_operation_id`, `expected_actor_user_id`, `expected_workspace_id`, and `expected_operation_protocol` on either append route. Existing authorization runs before scope/receipt checks. A changed actor/workspace/protocol or incomplete expected scope returns 409 without append. Legacy clients may omit expected scope fields. Control fields do not enter immutable event data or request-content hashing. Successful operation-bearing appends include `operation` with the resolved scope, operation UUID and event ID; clients must verify that receipt. The actor/UUID SQLite ledger and event/audit append still commit atomically. Validation semantics must remain stable within the versioned protocol; bump its version if changing those semantics.
-
 ## Local request security
-
-Every non-exempt request consumes the transport peer's in-memory rate budget
-before route authentication. Supplied bearer, development-email, cookie and
-forwarded headers do not establish this identity. At most 4,096 active windows
-are retained; expired windows are removed and a full table rejects new peers
-until a window expires. Active windows are never evicted to admit new callers.
-This remains a single-process local control, not a distributed hosted limit.
 
 Ordinary development authentication requires a single loopback Host and permits
 only same-origin browser requests or explicitly configured loopback frontend

@@ -33,7 +33,7 @@ def client(tmp_path):
 
 
 def _saved_field(client, jurisdiction):
-    response = client.post("/api/demo/fields", headers=OWNER, json={
+    response = client.post("/api/fields", headers=OWNER, json={
         "name": "Synthetic crop field", "field": {"crop": "corn", "jurisdiction": jurisdiction},
         "geometry": {"kind": "none"},
     })

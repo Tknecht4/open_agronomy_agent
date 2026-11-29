@@ -40,14 +40,14 @@ def test_demo_field_library_creates_updates_and_lists_distinct_workspace_fields(
     settings = build_settings(db_path=tmp_path / "field-library.sqlite3", artifact_root=tmp_path / "artifacts")
     client = TestClient(create_app(settings))
 
-    created = client.post("/api/demo/fields", headers=OWNER, json=_field_payload())
+    created = client.post("/api/fields", headers=OWNER, json=_field_payload())
     assert created.status_code == 201
     first = created.json()["field"]
     assert first["name"] == "North quarter"
     first_snapshot = first["fieldRevision"]["snapshot_sha256"]
 
     updated_payload = _field_payload(name="North quarter west", crop="barley")
-    updated = client.patch(f"/api/demo/fields/{first['field_context_id']}", headers=OWNER, json=updated_payload)
+    updated = client.patch(f"/api/fields/{first['field_context_id']}", headers=OWNER, json=updated_payload)
     assert updated.status_code == 200
     field = updated.json()["field"]
     assert field["id"] == first["id"]
@@ -59,10 +59,10 @@ def test_demo_field_library_creates_updates_and_lists_distinct_workspace_fields(
     assert field["fieldRevision"]["previous_snapshot_sha256"] == first_snapshot
     assert field["fieldRevision"]["snapshot_sha256"] != first_snapshot
 
-    copied = client.post("/api/demo/fields", headers=OWNER, json=_field_payload(name="North quarter east"))
+    copied = client.post("/api/fields", headers=OWNER, json=_field_payload(name="North quarter east"))
     assert copied.status_code == 201
 
-    listed = client.get("/api/demo/fields", headers=OWNER)
+    listed = client.get("/api/fields", headers=OWNER)
     assert listed.status_code == 200
     fields = listed.json()["fields"]
     assert {item["name"] for item in fields} == {"North quarter west", "North quarter east"}
@@ -73,13 +73,13 @@ def test_demo_field_library_creates_updates_and_lists_distinct_workspace_fields(
 def test_demo_field_library_update_is_workspace_authorized(tmp_path: Path) -> None:
     settings = build_settings(db_path=tmp_path / "field-library-auth.sqlite3", artifact_root=tmp_path / "artifacts")
     client = TestClient(create_app(settings))
-    created = client.post("/api/demo/fields", headers=OWNER, json=_field_payload())
+    created = client.post("/api/fields", headers=OWNER, json=_field_payload())
     field_id = created.json()["field"]["field_context_id"]
 
-    denied = client.patch(f"/api/demo/fields/{field_id}", headers=OUTSIDER, json=_field_payload(name="Do not rename"))
+    denied = client.patch(f"/api/fields/{field_id}", headers=OUTSIDER, json=_field_payload(name="Do not rename"))
     assert denied.status_code == 403
 
-    persisted = client.get("/api/demo/fields", headers=OWNER).json()["fields"]
+    persisted = client.get("/api/fields", headers=OWNER).json()["fields"]
     assert persisted[0]["name"] == "North quarter"
 
 
@@ -98,7 +98,7 @@ def test_explicit_unknown_field_details_remain_blank_after_create_list_and_reloa
         },
         "geometry": {"kind": "point", "point": {"lat": 53.3, "lon": -113.6}},
     }
-    created = client.post("/api/demo/fields", headers=OWNER, json=payload)
+    created = client.post("/api/fields", headers=OWNER, json=payload)
     assert created.status_code == 201
     field_id = created.json()["field"]["field_context_id"]
 
@@ -111,9 +111,9 @@ def test_explicit_unknown_field_details_remain_blank_after_create_list_and_reloa
         }
 
     assert_unknowns(created.json()["field"])
-    assert_unknowns(client.get("/api/demo/fields", headers=OWNER).json()["fields"][0])
+    assert_unknowns(client.get("/api/fields", headers=OWNER).json()["fields"][0])
     reloaded = TestClient(create_app(settings))
-    assert_unknowns(reloaded.get("/api/demo/fields", headers=OWNER).json()["fields"][0])
+    assert_unknowns(reloaded.get("/api/fields", headers=OWNER).json()["fields"][0])
 
     store = reloaded.app.state.trace_store
     stored = store.get_phase4_field_context(field_id)
@@ -132,7 +132,7 @@ def test_explicit_unknown_field_details_remain_blank_after_create_list_and_reloa
         },
     )
     legacy_view = next(
-        row for row in reloaded.get("/api/demo/fields", headers=OWNER).json()["fields"]
+        row for row in reloaded.get("/api/fields", headers=OWNER).json()["fields"]
         if row["field_context_id"] == legacy["id"]
     )
     assert {key: legacy_view[key] for key in ("crop", "region", "jurisdiction", "acres", "notes")} == {
@@ -194,8 +194,8 @@ def test_field_history_loads_full_turn_only_after_field_binding_matches(tmp_path
     settings = build_settings(db_path=tmp_path / "field-history.sqlite3", artifact_root=tmp_path / "artifacts")
     app = create_app(settings)
     client = TestClient(app)
-    selected = client.post("/api/demo/fields", headers=OWNER, json=_field_payload()).json()
-    other = client.post("/api/demo/fields", headers=OWNER, json=_field_payload(name="South quarter")).json()
+    selected = client.post("/api/fields", headers=OWNER, json=_field_payload()).json()
+    other = client.post("/api/fields", headers=OWNER, json=_field_payload(name="South quarter")).json()
     selected_id = selected["field"]["field_context_id"]
     other_id = other["field"]["field_context_id"]
     owner_id = selected["storage"]["user_id"]
@@ -235,7 +235,7 @@ def test_field_history_loads_full_turn_only_after_field_binding_matches(tmp_path
         return original_get_turn(turn_id)
 
     monkeypatch.setattr(store, "get_turn", counted_get_turn)
-    response = client.get(f"/api/demo/fields/{selected_id}/history", headers=OWNER)
+    response = client.get(f"/api/fields/{selected_id}/history", headers=OWNER)
     assert response.status_code == 200
     assert loaded_ids == [matching]
     assert response.json()["turn_count"] == 1

@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import shutil
+import tempfile
 import uuid
 import zlib
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
@@ -20,20 +23,24 @@ from agronomy_agent.model_assets import pinned_model_assets
 from agronomy_agent.server.auth import issue_pairing_session_response
 from agronomy_agent.server.deps import AppContext
 from agronomy_agent.server.local_origin import FORWARDED_HEADERS
-from agronomy_agent.server.schemas import ExportRequest, LocalPairingRequest
+from agronomy_agent.server.schemas import LocalPairingRequest
 from agronomy_agent.server.services.attachment_scanner import (
     AttachmentRejected,
     AttachmentScanError,
     AttachmentScanInput,
 )
-from agronomy_agent.server.services.export_service import build_export_bundle
 from agronomy_agent.server.services.knowledge_coverage_service import canadian_knowledge_coverage
 from agronomy_agent.server.services.model_installation import ModelInstallError
-from agronomy_agent.server.services.privacy_boundary import data_use_statement
 from agronomy_agent.server.services.tool_service import (
     capability_registry_view,
     public_adapter_readiness,
     run_local_tool,
+)
+from agronomy_agent.server.services.workspace_backup_service import (
+    MAX_WORKSPACE_BACKUP_UPLOAD_BYTES,
+    WorkspaceBackupError,
+    create_workspace_backup_zip,
+    restore_workspace_backup_zip,
 )
 from agronomy_agent.server.storage import farm_store
 
@@ -46,15 +53,6 @@ class InstallAnswerModelRequest(BaseModel):
 def _safe_filename(value: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip()).strip("._")
     return cleaned or f"attachment-{uuid.uuid4().hex[:8]}.txt"
-
-
-def _safe_export_filename(value: str) -> str:
-    if not value or "/" in value or "\\" in value or value in {".", ".."}:
-        raise HTTPException(status_code=400, detail="invalid export filename")
-    cleaned = _safe_filename(value)
-    if cleaned != value:
-        raise HTTPException(status_code=400, detail="invalid export filename")
-    return cleaned
 
 
 def _scan_attachment_bytes(content: bytes, *, filename: str, content_type: str, scanner: Any) -> dict[str, Any]:
@@ -197,9 +195,6 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
                 "mode": ctx.settings.network_mode,
                 "external_calls_allowed": ctx.settings.network_mode == "online",
             },
-            "telemetry": ctx.telemetry.status(),
-            "object_store": {"backend": ctx.object_store.backend},
-            "rate_limit": {"backend": ctx.rate_limiter.backend, "fail_open": False},
             "job_queue": ctx.job_execution,
         }
 
@@ -394,22 +389,10 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
             },
         }
 
-    @app.get("/api/data-use")
-    async def api_data_use() -> dict[str, Any]:
-        return data_use_statement(
-            network_mode=ctx.settings.network_mode,
-            telemetry_enabled=ctx.settings.otel_enabled,
-        )
-
     @app.get("/api/knowledge/coverage")
     async def api_knowledge_coverage(request: Request) -> dict[str, Any]:
         ctx.resolve_user(request)
         return canadian_knowledge_coverage()
-
-    @app.get("/api/advisory/readiness")
-    async def api_advisory_readiness(request: Request) -> dict[str, Any]:
-        ctx.resolve_user(request)
-        return canadian_knowledge_coverage()["advisory_readiness"]
 
     @app.get("/api/tools/public-adapter-readiness")
     async def public_adapter_readiness_status() -> dict[str, Any]:
@@ -546,60 +529,60 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
             },
         )
 
-    @app.post("/api/exports")
-    async def create_export(payload: ExportRequest, request: Request) -> dict[str, Any]:
-        session, _ = ctx.require_owned_session(request, payload.session_id)
-        if payload.redaction_mode not in {"none", "identifiers", "snippets_hashed", "training_safe"}:
-            raise HTTPException(status_code=400, detail="invalid redaction mode")
-        if payload.redaction_mode == "training_safe" and not session.get("consent", {}).get("training_export_allowed"):
-            raise HTTPException(status_code=403, detail="training_safe requires training_export_allowed")
-        if not payload.include_turns and payload.turn_ids:
-            raise HTTPException(status_code=400, detail="turn_ids requires include_turns=true")
-        if payload.include_turns and payload.turn_ids:
-            known_turn_ids = {turn["turn_id"] for turn in session.get("turns", [])}
-            missing = [turn_id for turn_id in payload.turn_ids if turn_id not in known_turn_ids]
-            if missing:
-                raise HTTPException(status_code=400, detail=f"unknown turn ids: {', '.join(sorted(missing))}")
-
-        export_id = ctx.store._new_id("exp")
+    @app.post("/api/workspace/backup")
+    async def create_workspace_backup(request: Request, background_tasks: BackgroundTasks) -> FileResponse:
+        user = ctx.resolve_user(request)
+        ctx.local_workspace(user)
         try:
-            manifest, file_map = build_export_bundle(
-                session,
-                ctx.store,
-                ctx.settings.artifact_root,
-                export_id=export_id,
-                redaction_mode=payload.redaction_mode,
-                include_turn_ids=payload.turn_ids,
-                include_turns=payload.include_turns,
-                include_data_sources=payload.include_data_sources,
-                include_artifacts=payload.include_artifacts,
-                prompt_version=ctx.settings.prompt_version,
+            staging_dir, zip_path, filename = create_workspace_backup_zip(
+                store=ctx.store,
+                db_path=ctx.settings.db_path,
+                artifact_root=ctx.settings.artifact_root,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        ctx.store.create_export(payload.session_id, payload.redaction_mode, manifest, export_id=export_id)
-        return {"export_id": export_id, "manifest": manifest, "files": file_map}
+        except WorkspaceBackupError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"Workspace backup failed: {exc}") from exc
+        background_tasks.add_task(shutil.rmtree, staging_dir, True)
+        return FileResponse(
+            zip_path,
+            media_type="application/zip",
+            filename=filename,
+            headers={"Cache-Control": "private, no-store"},
+        )
 
-    @app.get("/api/exports/{export_id}/download", response_model=None)
-    async def download_export(
-        export_id: str,
+    @app.post("/api/workspace/restore")
+    async def restore_workspace_backup(
         request: Request,
-        filename: str | None = None,
-    ) -> dict[str, Any] | FileResponse:
-        export_record = ctx.store.get_export(export_id)
-        if not export_record:
-            raise HTTPException(status_code=404, detail="export not found")
-        ctx.require_owned_session(request, str(export_record["session_id"]))
-        if filename is None:
-            return export_record["manifest"]
-        export_dir = ctx.settings.artifact_root / export_id
-        export_root = export_dir.resolve()
-        if not export_dir.exists():
-            raise HTTPException(status_code=404, detail="export not found")
-        safe_name = _safe_export_filename(filename)
-        target = (export_dir / safe_name).resolve()
-        if not target.is_relative_to(export_root):
-            raise HTTPException(status_code=400, detail="invalid filename")
-        if not target.is_file():
-            raise HTTPException(status_code=404, detail="file not found")
-        return FileResponse(target, filename=target.name)
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        ctx.authorize_farm_workspace(request, True, None)
+        with tempfile.TemporaryDirectory(prefix="open-agronomy-upload-") as upload_dir:
+            uploaded_zip = Path(upload_dir) / "workspace-backup.zip"
+            total_bytes = 0
+            try:
+                with uploaded_zip.open("wb") as handle:
+                    while True:
+                        chunk = await file.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_WORKSPACE_BACKUP_UPLOAD_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Backup archive exceeds the maximum allowed upload size",
+                            )
+                        handle.write(chunk)
+            finally:
+                await file.close()
+            if total_bytes == 0:
+                raise HTTPException(status_code=400, detail="Uploaded backup archive is empty")
+            try:
+                return restore_workspace_backup_zip(
+                    store=ctx.store,
+                    db_path=ctx.settings.db_path,
+                    artifact_root=ctx.settings.artifact_root,
+                    zip_path=uploaded_zip,
+                )
+            except WorkspaceBackupError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

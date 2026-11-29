@@ -182,37 +182,6 @@ def init_local_schema(
     )
     cursor.execute(
         """
-        CREATE TABLE IF NOT EXISTS reflections (
-            id TEXT PRIMARY KEY,
-            session_id TEXT NOT NULL,
-            turn_id TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            payload TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS data_sources (
-            id TEXT PRIMARY KEY,
-            source_type TEXT NOT NULL,
-            path TEXT,
-            url TEXT,
-            owner TEXT,
-            license_status TEXT DEFAULT 'unknown',
-            training_eligible INTEGER DEFAULT 0,
-            refresh_policy TEXT DEFAULT 'manual',
-            checksum TEXT,
-            inspection TEXT DEFAULT '{}',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
-    cursor.execute(
-        """
         CREATE TABLE IF NOT EXISTS exports (
             id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
@@ -428,7 +397,6 @@ def init_local_schema(
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_turns_session_created ON turns(session_id, created_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_events_session ON turn_events(session_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_events_turn ON turn_events(turn_id)")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_data_source_type ON data_sources(source_type)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_phase4_memberships_user ON phase4_memberships(user_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_phase6_auth_sessions_user ON phase6_auth_sessions(user_id, revoked_at, expires_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_phase4_workspaces_org ON phase4_workspaces(organization_id)")

@@ -1,4 +1,4 @@
-"""Local session, turn readiness, streaming turn execution, feedback, and replay routes."""
+"""Local session, turn readiness, and streaming turn execution routes."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import uuid
 from contextlib import nullcontext
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from agronomy_agent.agent import LocalModelSnapshotUnavailable
@@ -19,8 +19,6 @@ from agronomy_agent.server.routers.fields import authorize_turn_field_context, f
 from agronomy_agent.server.schemas import (
     CreateSessionRequest,
     CreateTurnRequest,
-    FeedbackRequest,
-    ReplayRequest,
     SessionUpdateRequest,
     TurnReadinessRequest,
     TurnReadinessResponse,
@@ -36,7 +34,6 @@ from agronomy_agent.server.services.conversation_scope import (
     bind_conversation_context,
     identity as conversation_identity,
 )
-from agronomy_agent.server.services.replay_service import replay_turn
 from agronomy_agent.server.trace_timer import TraceProfiler
 
 STREAM_PROGRESS_STAGE_COPY: dict[str, dict[str, Any]] = {
@@ -733,138 +730,3 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
             yield sse("answer.completed", {"turn_id": turn_id, "turn": turn})
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
-
-    @app.get("/api/sessions/{session_id}/events")
-    async def stream_session_events(
-        session_id: str,
-        request: Request,
-        since_id: int | None = Query(default=None),
-        block_ms: int = Query(default=0, ge=0, le=120000),
-    ):
-        ctx.require_owned_session(request, session_id)
-
-        async def event_generator() -> Any:
-            cursor = since_id
-            while True:
-                emitted = 0
-                for event in ctx.store.list_events(session_id, cursor):
-                    cursor = event["id"]
-                    payload = json.dumps(event["payload"], ensure_ascii=False)
-                    yield f"event: {event['event_name']}\nid: {event['id']}\ndata: {payload}\n\n"
-                    emitted += 1
-                if block_ms <= 0 or emitted == 0:
-                    break
-                await asyncio.sleep(block_ms / 1000)
-
-        return StreamingResponse(event_generator(), media_type="text/event-stream")
-
-    @app.post("/api/feedback")
-    async def submit_feedback(payload: FeedbackRequest, request: Request) -> dict[str, Any]:
-        ctx.require_owned_session(request, payload.session_id)
-        turn = ctx.store.get_turn(payload.turn_id)
-        if not turn:
-            raise HTTPException(status_code=404, detail="turn not found")
-        if str(turn.get("session_id") or "") != payload.session_id:
-            raise HTTPException(status_code=404, detail="turn not found in session")
-        saved = ctx.store.set_feedback(payload.session_id, payload.turn_id, payload.model_dump())
-        return {"status": "ok", "feedback": saved}
-
-    @app.post("/api/replay")
-    async def replay(payload: ReplayRequest, request: Request) -> dict[str, Any]:
-        base_turn = ctx.store.get_turn(payload.base_turn_id)
-        if not base_turn:
-            raise HTTPException(status_code=404, detail="turn not found")
-        session, user = ctx.require_owned_session(
-            request, str(base_turn.get("session_id") or ""), include_turns=False
-        )
-        replay_context = bind_turn_context(session, payload.override_session_context)
-        scope, _ = conversation_identity(replay_context)
-        for server_key in (
-            "field_access_authorized",
-            "field_access_workspace_id",
-            "field_record_updated_at",
-            "workspace_retrieved_docs",
-            "ephemeral_private_source_summary",
-        ):
-            replay_context.pop(server_key, None)
-        if scope.startswith("field:"):
-            field_id = scope.removeprefix("field:")
-            field_record = ctx.store.get_phase4_field_context(field_id)
-            if not field_record:
-                raise HTTPException(status_code=404, detail="field context not found")
-            ctx.require_workspace(user, field_record["workspace_id"])
-            if field_metadata(field_record).get("kind") == "map_field":
-                receipt = ((base_turn.get("trace") or {}).get("metadata") or {}).get("field_context_compiler") or {}
-                uses_saved_imagery = (
-                    payload.pipeline in {"full", "answer_only"}
-                    and (payload.mode or (base_turn.get("system_state") or {}).get("mode")) == "agronomic_rag"
-                )
-                if uses_saved_imagery and receipt.get("imagery_comparison"):
-                    raise HTTPException(409, "The imagery comparison used by this saved answer has been retired.")
-                imagery = receipt.get("imagery_observation") if uses_saved_imagery else None
-                replay_context = await asyncio.to_thread(
-                    authorize_turn_field_context,
-                    ctx,
-                    request,
-                    replay_context,
-                    imagery_job_id=imagery["job_id"] if imagery else None,
-                    imagery_result_sha256=imagery["result_sha256"] if imagery else None,
-                )
-            else:
-                if (payload.override_session_context or {}).get("field_context") is not None:
-                    raise HTTPException(
-                        status_code=409,
-                        detail={
-                            "code": "field_context_snapshot_mismatch",
-                            "boundary": "Replay field snapshots must be loaded from the saved field.",
-                        },
-                    )
-                replay_context.update(
-                    {
-                        "field_context": field_record,
-                        "field_access_authorized": True,
-                        "field_access_workspace_id": field_record["workspace_id"],
-                    }
-                )
-        else:
-            replay_context.pop("field_context", None)
-        replay_rag_config = (
-            None
-            if ctx.settings.allow_rag_config_override and payload.rag_config is None
-            else ctx.runtime_rag_config(payload.rag_config)
-        )
-        replay_model_id = (
-            None
-            if ctx.settings.allow_model_id_override and payload.model_id is None
-            else ctx.runtime_model_id(payload.model_id, mode=payload.mode)
-        )
-        try:
-            output = await asyncio.to_thread(
-                replay_turn,
-                store=ctx.store,
-                settings=ctx.settings,
-                base_turn_id=payload.base_turn_id,
-                override={
-                    "session_id": "",
-                    "mode": payload.mode,
-                    "model_id": replay_model_id,
-                    "rag_config": replay_rag_config,
-                    "max_tokens": payload.max_tokens,
-                    "trace_options": payload.trace_options.model_dump(),
-                    "top_k": payload.top_k,
-                    "pipeline": payload.pipeline,
-                    "authorized_session_context": replay_context,
-                },
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=404 if "not found" in str(exc) else 400,
-                detail=str(exc),
-            )
-        return {
-            "turn_id": output["turn_id"],
-            "turn": output.get("turn"),
-            "base_turn": output.get("base_turn"),
-            "config_delta": output.get("config_delta", {}),
-            "pipeline": payload.pipeline,
-        }

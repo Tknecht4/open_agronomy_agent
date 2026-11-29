@@ -53,7 +53,8 @@ def test_field_pairing_rejects_http_without_consuming_token(tmp_path: Path, base
         assert not rejected.headers.get_list("set-cookie")
         assert not insecure.cookies
         assert app.state.local_pairing_consumed is False
-        assert app.state.trace_store.get_phase4_user_by_email("local-demo@open-agronomy.local") is None
+        with app.state.trace_store._cursor() as cursor:
+            assert cursor.execute("SELECT COUNT(*) FROM phase4_users WHERE email = ?", ("local-demo@open-agronomy.local",)).fetchone()[0] == 0
         assert insecure.get("/api/fields").status_code == 401
 
     secure = TestClient(app, base_url="https://field-runtime.test")
@@ -80,6 +81,7 @@ def test_field_pairing_rejects_forwarding_metadata_even_with_https_scope(tmp_pat
     assert rejected.status_code == 403
     assert not rejected.headers.get_list("set-cookie")
     assert app.state.local_pairing_consumed is False
-    assert app.state.trace_store.get_phase4_user_by_email("local-demo@open-agronomy.local") is None
+    with app.state.trace_store._cursor() as cursor:
+        assert cursor.execute("SELECT COUNT(*) FROM phase4_users WHERE email = ?", ("local-demo@open-agronomy.local",)).fetchone()[0] == 0
     accepted = client.post("/auth/local-pair", json={"token": TOKEN})
     assert accepted.status_code == 200
