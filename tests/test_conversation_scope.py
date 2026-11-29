@@ -69,7 +69,7 @@ def client(tmp_path: Path):
 
 
 def _field(client, name):
-    response = client.post("/api/demo/fields", headers=OWNER, json={
+    response = client.post("/api/fields", headers=OWNER, json={
         "name": name, "field": {"crop": "canola", "region": "Leduc County", "jurisdiction": "Alberta"},
         "geometry": {"kind": "point", "point": {"lat": 53.3, "lon": -113.6}},
     })
@@ -150,77 +150,6 @@ def test_creation_rejects_conflicting_direct_and_extra_identity(client):
     })
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "conversation_scope_mismatch"
-
-
-def test_replay_override_cannot_rebind_or_persist_a_used_general_session(client):
-    created = client.post("/api/sessions", headers=OWNER, json={
-        "title": "General replay", "consent": {},
-        "context": {"field_conversation_key": "general:chat:one"},
-    })
-    assert created.status_code == 200, created.text
-    session_id = created.json()["session_id"]
-    store = client.app.state.trace_store
-    base_turn_id = _turn(store, session_id, 1)
-    original_context = store.get_session(session_id, include_turns=False)["context"]
-    denied = client.post("/api/replay", headers=OWNER, json={
-        "base_turn_id": base_turn_id, "pipeline": "route_only", "mode": "mock",
-        "override_session_context": {
-            "field_context_id": "not-an-authorized-field",
-            "field_conversation_key": "field:not-an-authorized-field",
-        },
-    })
-    assert denied.status_code == 409, denied.text
-    assert denied.json()["detail"]["code"] == "conversation_scope_mismatch"
-    assert store.get_session(session_id, include_turns=False)["context"] == original_context
-    assert store.count_session_turns(session_id) == 1
-
-    allowed = client.post("/api/replay", headers=OWNER, json={
-        "base_turn_id": base_turn_id, "pipeline": "route_only", "mode": "mock",
-        "override_session_context": {"crop": "canola"},
-    })
-    assert allowed.status_code == 200, allowed.text
-    assert store.get_session(session_id, include_turns=False)["context"] == original_context
-    assert store.count_session_turns(session_id) == 2
-
-
-def test_replay_cannot_promote_used_unbound_general_session_to_field(client):
-    created = client.post("/api/sessions", headers=OWNER, json={
-        "title": "Field replay", "consent": {}, "context": {},
-    })
-    assert created.status_code == 200, created.text
-    session_id = created.json()["session_id"]
-    store = client.app.state.trace_store
-    base_turn_id = _turn(store, session_id, 1)
-    # A used legacy general session is immutable even if its stored context was
-    # empty; field authorization cannot turn unknown history into field history.
-    denied = client.post("/api/replay", headers=OWNER, json={
-        "base_turn_id": base_turn_id, "pipeline": "route_only", "mode": "mock",
-        "override_session_context": {"field_context_id": "missing"},
-    })
-    assert denied.status_code == 409, denied.text
-    assert store.count_session_turns(session_id) == 1
-
-
-def test_replay_without_override_rechecks_saved_field_authority(client, monkeypatch):
-    field_id = _field(client, "Replay field")
-    created = client.post("/api/sessions", headers=OWNER, json={
-        "title": "Field replay", "consent": {},
-        "context": {"field_context_id": field_id},
-    })
-    assert created.status_code == 200, created.text
-    session_id = created.json()["session_id"]
-    store = client.app.state.trace_store
-    base_turn_id = _turn(store, session_id, 1)
-    original_context = store.get_session(session_id, include_turns=False)["context"]
-    get_field = store.get_phase4_field_context
-    monkeypatch.setattr(store, "get_phase4_field_context",
-                        lambda candidate: None if candidate == field_id else get_field(candidate))
-    denied = client.post("/api/replay", headers=OWNER, json={
-        "base_turn_id": base_turn_id, "pipeline": "route_only", "mode": "mock",
-    })
-    assert denied.status_code == 404, denied.text
-    assert store.get_session(session_id, include_turns=False)["context"] == original_context
-    assert store.count_session_turns(session_id) == 1
 
 
 def test_season_identity_is_immutable_once_declared_or_used():

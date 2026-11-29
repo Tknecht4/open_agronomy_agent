@@ -14,7 +14,6 @@ Mode = Literal["baseline", "agronomic_rag", "mock"]
 SessionStatus = Literal["active", "paused", "archived"]
 AnswerStatus = Literal["draft", "reviewed", "approved", "rejected", "exported"]
 RedactionMode = Literal["none", "identifiers", "snippets_hashed", "training_safe"]
-ReplayMode = Literal["full", "route_only", "retrieve_only", "answer_only"]
 
 FAILURE_TAGS = {
     "wrong route",
@@ -185,82 +184,6 @@ class TurnReadinessResponse(BaseModel):
     boundary: str
 
 
-class FeedbackRequest(BaseModel):
-    session_id: str
-    turn_id: str
-    rating: int | None = None
-    accepted: bool | None = None
-    failure_tags: list[str] = Field(default_factory=list)
-    correction: str | None = None
-    ideal_answer: str | None = None
-    reviewer_notes: str | None = None
-    route_correct: bool | None = None
-    route_correction_labels: list[str] = Field(default_factory=list)
-    evidence_feedback: list[dict[str, Any]] = Field(default_factory=list)
-    answer_status: AnswerStatus | None = None
-
-    @field_validator("rating")
-    def _validate_rating(cls, value: int | None) -> int | None:
-        if value is None:
-            return value
-        if value < 1 or value > 5:
-            raise ValueError("rating must be between 1 and 5")
-        return value
-
-    @field_validator("failure_tags")
-    def _validate_failure_tags(cls, value: list[str]) -> list[str]:
-        invalid = [tag for tag in value if tag not in FAILURE_TAGS]
-        if invalid:
-            raise ValueError(f"invalid failure tags: {', '.join(sorted(set(invalid)))}")
-        return value
-
-    @field_validator("route_correction_labels")
-    def _validate_route_correction_labels(cls, value: list[str]) -> list[str]:
-        invalid = [tag for tag in value if tag not in ROUTE_CORRECTION_LABELS]
-        if invalid:
-            raise ValueError(
-                f"invalid route correction labels: {', '.join(sorted(set(invalid)))}",
-            )
-        return value
-
-
-class ReplayRequest(BaseModel):
-    base_turn_id: str
-    mode: Mode | None = None
-    model_id: str | None = None
-    rag_config: str | None = None
-    max_tokens: int | None = None
-    top_k: int | None = None
-    trace_options: TraceOptions = Field(default_factory=TraceOptions)
-    pipeline: ReplayMode = "full"
-    override_session_context: dict[str, Any] | None = None
-
-    @field_validator("max_tokens")
-    def _validate_max_tokens(cls, value: int | None) -> int | None:
-        if value is None:
-            return value
-        if value <= 0:
-            raise ValueError("max_tokens must be greater than 0")
-        return value
-
-    @field_validator("top_k")
-    def _validate_top_k(cls, value: int | None) -> int | None:
-        if value is None:
-            return value
-        if value <= 0:
-            raise ValueError("top_k must be greater than 0")
-        return value
-
-
-class ExportRequest(BaseModel):
-    session_id: str
-    turn_ids: list[str] | None = None
-    redaction_mode: RedactionMode = "snippets_hashed"
-    include_turns: bool = True
-    include_data_sources: bool = True
-    include_artifacts: bool = True
-
-
 class FieldEventCreate(BaseModel):
     client_operation_id: UUID | None = None
     expected_actor_user_id: UUID | None = None
@@ -303,80 +226,3 @@ class FieldEventCreate(BaseModel):
             ):
                 raise ValueError("A dated scouting location requires an explicit observation time with timezone")
         return self
-
-
-class FieldEventSyncRecord(BaseModel):
-    schema_version: Literal["open_agronomy_agent.field_event.v1"]
-    id: UUID
-    organization_id: UUID
-    workspace_id: UUID
-    field_context_id: UUID
-    recorded_by_user_id: UUID
-    event_type: Literal["observation", "sample", "operation", "decision", "outcome", "note", "correction"]
-    occurred_at: str
-    payload: dict[str, Any]
-    provenance: dict[str, Any] = Field(default_factory=dict)
-    corrects_event_id: UUID | None = None
-    previous_event_sha256: str | None = None
-    integrity_sha256: str
-    recorded_at: str
-
-    @field_validator("previous_event_sha256", "integrity_sha256")
-    def _validate_sync_sha256(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if len(normalized) != 64 or any(ch not in "0123456789abcdef" for ch in normalized):
-            raise ValueError("field-event synchronization hashes must be 64 lowercase hexadecimal characters")
-        return normalized
-
-    @field_validator("occurred_at", "recorded_at")
-    def _validate_sync_timestamp(cls, value: str) -> str:
-        normalized = value.strip()
-        parsed_value = normalized[:-1] + "+00:00" if normalized.endswith("Z") else normalized
-        try:
-            parsed = datetime.fromisoformat(parsed_value)
-        except ValueError as exc:
-            raise ValueError("field-event synchronization timestamps must be ISO-8601") from exc
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError("field-event synchronization timestamps must include a timezone")
-        return normalized
-
-    @field_validator("payload")
-    def _validate_sync_payload(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if not value:
-            raise ValueError("payload is required")
-        if len(json.dumps(value, ensure_ascii=False, default=str)) > 50_000:
-            raise ValueError("payload is too large")
-        validate_field_event_payload(value)
-        return value
-
-    @field_validator("provenance")
-    def _validate_sync_provenance(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if len(json.dumps(value, ensure_ascii=False, default=str)) > 20_000:
-            raise ValueError("provenance is too large")
-        return value
-
-    @model_validator(mode="after")
-    def _validate_sync_correction(self) -> "FieldEventSyncRecord":
-        if self.event_type == "correction" and self.corrects_event_id is None:
-            raise ValueError("correction events require corrects_event_id")
-        if self.event_type != "correction" and self.corrects_event_id is not None:
-            raise ValueError("corrects_event_id is only valid for correction events")
-        return self
-
-
-class FieldEventSyncRequest(BaseModel):
-    schema_version: Literal["open_agronomy_agent.field_event_sync.v1"]
-    source_device_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
-    base_head_sha256: str | None = None
-    events: list[FieldEventSyncRecord] = Field(min_length=1, max_length=100)
-
-    @field_validator("base_head_sha256")
-    def _validate_base_head_sha256(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if len(normalized) != 64 or any(ch not in "0123456789abcdef" for ch in normalized):
-            raise ValueError("base_head_sha256 must be 64 lowercase hexadecimal characters")
-        return normalized

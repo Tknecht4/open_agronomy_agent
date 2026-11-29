@@ -25,7 +25,7 @@ def runtime(tmp_path_factory):
     )
     assert created.status_code == 201, created.text
     store = app.state.trace_store
-    user = store.get_phase4_user_by_email(OWNER["X-Agronomy-User-Email"])
+    user = store.upsert_phase4_user(email=OWNER["X-Agronomy-User-Email"])
     yield client, store, user, created.json()["field"]["id"]
     client.close()
     store._conn.close()

@@ -230,11 +230,6 @@ class SessionStoreMixin:
                     "INSERT INTO feedback(id, session_id, turn_id, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                     (self._new_id("fb"), session_id, turn_id, _as_json(feedback), now, now),
                 )
-            if reflection is not None:
-                cursor.execute(
-                    "INSERT INTO reflections(id, session_id, turn_id, scope, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (self._new_id("rf"), session_id, turn_id, reflection.get("review_status", "candidate"), _as_json(reflection), now, now),
-                )
             if event_stream:
                 cursor.execute(
                     "INSERT INTO turn_events(session_id, turn_id, event_name, payload, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -269,7 +264,6 @@ class SessionStoreMixin:
             turn["prompt_messages"] = _from_json(turn["prompt_messages"], [])
             turn["metadata"] = _from_json(turn["metadata"], {})
             turn["feedback"] = self._get_feedback_payload(turn_id)
-            turn["reflection"] = self._get_reflection_payload(turn_id)
             turn["trace"]["retrieved_docs"] = [
                 _from_json(item["payload"], {})
                 for item in cursor.execute("SELECT payload FROM retrieved_docs WHERE turn_id = ? ORDER BY id", (turn_id,)).fetchall()
@@ -403,16 +397,6 @@ class SessionStoreMixin:
                 return _from_json(row["payload"], {})
         return {}
 
-    def _get_reflection_payload(self, turn_id: str) -> dict[str, Any] | None:
-        with self._cursor() as cursor:
-            row = cursor.execute(
-                "SELECT payload FROM reflections WHERE turn_id = ? ORDER BY created_at DESC",
-                (turn_id,),
-            ).fetchone()
-            if row:
-                return _from_json(row["payload"], {})
-        return None
-
     def set_feedback(self, session_id: str, turn_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         now = _now()
         with self._cursor() as cursor:
@@ -460,63 +444,6 @@ class SessionStoreMixin:
                 }
                 for row in rows
             ]
-
-    def list_data_sources(self) -> list[dict[str, Any]]:
-        with self._cursor() as cursor:
-            rows = cursor.execute("SELECT * FROM data_sources ORDER BY created_at DESC").fetchall()
-            return [
-                {
-                    "source_id": row["id"],
-                    "source_type": row["source_type"],
-                    "path": row["path"],
-                    "url": row["url"],
-                    "owner": row["owner"],
-                    "license_status": row["license_status"],
-                    "training_eligible": bool(row["training_eligible"]),
-                    "refresh_policy": row["refresh_policy"],
-                    "checksum": row["checksum"],
-                    "inspection": _from_json(row["inspection"], {}),
-                    "created_at": row["created_at"],
-                    "updated_at": row["updated_at"],
-                }
-                for row in rows
-            ]
-
-    def create_export(
-        self,
-        session_id: str,
-        redaction_mode: str,
-        manifest: dict[str, Any],
-        export_id: str | None = None,
-    ) -> str:
-        export_id = export_id or self._new_id("exp")
-        now = _now()
-        with self._cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO exports(id, session_id, redaction_mode, manifest, created_at) VALUES (?, ?, ?, ?, ?)",
-                (export_id, session_id, redaction_mode, _as_json(manifest), now),
-            )
-            cursor.execute(
-                "INSERT INTO turn_events(session_id, event_name, payload, created_at) VALUES (?, ?, ?, ?)",
-                (session_id, "export.completed", _as_json({"export_id": export_id}), now),
-            )
-        return export_id
-
-    def get_export(self, export_id: str) -> dict[str, Any] | None:
-        with self._cursor() as cursor:
-            row = cursor.execute(
-                "SELECT id, session_id, redaction_mode, manifest, created_at FROM exports WHERE id = ?",
-                (export_id,),
-            ).fetchone()
-            if not row:
-                return None
-            return {
-                "export_id": row["id"],
-                "session_id": row["session_id"],
-                "redaction_mode": row["redaction_mode"],
-                "manifest": _from_json(row["manifest"], {}),
-                "created_at": row["created_at"],
-            }
 
     def create_corpus_audit(
         self,

@@ -224,23 +224,6 @@ def register_geo_routes(app: FastAPI, ctx: AppContext) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/geo/intersections")
-    async def public_geo_intersections(payload: dict[str, Any]) -> dict[str, Any]:
-        import agronomy_agent.server.app as app_module
-
-        intersect_fn = getattr(app_module, "intersect_region_layers", intersect_region_layers)
-        geometry = payload.get("geometry")
-        layers = payload.get("layers")
-        layer_ids = [str(value) for value in layers] if isinstance(layers, list) else None
-        try:
-            return intersect_fn(
-                geometry=geometry,
-                layer_ids=layer_ids,
-                network_mode=ctx.settings.network_mode,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
     @app.post("/api/geo/boundary-upload")
     async def public_geo_boundary_upload(file: UploadFile = File(...), intersect: bool = False) -> dict[str, Any]:
         raw = await file.read()

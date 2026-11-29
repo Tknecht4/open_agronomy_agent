@@ -8,12 +8,22 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from agronomy_agent.server.field_data_routes import FieldImageryAnalyzeRequest
 from agronomy_agent.server.storage import imagery_job_store as jobs
 from agronomy_agent.server.services import imagery_service
 from agronomy_agent.server.services import imagery_series
 
 _SLOT = threading.BoundedSemaphore(1)
+
+
+class FieldImageryAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider_id: Literal["hls-s30-planetary-computer", "hls-l30-planetary-computer", "sentinel2-c1-earth-search"]
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    scene_id: str | None = Field(default=None, max_length=180)
+    buffer_m: int = Field(default=0, ge=0, le=3000, strict=True)
+    sampling_mode: Literal["field_polygon", "point_pixel", "point_buffer"] | None = None
+    sample_radius_m: int | None = Field(default=None, ge=15, le=1500, strict=True)
 
 
 class ImageRecordRequest(BaseModel):

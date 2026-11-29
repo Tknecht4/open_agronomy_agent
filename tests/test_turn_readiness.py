@@ -338,7 +338,7 @@ def test_preview_is_read_only_and_does_not_create_a_session(runtime, monkeypatch
     # Initialize the workspace principal through the same bootstrap as the UI.
     # /auth/me creates only the user; relying on an earlier test to create its
     # workspace makes this all-table assertion depend on xdist scheduling.
-    bootstrap = client.get("/api/demo/fields", headers=OWNER)
+    bootstrap = client.get("/api/fields", headers=OWNER)
     assert bootstrap.status_code == 200, bootstrap.text
     tables = [row[0] for row in store._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
     counts = lambda: {name: store._conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0] for name in tables}
@@ -366,7 +366,7 @@ def test_qualified_calculation_preview_never_executes_an_adapter_or_creates_a_re
     import agronomy_agent.agronomic_calculations as calculations
     import agronomy_agent.capability_registry as registry
     client, store = runtime
-    assert client.get("/api/demo/fields", headers=OWNER).status_code == 200
+    assert client.get("/api/fields", headers=OWNER).status_code == 200
     def forbidden(*args, **kwargs):
         raise AssertionError("preview cannot execute a calculator/adapter")
     monkeypatch.setattr(calculations, "calculate_agronomic", forbidden)
@@ -705,7 +705,7 @@ def test_follow_up_preview_uses_shared_history_and_rejects_changed_head(runtime,
 def test_stored_field_authorization_and_changed_revision_invalidate_readiness(runtime, monkeypatch):
     client, store = runtime
     monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
-    created = client.post("/api/demo/fields", headers=OWNER,
+    created = client.post("/api/fields", headers=OWNER,
                           json={"name": "Synthetic readiness field", "field": {}, "geometry": {"kind": "none"}})
     assert created.status_code == 201, created.text
     field = created.json()["field"]
@@ -719,7 +719,7 @@ def test_stored_field_authorization_and_changed_revision_invalidate_readiness(ru
     record = store.get_phase4_field_context(field["id"])
     metadata = deepcopy(record["metadata"])
     metadata["open_agronomy_agent"]["field"]["notes"] = "Corrected synthetic note"
-    user = store.get_phase4_user_by_email(OWNER["X-Agronomy-User-Email"])
+    user = store.upsert_phase4_user(email=OWNER["X-Agronomy-User-Email"])
     store.update_phase4_field_context(field_context_id=field["id"], actor_user_id=user["id"], payload={"metadata": metadata})
     rejected = client.post(f"/api/sessions/{sid}/turns", headers=OWNER,
                            json={**payload, "readiness_binding": view["readiness_binding"]})

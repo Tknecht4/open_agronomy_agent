@@ -12,16 +12,7 @@ from pathlib import Path
 from typing import Any
 
 
-SCHEMA_VERSION = "open_agronomy_agent.offline_cold_start_audit.v1"
-EXPECTED_EMBEDDED_ADVISORY_BLOCKERS = {
-    "applied_guidance_breadth",
-    "french_applied_guidance",
-    "field_offline_topology",
-    "security_recovery",
-    "independent_expert_review",
-    "farmer_human_factors",
-    "current_knowledge_coverage",
-}
+SCHEMA_VERSION = "open_agronomy_agent.offline_cold_start_audit.v2"
 
 
 def _request(url: str, *, payload: dict[str, Any] | None = None, timeout: float = 300) -> dict[str, Any]:
@@ -132,8 +123,7 @@ def _corpus_load_contract(metadata: dict[str, Any]) -> tuple[dict[str, Any], boo
 def build_report(*, base_url: str, container_name: str, runtime_manifest_path: Path) -> dict[str, Any]:
     base_url = base_url.rstrip("/")
     health = _request(base_url + "/api/health")
-    data_use = _request(base_url + "/api/data-use")
-    advisory_readiness = _request(base_url + "/api/advisory/readiness")
+    knowledge_coverage = _request(base_url + "/api/knowledge/coverage")
     session = _request(
         base_url + "/api/sessions",
         payload={
@@ -181,21 +171,10 @@ def build_report(*, base_url: str, container_name: str, runtime_manifest_path: P
             "mode": "offline",
             "external_calls_allowed": False,
         },
-        "data_use_declares_no_external_calls": data_use.get("network", {}).get("external_calls_allowed") is False,
-        "advisory_readiness_endpoint_available": (
-            advisory_readiness.get("available") is True
-            and advisory_readiness.get("verified_evidence_scope")
-            == "embedded_fail_closed_advisory_baseline"
-        ),
-        "advisory_readiness_names_governed_blockers": (
-            advisory_readiness.get("status") == "blocked"
-            and advisory_readiness.get("advisory_ready") is False
-            and set(advisory_readiness.get("blockers") or [])
-            == EXPECTED_EMBEDDED_ADVISORY_BLOCKERS
-        ),
-        "advisory_readiness_requires_external_attestation": (
-            advisory_readiness.get("external_attestation_required_gates")
-            == ["external_release_candidate_attestation"]
+        "knowledge_coverage_endpoint_available": (
+            knowledge_coverage.get("available") is True
+            and knowledge_coverage.get("status") == "ready"
+            and int(knowledge_coverage.get("total_documents") or 0) > 0
         ),
         "container_public_egress_blocked": network_probe.get("passed") is True,
         "runtime_manifest_contract_bound": (
@@ -238,8 +217,7 @@ def build_report(*, base_url: str, container_name: str, runtime_manifest_path: P
         "container_name": container_name,
         "checks": checks,
         "health_network": health.get("network"),
-        "data_use_network": data_use.get("network"),
-        "advisory_readiness": advisory_readiness,
+        "knowledge_coverage": knowledge_coverage,
         "network_probe": network_probe,
         "container_identity": container_identity,
         "runtime_manifest": local_runtime_manifest,

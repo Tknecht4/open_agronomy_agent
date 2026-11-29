@@ -61,10 +61,11 @@ def test_canonical_fields_crud_partial_patch_geodesic_acres_and_revisions(tmp_pa
     rev1 = imagery_job_store.current_geometry_revision(app.state.trace_store, field_id)
     assert rev1 is not None
 
-    # Thin compatibility alias returns the same field
-    demo_list = client.get("/api/demo/fields", headers=OWNER)
-    assert demo_list.status_code == 200
-    assert any(item["id"] == field_id for item in demo_list.json()["fields"])
+    # Legacy /api/demo/fields alias is retired in favor of canonical /api/fields
+    assert client.get("/api/demo/fields", headers=OWNER).status_code == 404
+    canonical_list = client.get("/api/fields", headers=OWNER)
+    assert canonical_list.status_code == 200
+    assert any(item["id"] == field_id for item in canonical_list.json()["fields"])
 
     # Partial PATCH updates only the supplied name without clobbering crop/geometry
     renamed = client.patch(
@@ -117,10 +118,15 @@ def test_local_workspace_export_returns_private_v1_bundle(tmp_path: Path) -> Non
     )
     assert field.status_code == 201, field.text
     field_id = field.json()["field"]["id"]
+    import uuid
+
     event = client.post(
-        f"/api/fields/{field_id}/events",
+        f"/api/fields/{field_id}/records",
         headers=OWNER,
-        json={"event_type": "note", "payload": {"summary": "Emergence looks even"}},
+        json={
+            "operation_id": str(uuid.uuid4()),
+            "events": [{"event_type": "note", "payload": {"summary": "Emergence looks even"}}],
+        },
     )
     assert event.status_code == 201, event.text
     session = client.post(

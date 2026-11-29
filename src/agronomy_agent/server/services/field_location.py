@@ -158,12 +158,34 @@ def mapped_location(field: dict[str, Any], *, geometry_revision_id: str | None =
         locality_name = locality["name"] if locality else None
         reported_country = field.get("country")
         reported_region = field.get("province_state")
+        accepted_regions = (
+            {
+                region_name.casefold(),
+                str(region.get("province_abbreviation", "")).rstrip(".").casefold(),
+                str(region.get("abbreviation", "")).rstrip(".").casefold(),
+            }
+            if region and region_name
+            else set()
+        )
+        region_matches = True
+        if region and reported_region:
+            cleaned_region = reported_region.rstrip(".").casefold()
+            if cleaned_region in accepted_regions:
+                region_matches = True
+            elif "," in cleaned_region:
+                parts = [part.strip().rstrip(".") for part in cleaned_region.split(",") if part.strip()]
+                region_matches = bool(
+                    parts
+                    and (
+                        (parts[0] in accepted_regions and (len(parts) == 1 or parts[-1] == country.casefold()))
+                        or parts[-1] in accepted_regions
+                    )
+                )
+            else:
+                region_matches = False
         conflict = bool(
             reported_country and reported_country != country
-            or region and reported_region and reported_region.rstrip(".").casefold() not in {
-                region_name.casefold(), str(region.get("province_abbreviation", "")).rstrip(".").casefold(),
-                str(region.get("abbreviation", "")).casefold(),
-            }
+            or (region and reported_region and not region_matches)
         )
         return {
             **base, "status": "conflict" if conflict else "resolved" if region and locality else "partial",

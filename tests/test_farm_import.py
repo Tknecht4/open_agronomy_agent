@@ -48,7 +48,7 @@ def test_bulk_import_is_atomic_retryable_and_preserves_holes_parts_and_receipts(
         retry = client.post(f"/api/field-imports/{duplicate['id']}/commit", headers=OWNER, json=body)
         assert retry.status_code == 200, retry.text
         assert all(item['status']=='duplicate_skipped' for item in retry.json()['features'])
-        assert len(client.get('/api/demo/fields', headers=OWNER).json()['fields']) == 2
+        assert len(client.get('/api/fields', headers=OWNER).json()['fields']) == 2
 
 
 def test_bulk_import_rejects_unreviewed_features_and_invalid_farm_without_partial_save(settings):
@@ -57,10 +57,10 @@ def test_bulk_import_rejects_unreviewed_features_and_invalid_farm_without_partia
         path = f"/api/field-imports/{parsed['id']}/commit"
         body = {'operation_id':str(uuid4()), 'features':[{'feature_id': parsed['features'][0]['id'], 'name':'West'}, {'feature_id':'not-in-source', 'name':'Forged'}]}
         assert client.post(path, headers=OWNER, json=body).status_code == 422
-        assert client.get('/api/demo/fields', headers=OWNER).json()['fields'] == []
+        assert client.get('/api/fields', headers=OWNER).json()['fields'] == []
         body['features'].pop(); body['farm_id'] = str(uuid4())
         assert client.post(path, headers=OWNER, json=body).status_code == 404
-        assert client.get('/api/demo/fields', headers=OWNER).json()['fields'] == []
+        assert client.get('/api/fields', headers=OWNER).json()['fields'] == []
         with client.app.state.trace_store._cursor() as cursor:
             cursor.execute("UPDATE field_import_previews SET parsed_json='{}' WHERE id=?", (parsed['id'],))
         assert client.post(path, headers=OWNER, json=body).status_code == 409

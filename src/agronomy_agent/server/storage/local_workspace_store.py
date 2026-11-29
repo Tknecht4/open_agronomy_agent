@@ -50,12 +50,6 @@ class LocalWorkspaceStoreMixin:
             row = cursor.execute("SELECT * FROM phase4_users WHERE id = ?", (user_id,)).fetchone()
             return self._normalize_phase4_user(dict(row)) if row else None
 
-    def get_phase4_user_by_email(self, email: str) -> dict[str, Any] | None:
-        normalized_email = email.strip().lower()
-        with self._cursor() as cursor:
-            row = cursor.execute("SELECT * FROM phase4_users WHERE email = ?", (normalized_email,)).fetchone()
-            return self._normalize_phase4_user(dict(row)) if row else None
-
     def _normalize_phase4_user(self, raw: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": raw["id"],
@@ -164,20 +158,6 @@ class LocalWorkspaceStoreMixin:
         created["role"] = "owner"
         created["membership_status"] = "active"
         return created
-
-    def list_phase4_organizations_for_user(self, user_id: str) -> list[dict[str, Any]]:
-        with self._cursor() as cursor:
-            rows = cursor.execute(
-                """
-                SELECT o.*, m.role, m.status AS membership_status
-                FROM phase4_organizations o
-                JOIN phase4_memberships m ON m.organization_id = o.id
-                WHERE m.user_id = ? AND m.status = 'active' AND o.deleted_at IS NULL
-                ORDER BY o.created_at ASC
-                """,
-                (user_id,),
-            ).fetchall()
-            return [self._normalize_phase4_organization(dict(row)) for row in rows]
 
     def get_phase4_organization(self, organization_id: str) -> dict[str, Any] | None:
         with self._cursor() as cursor:

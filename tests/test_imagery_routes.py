@@ -24,7 +24,7 @@ def runtime(tmp_path):
     settings = build_settings(db_path=tmp_path / "db.sqlite", artifact_root=tmp_path / "artifacts",
         imagery_cache_root=tmp_path / "imagery", imagery_worker_python=sys.executable, network_mode="online")
     with TestClient(create_app(settings)) as client:
-        response = client.post("/api/demo/fields", headers=OWNER,
+        response = client.post("/api/fields", headers=OWNER,
             json={"name": "Imagery fixture", "field": {}, "geometry": GEOMETRY})
         assert response.status_code == 201, response.text
         field_id = response.json()["field"]["field_context_id"]
@@ -57,43 +57,63 @@ def _worker(settings, cache, geometry, payload):
     return result
 
 
+def _run_durable_job(client, field_id, payload=PAYLOAD):
+    from uuid import uuid4
+
+    revision = client.get(f"/api/fields/{field_id}/summary", headers=OWNER).json()["geometry_revision_id"]
+    queued = client.post(
+        f"/api/fields/{field_id}/imagery-jobs",
+        headers=OWNER,
+        json={**payload, "operation_id": str(uuid4()), "expected_geometry_revision_id": revision},
+    )
+    assert queued.status_code == 202, queued.text
+    job_id = queued.json()["id"]
+    return client.get(f"/api/imagery-jobs/{job_id}", headers=OWNER).json()
+
+
 def test_authenticated_analysis_preview_and_cache_integrity(runtime, monkeypatch):
     client, field_id, settings = runtime
     monkeypatch.setattr(service, "_run_worker", _worker)
     monkeypatch.setattr(service, "_worker_health", lambda *args: {"status": "healthy", "versions": {"fixture": "synthetic"}})
-    base = f"/api/demo/fields/{field_id}/imagery"
+    base = f"/api/fields/{field_id}/imagery"
     assert client.get(base + "/analytics", headers=OWNER).json()["status"] == "ready"
-    result = client.post(base + "/analyze", headers=OWNER, json=PAYLOAD)
-    assert result.status_code == 200, result.text
-    assert result.json()["status"] == "available"
-    assert "cache_files" not in result.json()
-    assert str(settings.imagery_cache_root) not in result.text
-    url = result.json()["preview_url"]
-    assert url.startswith(f"/api/fields/{field_id}/imagery/analyses/")
+    # Retired sync routes return 404
+    assert client.post(base + "/analyze", headers=OWNER, json=PAYLOAD).status_code == 404
+    assert client.get(base + "/readiness", headers=OWNER).status_code == 404
+
+    job = _run_durable_job(client, field_id)
+    result = job["result"]
+    assert job["status"] == "completed"
+    assert result["status"] == "available"
+    assert "cache_files" not in result
+    assert str(settings.imagery_cache_root) not in json.dumps(result)
+    url = f"/api/imagery-jobs/{job['id']}/preview.png"
     image = client.get(url, headers=OWNER)
     assert image.status_code == 200 and image.content == b"fixture PNG"
     assert image.headers["cache-control"] == "private, no-store"
     assert client.get(url, headers=OUTSIDER).status_code == 403
-    assert client.post(base + "/analyze", headers=OUTSIDER, json=PAYLOAD).status_code == 403
     assert client.get(base + "/analytics", headers=OUTSIDER).status_code == 403
     monkeypatch.setattr(service, "_run_worker", lambda *a: pytest.fail("cached work invoked worker"))
-    assert client.post(base + "/analyze", headers=OWNER, json=PAYLOAD).json()["cache_hit"]
+    second_job = _run_durable_job(client, field_id)
+    assert second_job["result"]["cache_hit"] is True
     next(settings.imagery_cache_root.glob("*/*.png")).write_bytes(b"corrupt")
     assert client.get(url, headers=OWNER).status_code == 404
 
 
-def test_saved_boundary_change_invalidates_preview_and_inflight_result(runtime, monkeypatch):
+def test_saved_boundary_change_supersedes_inflight_job(runtime, monkeypatch):
     client, field_id, _ = runtime
-    path = f"/api/demo/fields/{field_id}"
+    path = f"/api/fields/{field_id}"
+
     def worker(*args):
         result = _worker(*args)
         update = client.patch(path, headers=OWNER, json={"name": "Changed", "field": {},
             "geometry": {**GEOMETRY, "points": [{**p, "lon": p["lon"] + .001} for p in GEOMETRY["points"]]}})
         assert update.status_code == 200
         return result
+
     monkeypatch.setattr(service, "_run_worker", worker)
-    assert client.post(path + "/imagery/analyze", headers=OWNER, json=PAYLOAD).status_code == 409
-    assert client.get(path + "/imagery/analyses/" + "a" * 64 + "/preview.png", headers=OWNER).status_code == 404
+    job = _run_durable_job(client, field_id)
+    assert job["status"] == "superseded"
 
 
 def test_offline_miss_never_launches_worker_and_fields_are_isolated(runtime, monkeypatch):
@@ -108,14 +128,20 @@ def test_offline_miss_never_launches_worker_and_fields_are_isolated(runtime, mon
 
 
 def test_worker_failure_and_unbound_result_are_sanitized(runtime, monkeypatch):
+    from uuid import uuid4
+
     client, field_id, _ = runtime
     monkeypatch.setattr(service, "_run_worker", lambda *a: {"status": "available", "chip_hash": "f" * 64,
         "cache_files": {"png": "/private/token?secret=foo"}})
-    response = client.post(f"/api/demo/fields/{field_id}/imagery/analyze", headers=OWNER, json=PAYLOAD)
-    assert response.json()["status"] == "unavailable"
-    assert "secret" not in response.text
-    assert client.post(f"/api/demo/fields/{field_id}/imagery/analyze", headers=OWNER,
-        json={**PAYLOAD, "cache_root": "/private"}).status_code == 422
+    job = _run_durable_job(client, field_id)
+    assert job["result"]["status"] == "unavailable"
+    assert "secret" not in json.dumps(job)
+    revision = client.get(f"/api/fields/{field_id}/summary", headers=OWNER).json()["geometry_revision_id"]
+    assert client.post(
+        f"/api/fields/{field_id}/imagery-jobs",
+        headers=OWNER,
+        json={**PAYLOAD, "operation_id": str(uuid4()), "expected_geometry_revision_id": revision, "cache_root": "/private"},
+    ).status_code == 422
 
 
 def test_worker_environment_has_no_account_credentials(tmp_path, monkeypatch):
@@ -140,13 +166,13 @@ def test_worker_environment_has_no_account_credentials(tmp_path, monkeypatch):
 def test_storage_policy_survives_app_settings_and_returns_typed_refusal(runtime, monkeypatch):
     client, field_id, settings = runtime
     monkeypatch.setattr(service, "_run_worker", lambda *a: {"status": "storage_limit", "reason": "free_disk_reserve_reached"})
-    base = f"/api/demo/fields/{field_id}/imagery"
+    base = f"/api/fields/{field_id}/imagery"
     availability = client.get(base + "/analytics", headers=OWNER).json()
     assert availability["storage_policy"]["max_cache_bytes"] == settings.imagery_cache_max_bytes
     assert availability["storage_policy"]["eviction"] == "none"
-    result = client.post(base + "/analyze", headers=OWNER, json=PAYLOAD)
-    assert result.json()["status"] == "storage_limit"
-    assert "preview_url" not in result.json()
+    job = _run_durable_job(client, field_id)
+    assert job["result"]["status"] == "storage_limit"
+    assert job["result"].get("preview_url") is None
 
 
 # Corrupt semantic claims, then deliberately reindex the bytes. Checksums alone
@@ -189,13 +215,14 @@ def test_contradictory_polygon_receipts_block_worker_cache_and_preview(runtime, 
         captured.update(cache=cache, geometry=geometry)
         return result
     monkeypatch.setattr(service, "_run_worker", bad_worker)
-    base = f"/api/demo/fields/{field_id}/imagery"
-    assert client.post(base + "/analyze", headers=OWNER, json=PAYLOAD).json()["status"] == "unavailable"
+    field_row = client.app.state.trace_store.get_phase4_field_context(field_id)
+    geometry = {"type": "Polygon", "coordinates": [[[p["lon"], p["lat"]] for p in GEOMETRY["points"]] + [[GEOMETRY["points"][0]["lon"], GEOMETRY["points"][0]["lat"]]]]}
+    assert service.analyze(settings, field_row, geometry, PAYLOAD)["status"] == "unavailable"
     # The store remains a byte/provenance reader; serving applies current QA.
     assert ImageryStore(captured["cache"], read_only=True).get_by_chip_hash("a" * 64) is not None
-    assert client.get(base + "/analyses/" + "a" * 64 + "/preview.png", headers=OWNER).status_code == 404
+    assert service.preview(settings, field_row, geometry, "a" * 64) is None
     monkeypatch.setattr(service, "_run_worker", lambda *a: pytest.fail("invalid cache launched worker"))
-    reply = client.post(base + "/analyze", headers=OWNER, json=PAYLOAD).json()
+    reply = service.analyze(settings, field_row, geometry, PAYLOAD)
     assert reply["status"] == "storage_unavailable"
     assert "preview_url" not in reply and "zonal_stats" not in reply
 
@@ -218,7 +245,8 @@ def test_polygon_index_support_can_be_smaller_than_clear_support(runtime, monkey
         ImageryStore(cache).put(result, bounds)
         return result
     monkeypatch.setattr(service, "_run_worker", worker)
-    response = client.post(f"/api/demo/fields/{field_id}/imagery/analyze", headers=OWNER, json=PAYLOAD).json()
+    job = _run_durable_job(client, field_id)
+    response = job["result"]
     assert response["status"] == ("empty_valid_area" if empty else "available")
     assert response["zonal_stats"]["NDMI"]["mean"] is None
     assessment = response["support_assessment"]
@@ -230,7 +258,7 @@ def test_polygon_index_support_can_be_smaller_than_clear_support(runtime, monkey
     assert assessment["minimum_valid_fraction"] is None
     assert assessment["representativeness"] == "not_assessed"
     assert assessment["field_action_authority"] == "not_authorized"
-    assert client.get(response["preview_url"], headers=OWNER).status_code == 200
+    assert client.get(f"/api/imagery-jobs/{job['id']}/preview.png", headers=OWNER).status_code == 200
 
 
 def test_sparse_support_is_reported_without_quality_promotion_and_old_cache_is_unchanged(runtime, monkeypatch):
@@ -252,8 +280,7 @@ def test_sparse_support_is_reported_without_quality_promotion_and_old_cache_is_u
         captured.update(path=receipt_path, original=receipt_path.read_bytes())
         return result
     monkeypatch.setattr(service, "_run_worker", sparse_worker)
-    path = f"/api/demo/fields/{field_id}/imagery/analyze"
-    fresh = client.post(path, headers=OWNER, json=PAYLOAD).json()
+    fresh = _run_durable_job(client, field_id)["result"]
     assert fresh["status"] == "available"
     assessment = fresh["support_assessment"]
     assert assessment["qa_clear_fraction"] == pytest.approx(.01725)
@@ -263,7 +290,7 @@ def test_sparse_support_is_reported_without_quality_promotion_and_old_cache_is_u
     assert assessment["evidence_role"] == "interpretation"
     assert any("scene-wide" in limitation for limitation in assessment["limitations"])
     monkeypatch.setattr(service, "_run_worker", lambda *args: pytest.fail("old cache launched worker"))
-    cached = client.post(path, headers=OWNER, json=PAYLOAD).json()
+    cached = _run_durable_job(client, field_id)["result"]
     assert cached["cache_hit"] is True
     assert cached["chip_hash"] == fresh["chip_hash"]
     assert cached["support_assessment"] == assessment
@@ -283,7 +310,7 @@ def test_water_flag_does_not_include_nodata(tmp_path):
 def test_runtime_readiness_does_not_treat_configuration_as_dependency_health(runtime, monkeypatch):
     client, field_id, settings = runtime
     monkeypatch.setattr(service, "_worker_health", lambda *args: {"status": "unavailable", "message": "Synthetic missing raster dependency"})
-    result = client.get(f"/api/demo/fields/{field_id}/imagery/analytics", headers=OWNER).json()
+    result = client.get(f"/api/fields/{field_id}/imagery/analytics", headers=OWNER).json()
     assert result["configured"] is True
     assert result["status"] == "worker_unavailable"
     assert result["pixel_access"] == "not_live_verified"
@@ -365,9 +392,9 @@ def test_mounted_app_uses_python_worker_for_health_and_overlay(tmp_path, monkeyp
     monkeypatch.setattr(service, "_run_worker", _worker)
     try:
         with TestClient(create_app(settings)) as client:
-            field_id = client.post("/api/demo/fields", headers=OWNER,
+            field_id = client.post("/api/fields", headers=OWNER,
                 json={"name": "Python worker fixture", "field": {}, "geometry": GEOMETRY}).json()["field"]["field_context_id"]
-            ready = client.get(f"/api/demo/fields/{field_id}/imagery/analytics", headers=OWNER).json()
+            ready = client.get(f"/api/fields/{field_id}/imagery/analytics", headers=OWNER).json()
             assert ready["status"] == "ready"
             assert all(provider["analysis"] for provider in ready["providers"])
             job = client.post(f"/api/fields/{field_id}/imagery-jobs", headers=OWNER,

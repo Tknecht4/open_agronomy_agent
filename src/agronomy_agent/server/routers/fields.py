@@ -1,4 +1,4 @@
-"""Canonical /api/fields/* routes (with /api/demo/fields/* compatibility aliases) and turn field authorization."""
+"""Canonical /api/fields/* routes and turn field authorization."""
 
 from __future__ import annotations
 
@@ -9,10 +9,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 
-from agronomy_agent.field_events import FieldEventOperationConflict, FieldEventSyncError
 from agronomy_agent.server.deps import AppContext, answer_time_knowledge_coverage, hash_payload
 from agronomy_agent.server.routers.geo import present_geo_label, present_geo_priors
-from agronomy_agent.server.schemas import FieldEventCreate, FieldEventSyncRequest
 from agronomy_agent.server.services.boundary_import_lineage import (
     BOUNDARY_IMPORT_UNSET,
     normalize_boundary_import,
@@ -28,8 +26,6 @@ from agronomy_agent.server.services.geospatial_service import (
     official_layer_status,
     validate_geojson_geometry,
 )
-
-FIELD_EVENT_OPERATION_PROTOCOL = "open_agronomy_agent.field_event_operation.v2"
 
 
 def field_metadata(record: dict[str, Any]) -> dict[str, Any]:
@@ -332,11 +328,24 @@ def build_field_write_payload(
         fallback="Map and public-source context are decision-support priors, not field truth.",
         max_length=500,
     )
+    explicit_country = _country_for_jurisdiction(jurisdiction)
+    country_scope = explicit_country
+    if country_scope is None and not jurisdiction and geometry.get("kind") != "none":
+        from agronomy_agent.server.services.field_location import routing_location
+
+        mapped_country, _ = routing_location(
+            {
+                "country": None,
+                "province_state": None,
+                "metadata": {"open_agronomy_agent": {"geometry": geometry}},
+            }
+        )
+        country_scope = mapped_country
     geo_priors, geo_context_lineage = governed_geo_priors(
         ctx,
         geometry,
         payload.get("geoPriors"),
-        country_scope=_country_for_jurisdiction(jurisdiction) or "unknown",
+        country_scope=country_scope or "unknown",
     )
     raw_boundary_import = payload.get(
         "boundaryImport",
@@ -770,77 +779,7 @@ def authorize_turn_field_context(
     return outer
 
 
-def _field_event_sync_http_error(exc: FieldEventSyncError) -> HTTPException:
-    conflict_codes = {
-        "divergent_head",
-        "partial_overlap",
-        "event_id_collision",
-        "local_chain_invalid",
-        "unknown_base_head",
-    }
-    return HTTPException(
-        status_code=409 if exc.code in conflict_codes else 422,
-        detail={
-            "code": exc.code,
-            "message": str(exc),
-            **exc.context,
-            "boundary": (
-                "Field-history synchronization is fast-forward only. Divergent histories are preserved "
-                "for human reconciliation and are never silently merged."
-            ),
-        },
-    )
-
-
-def _plan_quebec_lidar_pack_for_web(field_geometry: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    from agronomy_agent.offline_context_packs import (
-        plan_quebec_lidar_field_pack,
-        public_quebec_lidar_pack_receipt,
-    )
-
-    plan = plan_quebec_lidar_field_pack(field_geometry=field_geometry)
-    return plan, public_quebec_lidar_pack_receipt(plan)
-
-
 def register_field_routes(app: FastAPI, ctx: AppContext) -> None:
-    def field_event_operation_scope(user: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "protocol": FIELD_EVENT_OPERATION_PROTOCOL,
-            "actor_user_id": user["id"],
-            "workspace_id": record["workspace_id"],
-            "field_context_id": record["id"],
-        }
-
-    def check_field_event_operation_scope(
-        payload: FieldEventCreate, user: dict[str, Any], record: dict[str, Any]
-    ) -> None:
-        if payload.client_operation_id and getattr(ctx.store, "backend", "sqlite") != "sqlite":
-            raise HTTPException(status_code=501, detail={"code": "field_event_idempotency_unavailable"})
-        expected = (payload.expected_actor_user_id, payload.expected_workspace_id, payload.expected_operation_protocol)
-        if not any(value is not None for value in expected):
-            return
-        if not payload.client_operation_id or not all(value is not None for value in expected):
-            raise HTTPException(status_code=409, detail={"code": "field_event_scope_required"})
-        if str(payload.expected_actor_user_id) != user["id"]:
-            raise HTTPException(status_code=409, detail={"code": "field_event_actor_changed"})
-        if str(payload.expected_workspace_id) != record["workspace_id"]:
-            raise HTTPException(status_code=409, detail={"code": "field_event_workspace_changed"})
-        if payload.expected_operation_protocol != FIELD_EVENT_OPERATION_PROTOCOL:
-            raise HTTPException(status_code=409, detail={"code": "field_event_protocol_changed"})
-
-    def field_event_operation_receipt(
-        payload: FieldEventCreate, user: dict[str, Any], record: dict[str, Any], event: dict[str, Any]
-    ) -> dict[str, Any]:
-        if not payload.client_operation_id:
-            return {}
-        return {
-            "operation": {
-                **field_event_operation_scope(user, record),
-                "operation_id": str(payload.client_operation_id),
-                "event_id": event["id"],
-            }
-        }
-
     async def list_fields(request: Request) -> dict[str, Any]:
         user = ctx.resolve_user(request)
         workspace = ctx.local_workspace(user)
@@ -949,115 +888,6 @@ def register_field_routes(app: FastAPI, ctx: AppContext) -> None:
             "field": format_field_record(deleted or record),
         }
 
-    async def plan_quebec_lidar_pack(field_context_id: str, request: Request) -> dict[str, Any]:
-        record, _ = ctx.authorize_field(request, field_context_id, False)
-        field_record = format_field_record(record)
-        jurisdiction = str(field_record.get("jurisdiction") or "").strip().lower()
-        if jurisdiction not in {"quebec", "québec", "qc"}:
-            raise HTTPException(status_code=422, detail="Quebec LiDAR context packs require a saved Quebec field")
-        try:
-            geometry = geometry_to_geojson(field_record["geometry"])
-            plan, receipt = _plan_quebec_lidar_pack_for_web(geometry)
-        except ValueError as exc:
-            message = str(exc)
-            if any(marker in message.lower() for marker in ("is missing", "byte count mismatch", "sha256 mismatch")):
-                raise HTTPException(
-                    status_code=503,
-                    detail={
-                        "status": "source_index_not_prepared",
-                        "message": (
-                            "The verified Quebec LiDAR index is unavailable or changed. "
-                            "An operator must run the fetch-index command while connected."
-                        ),
-                        "network_request_attempted": False,
-                    },
-                ) from exc
-            raise HTTPException(status_code=422, detail=message) from exc
-        return {
-            "schema_version": "open_agronomy_agent.demo_quebec_lidar_pack_plan.v1",
-            "status": receipt["status"],
-            "field_context_id": field_context_id,
-            "plan_sha256": plan["plan_sha256"],
-            "receipt": receipt,
-            "preparation": {
-                "planning_network_request_attempted": False,
-                "private_plan_retained_by_server": False,
-                "automatic_download_started": False,
-                "download_requires_explicit_operator_network_permission": True,
-                "operator_workflow": "docs/public/operations/quebec-terrain.md",
-            },
-            "boundary": (
-                "This local check reports source availability only. It does not download "
-                "tiles, establish current field conditions, or create recommendation-grade evidence."
-            ),
-        }
-
-    async def list_field_events(field_context_id: str, request: Request) -> dict[str, Any]:
-        ctx.authorize_field(request, field_context_id, False)
-        events = ctx.store.list_phase4_field_events(field_context_id)
-        return {
-            "schema_version": "open_agronomy_agent.demo_field_events.v1",
-            "field_context_id": field_context_id,
-            "event_count": len(events),
-            "events": events,
-            "chain": ctx.store.verify_phase4_field_event_chain(field_context_id),
-            "boundary": "Field records are append-only. A correction points to an earlier record without erasing it.",
-        }
-
-    async def get_field_event_operation_scope(field_context_id: str, request: Request) -> dict[str, Any]:
-        record, user = ctx.authorize_field(request, field_context_id, True)
-        if getattr(ctx.store, "backend", "sqlite") != "sqlite":
-            raise HTTPException(status_code=501, detail={"code": "field_event_idempotency_unavailable"})
-        return field_event_operation_scope(user, record)
-
-    async def append_field_event(field_context_id: str, payload: FieldEventCreate, request: Request) -> dict[str, Any]:
-        record, user = ctx.authorize_field(request, field_context_id, True)
-        check_field_event_operation_scope(payload, user, record)
-        try:
-            event = ctx.store.append_phase4_field_event(
-                field_context=record,
-                recorded_by_user_id=user["id"],
-                payload=payload.model_dump(mode="json", exclude_none=True),
-            )
-        except FieldEventOperationConflict as exc:
-            raise HTTPException(status_code=409, detail={"code": "field_event_operation_conflict", "message": str(exc)}) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {
-            "schema_version": "open_agronomy_agent.demo_field_event_appended.v1",
-            **field_event_operation_receipt(payload, user, record, event),
-            "event": event,
-            "chain": ctx.store.verify_phase4_field_event_chain(field_context_id),
-        }
-
-    async def export_field_event_sync(
-        field_context_id: str,
-        request: Request,
-        after_sha256: str | None = None,
-    ) -> dict[str, Any]:
-        ctx.authorize_field(request, field_context_id, False)
-        try:
-            return ctx.store.export_phase4_field_event_sync(field_context_id, after_sha256=after_sha256)
-        except FieldEventSyncError as exc:
-            raise _field_event_sync_http_error(exc) from exc
-
-    async def import_field_event_sync(
-        field_context_id: str,
-        payload: FieldEventSyncRequest,
-        request: Request,
-    ) -> dict[str, Any]:
-        record, user = ctx.authorize_field(request, field_context_id, True)
-        try:
-            return ctx.store.import_phase4_field_event_sync(
-                field_context=record,
-                syncing_user_id=user["id"],
-                source_device_id=payload.source_device_id,
-                base_head_sha256=payload.base_head_sha256,
-                events=[event.model_dump(mode="json", exclude_none=False) for event in payload.events],
-            )
-        except FieldEventSyncError as exc:
-            raise _field_event_sync_http_error(exc) from exc
-
     async def field_history(field_context_id: str, request: Request) -> dict[str, Any]:
         record, user = ctx.authorize_field(request, field_context_id, False)
         history: list[dict[str, Any]] = []
@@ -1149,17 +979,9 @@ def register_field_routes(app: FastAPI, ctx: AppContext) -> None:
             ),
         }
 
-    # Register canonical /api/fields/* endpoints AND thin /api/demo/fields/* compatibility aliases.
-    for prefix in ("/api/fields", "/api/demo/fields"):
-        app.add_api_route(prefix, list_fields, methods=["GET"])
-        app.add_api_route(prefix, create_field, methods=["POST"], status_code=201)
-        app.add_api_route(f"{prefix}/{{field_context_id}}", get_field, methods=["GET"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}", update_field, methods=["PATCH"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}", delete_field, methods=["DELETE"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/context-packs/quebec-lidar/plan", plan_quebec_lidar_pack, methods=["POST"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/events", list_field_events, methods=["GET"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/events/operation-scope", get_field_event_operation_scope, methods=["GET"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/events", append_field_event, methods=["POST"], status_code=201)
-        app.add_api_route(f"{prefix}/{{field_context_id}}/events/sync", export_field_event_sync, methods=["GET"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/events/sync", import_field_event_sync, methods=["POST"])
-        app.add_api_route(f"{prefix}/{{field_context_id}}/history", field_history, methods=["GET"])
+    app.add_api_route("/api/fields", list_fields, methods=["GET"])
+    app.add_api_route("/api/fields", create_field, methods=["POST"], status_code=201)
+    app.add_api_route("/api/fields/{field_context_id}", get_field, methods=["GET"])
+    app.add_api_route("/api/fields/{field_context_id}", update_field, methods=["PATCH"])
+    app.add_api_route("/api/fields/{field_context_id}", delete_field, methods=["DELETE"])
+    app.add_api_route("/api/fields/{field_context_id}/history", field_history, methods=["GET"])

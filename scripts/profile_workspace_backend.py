@@ -227,7 +227,7 @@ def main() -> int:
             ("health", "GET", "/api/health"),
             ("configs", "GET", "/api/configs"),
             ("geo_layers", "GET", "/api/geo/layers"),
-            ("fields_list", "GET", "/api/demo/fields"),
+            ("fields_list", "GET", "/api/fields"),
             ("sessions_list", "GET", "/api/sessions"),
         ):
             call = lambda method=method, url=url: expect_json(client, method, url, headers=OWNER)
@@ -240,7 +240,7 @@ def main() -> int:
             lambda: expect_json(
                 client,
                 "POST",
-                "/api/demo/fields",
+                "/api/fields",
                 headers=OWNER,
                 json={
                     "name": "Synthetic North Quarter",
@@ -263,7 +263,7 @@ def main() -> int:
                     turns=args.turns_per_session,
                 ),
             )
-            history_url = f"/api/demo/fields/{field_id}/history"
+            history_url = f"/api/fields/{field_id}/history"
             history_call = lambda: expect_json(client, "GET", history_url, headers=OWNER)
             full_turn_loads = 0
             original_get_turn = store.get_turn

@@ -462,7 +462,7 @@ def _runtime_tool_payload(tool: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "cache_dir": configured}
 
 
-def public_adapter_readiness() -> dict[str, Any]:
+def public_adapter_readiness(*, network_mode: str | None = None) -> dict[str, Any]:
     smoke_checks = [_public_adapter_smoke_check(spec) for spec in PUBLIC_ADAPTER_SMOKE_SPECS]
     adapters = [_public_adapter_readiness_item(spec, smoke_checks=smoke_checks) for spec in PUBLIC_ADAPTER_SPECS]
     status_counts: dict[str, int] = {}
@@ -476,6 +476,7 @@ def public_adapter_readiness() -> dict[str, Any]:
     return {
         "schema_version": PUBLIC_ADAPTER_READINESS_SCHEMA_VERSION,
         "generated_at": dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat(),
+        "network_mode": network_mode or "offline",
         "summary": {
             "adapter_count": len(adapters),
             "ready_count": status_counts.get("ready", 0),
