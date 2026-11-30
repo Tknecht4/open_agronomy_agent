@@ -1265,8 +1265,8 @@ describe('Open Agronomy map upload workflow', () => {
     }
     const modelConfig = {
       ...bootConfig,
-      models: ['mlx-community/gemma-4-e2b-it-4bit'],
-      model_profiles: [{ id: 'mlx-community/gemma-4-e2b-it-4bit', label: 'Gemma', role: 'answer', max_tokens: 640, local_ready: true }],
+      models: ['gemma-4-e2b-it'],
+      model_profiles: [{ id: 'gemma-4-e2b-it', label: 'Gemma', role: 'answer', max_tokens: 640, local_ready: true }],
     }
     let serverAvailable = false
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -2952,8 +2952,8 @@ describe('Round 4 Questions UX fixes (map subtitle, 6-doc display, guard parity,
   it('defaults max_tokens to 640 when a model profile omits max_tokens', async () => {
     const profileWithoutMaxTokens = {
       ...bootConfig,
-      models: ['mlx-community/gemma-4-e2b-it-4bit'],
-      model_profiles: [{ id: 'mlx-community/gemma-4-e2b-it-4bit', label: 'Gemma', role: 'answer', local_ready: true }],
+      models: ['gemma-4-e2b-it'],
+      model_profiles: [{ id: 'gemma-4-e2b-it', label: 'Gemma', role: 'answer', local_ready: true }],
     }
     const base = installFetchMock()
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2974,5 +2974,136 @@ describe('Round 4 Questions UX fixes (map subtitle, 6-doc display, guard parity,
       const payload = JSON.parse(String(readinessCall?.[1]?.body))
       expect(payload.turn.max_tokens).toBe(640)
     })
+  })
+
+  it('accumulates live generation.token chunks before answer.completed and renders once on completion', async () => {
+    const session = {
+      session_id: 'session-live-stream',
+      turns_included: true,
+      context: { field_conversation_key: 'general' },
+      turns: [],
+    }
+    const baseFetch = installFetchMock(emptyDemoFields, uploadPayload, [session])
+    const baseImplementation = baseFetch.getMockImplementation()!
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value } })
+    const encode = (event: string, payload: unknown) =>
+      new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
+    baseFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/sessions/session-live-stream/turns/stream' && init?.method === 'POST') {
+        return { ok: true, status: 200, body: stream, text: async () => '' } as Response
+      }
+      return baseImplementation(input, init)
+    })
+
+    render(<OpenAgronomyApp />)
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Explain soil pH.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await waitFor(() =>
+      expect(baseFetch.mock.calls.some(([url]) => String(url) === '/api/sessions/session-live-stream/turns/stream')).toBe(true),
+    )
+
+    await act(async () => {
+      controller.enqueue(encode('progress.step', {
+        label: 'Generating answer locally (1 tokens · 42.0 tok/s)',
+        progress: 78,
+        elapsed_ms: 250,
+        stage_id: 'model.decode_stream',
+        tokens_generated: 1,
+        tokens_per_second: 42.0,
+      }))
+      controller.enqueue(encode('generation.token', { token: 'Soil pH measures ' }))
+    })
+    expect(screen.getByText('Soil pH measures')).toBeInTheDocument()
+
+    await act(async () => {
+      controller.enqueue(encode('generation.token', { token: 'soil acidity and alkalinity.' }))
+    })
+    expect(screen.getByText('Soil pH measures soil acidity and alkalinity.')).toBeInTheDocument()
+
+    const requestBody = JSON.parse(String(baseFetch.mock.calls.find(([url]) =>
+      String(url) === '/api/sessions/session-live-stream/turns/stream')?.[1]?.body || '{}'))
+    const completedTurn = {
+      turn_id: 'turn-live-exact',
+      session_id: 'session-live-stream',
+      user_message: 'Explain soil pH.',
+      answer: 'Soil pH measures soil acidity and alkalinity.',
+      metadata: { client_operation_id: requestBody.client_operation_id },
+      trace: { retrieved_docs: [], graph_hits: [], tool_invocations: [] },
+    }
+    await act(async () => {
+      controller.enqueue(encode('answer.completed', { turn_id: completedTurn.turn_id, turn: completedTurn }))
+      controller.close()
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
+    expect(screen.getAllByText('Soil pH measures soil acidity and alkalinity.')).toHaveLength(1)
+  })
+
+  it('replaces streamed draft text with authoritative verified text on answer.replaced and answer.completed', async () => {
+    const session = {
+      session_id: 'session-live-replace',
+      turns_included: true,
+      context: { field_conversation_key: 'general' },
+      turns: [],
+    }
+    const baseFetch = installFetchMock(emptyDemoFields, uploadPayload, [session])
+    const baseImplementation = baseFetch.getMockImplementation()!
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value } })
+    const encode = (event: string, payload: unknown) =>
+      new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
+    baseFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/sessions/session-live-replace/turns/stream' && init?.method === 'POST') {
+        return { ok: true, status: 200, body: stream, text: async () => '' } as Response
+      }
+      return baseImplementation(input, init)
+    })
+
+    render(<OpenAgronomyApp />)
+    expect(await screen.findByText('Connected')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Explain crop rotation.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await waitFor(() =>
+      expect(baseFetch.mock.calls.some(([url]) => String(url) === '/api/sessions/session-live-replace/turns/stream')).toBe(true),
+    )
+
+    await act(async () => {
+      controller.enqueue(encode('generation.token', { token: 'Unverified draft text ' }))
+      controller.enqueue(encode('generation.token', { token: 'with extra claims.' }))
+    })
+    expect(screen.getByText('Unverified draft text with extra claims.')).toBeInTheDocument()
+
+    await act(async () => {
+      controller.enqueue(encode('answer.replaced', {
+        answer: 'Verified crop rotation guidance.',
+        turn_id: 'turn-live-replaced',
+      }))
+    })
+    expect(screen.queryByText(/Unverified draft text/)).not.toBeInTheDocument()
+    expect(screen.getByText('Verified crop rotation guidance.')).toBeInTheDocument()
+
+    const requestBody = JSON.parse(String(baseFetch.mock.calls.find(([url]) =>
+      String(url) === '/api/sessions/session-live-replace/turns/stream')?.[1]?.body || '{}'))
+    const completedTurn = {
+      turn_id: 'turn-live-replaced',
+      session_id: 'session-live-replace',
+      user_message: 'Explain crop rotation.',
+      answer: 'Authoritative final verified crop rotation guidance.',
+      metadata: { client_operation_id: requestBody.client_operation_id },
+      trace: { retrieved_docs: [], graph_hits: [], tool_invocations: [] },
+    }
+    await act(async () => {
+      controller.enqueue(encode('answer.completed', { turn_id: completedTurn.turn_id, turn: completedTurn }))
+      controller.close()
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument())
+    expect(screen.queryByText(/Unverified draft text/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Verified crop rotation guidance.')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Authoritative final verified crop rotation guidance.')).toHaveLength(1)
   })
 })

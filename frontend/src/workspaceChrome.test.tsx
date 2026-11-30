@@ -65,7 +65,7 @@ describe('workspace model settings', () => {
   })
 
   it('downloads a missing profile and enables selecting it after verification', async () => {
-    const e4b = { id: 'mlx-community/gemma-4-e4b-it-4bit', label: 'Gemma 4 E4B', role: 'optional',
+    const e4b = { id: 'gemma-4-e4b-it', label: 'Gemma 4 E4B', role: 'optional',
       max_tokens: 640, local_ready: false, download_allowed: true, download_bytes: 5_179_241_512 }
     let installed = false
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async path => {
