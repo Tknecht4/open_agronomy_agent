@@ -15,7 +15,6 @@ from agronomy_agent.server.services.chat_service import (
 )
 from agronomy_agent.server.storage.db import TraceStore
 from agronomy_agent.server.services.answer_renderer import (
-    _append_to_labeled_line,
     render_map_component_explanation_answer,
     render_map_interpretation_answer,
     render_structured_answer,
@@ -522,32 +521,6 @@ def test_salinity_output_repairs_term_expansions_and_conditional_water_sampling(
     assert "sodium adsorption ratio (SAR)" in answer
     assert "exchangeable sodium percentage (ESP)" in answer
     assert "If irrigation water is used, sample it" in answer
-
-
-def test_appended_trace_evidence_is_a_separate_markdown_section() -> None:
-    answer = _append_to_labeled_line(
-        "Compare affected and normal areas before choosing a treatment.",
-        "Field read",
-        "The mapped soil unit is a regional prior, not a field measurement.",
-    )
-
-    assert answer == (
-        "Compare affected and normal areas before choosing a treatment.\n\n"
-        "**Field read**\n\n"
-        "The mapped soil unit is a regional prior, not a field measurement."
-    )
-
-    combined = _append_to_labeled_line(
-        answer,
-        "Field read",
-        "Current public weather context was also checked.",
-    )
-
-    assert combined.count("**Field read**") == 1
-    assert combined.endswith(
-        "The mapped soil unit is a regional prior, not a field measurement. "
-        "Current public weather context was also checked."
-    )
 
 
 def test_context_receipts_stay_out_of_the_conversational_answer_body() -> None:

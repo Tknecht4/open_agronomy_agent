@@ -553,13 +553,63 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
 
             loop = asyncio.get_running_loop()
             progress_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            started = time.perf_counter()
 
             def on_span(span: Any) -> None:
                 if span.stage not in STREAM_PROGRESS_STAGE_COPY:
                     return
                 loop.call_soon_threadsafe(progress_queue.put_nowait, span.as_record())
 
+            last_token_emit_count = 0
+            last_token_emit_at = 0.0
+            decode_started_at: float | None = None
+
+            def on_token_progress(token_event: dict[str, Any]) -> None:
+                nonlocal last_token_emit_count, last_token_emit_at, decode_started_at
+                tokens = int(token_event.get("generation_tokens") or 0)
+                if tokens <= 0:
+                    return
+                now = time.perf_counter()
+                if decode_started_at is None:
+                    decode_started_at = now
+                if (
+                    last_token_emit_count > 0
+                    and (tokens - last_token_emit_count) < 15
+                    and (now - last_token_emit_at) < 0.5
+                ):
+                    return
+                last_token_emit_count = tokens
+                last_token_emit_at = now
+                raw_tps = token_event.get("generation_tps")
+                tps: float | None = None
+                if isinstance(raw_tps, (int, float)) and raw_tps > 0:
+                    tps = float(raw_tps)
+                elif tokens > 1 and (now - decode_started_at) > 0:
+                    tps = tokens / (now - decode_started_at)
+                if tps is not None and tps > 0:
+                    label = f"Generating answer locally ({tokens} tokens · {tps:.1f} tok/s)"
+                else:
+                    label = f"Generating answer locally ({tokens} tokens)"
+                payload_event: dict[str, Any] = {
+                    "_live_progress": True,
+                    "label": label,
+                    "detail": "Generating draft tokens on the local model before safety verification.",
+                    "progress": min(86, 78 + min(8, tokens // 30)),
+                    "elapsed_ms": int((now - started) * 1000),
+                    "stage_id": "model.decode_stream",
+                    "stage_status": "running",
+                    "category": "model",
+                    "tokens_generated": tokens,
+                    "generation_tokens": tokens,
+                }
+                if tps is not None and tps > 0:
+                    rounded_tps = round(tps, 1)
+                    payload_event["tokens_per_second"] = rounded_tps
+                    payload_event["generation_tps"] = rounded_tps
+                loop.call_soon_threadsafe(progress_queue.put_nowait, payload_event)
+
             profiler = TraceProfiler(on_span=on_span)
+            profiler.on_token_progress = on_token_progress  # type: ignore[attr-defined]
             emitted_stages: set[str] = set()
             yield sse(
                 "progress.step",
@@ -574,7 +624,6 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                 },
             )
 
-            started = time.perf_counter()
             task = asyncio.create_task(
                 asyncio.to_thread(
                     run_turn_with_persisted_context,
@@ -599,12 +648,16 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
             heartbeat_count = 0
             while not task.done():
                 try:
-                    span_record = await asyncio.wait_for(progress_queue.get(), timeout=0.8)
-                    progress_event = _stream_progress_event_from_span(
-                        span_record, started=started, emitted_stages=emitted_stages
-                    )
-                    if progress_event:
-                        yield sse("progress.step", progress_event)
+                    queued_item = await asyncio.wait_for(progress_queue.get(), timeout=0.8)
+                    if queued_item.get("_live_progress"):
+                        live_event = {k: v for k, v in queued_item.items() if k != "_live_progress"}
+                        yield sse("progress.step", live_event)
+                    else:
+                        progress_event = _stream_progress_event_from_span(
+                            queued_item, started=started, emitted_stages=emitted_stages
+                        )
+                        if progress_event:
+                            yield sse("progress.step", progress_event)
                 except TimeoutError:
                     elapsed = time.perf_counter() - started
                     heartbeat_count += 1
@@ -692,12 +745,18 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
             answer = str(turn.get("answer") or "")
             turn["knowledge_coverage"] = answer_time_knowledge_coverage(turn.get("trace"))
 
+            await asyncio.sleep(0)
             while not progress_queue.empty():
-                progress_event = _stream_progress_event_from_span(
-                    progress_queue.get_nowait(), started=started, emitted_stages=emitted_stages
-                )
-                if progress_event:
-                    yield sse("progress.step", progress_event)
+                queued_item = progress_queue.get_nowait()
+                if queued_item.get("_live_progress"):
+                    live_event = {k: v for k, v in queued_item.items() if k != "_live_progress"}
+                    yield sse("progress.step", live_event)
+                else:
+                    progress_event = _stream_progress_event_from_span(
+                        queued_item, started=started, emitted_stages=emitted_stages
+                    )
+                    if progress_event:
+                        yield sse("progress.step", progress_event)
 
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             yield sse(
@@ -714,7 +773,6 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
             )
             for chunk in _chunk_text_for_stream(answer, chunk_size=64):
                 yield sse("generation.token", {"token": chunk, "turn_id": turn_id, "elapsed_ms": elapsed_ms})
-                await asyncio.sleep(0.01)
             yield sse(
                 "progress.step",
                 {
