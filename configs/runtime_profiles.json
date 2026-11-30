@@ -9,17 +9,17 @@
   "active_rag_profiles": [
     {
       "path": "configs/rag.yaml",
-      "sha256": "9b16e2659ecf95774a2f05ed85a425930d00a16d6a5aad3b32b29d3627fcfe53",
+      "sha256": "0f0a4573fcda77db9bbe969fd06d9e3824aec0a2ac60352d3a0163e6bb06b4fb",
       "status": "active",
       "runtime_corpus_audit_required": true,
       "runtime_policy": {
         "path": "data/manifests/runtime_corpus_policy.json",
-        "sha256": "13f7c7e73f82b3c49fb1b6b554a1cfb50b71b4c95b60a0ab41744ba233425e24"
+        "sha256": "d56b4d6cb96dc16daa96c618dd3419bc1ad078c0d888816349d3208f9a2614c2"
       },
       "knowledge_release": {
         "store_id": "offline-agronomy",
         "manifest_path": "data/derived/rag/offline_agronomy/active/store_manifest.json",
-        "manifest_sha256": "3b8014c32578f6a18f19adfe1fa2f53c0fbdd2f5bc3aff5373d61ab33887f76a"
+        "manifest_sha256": "d33c023ae2c12ffd086eb5701a918ff466162e6bba2db0c2617a039c1a7885ac"
       }
     }
   ],

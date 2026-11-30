@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/insects/pubs/flea-beetles-factsheet.pdf",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/insects/pubs/flea-beetles-factsheet.pdf",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 529516,
+  "raw_path": "data/raw/canada_agronomy/mb_flea_beetles_canola_mustard/source.pdf",
+  "raw_sha256": "ff9e69753bd6c74642d56b35ca05189f055f52bf5b14f021ba2d480fc128c265",
+  "source_id": "mb_flea_beetles_canola_mustard"
+}

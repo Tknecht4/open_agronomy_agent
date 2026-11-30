@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/soil-fertility/pubs/phosphorus-fertilization-strategies-for-manitoba.pdf",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/soil-fertility/pubs/phosphorus-fertilization-strategies-for-manitoba.pdf",
+  "fetched_at": "2026-11-30T03:51:55+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 175809,
+  "raw_path": "data/raw/canada_agronomy/mb_phosphorus_fertilization_strategies/source.pdf",
+  "raw_sha256": "f15723fde66fb8c844d33da12ccc8e1abacdb19ee4334bc5ae3c0584d8f053e6",
+  "source_id": "mb_phosphorus_fertilization_strategies"
+}

@@ -1,37 +1,56 @@
 #!/usr/bin/env python3
-"""Build the source-exact, stable-path offline corpus used by development.
+"""Build the source-exact, rights-cleared, stable-path offline corpus.
 
-The builder intentionally does not copy legacy retrieval chunks into a new
-schema.  Canadian prose is re-extracted from the archived raw PDF page that
-was previously admitted, Ontario data is reconstructed as table records from
-the raw workbook, and project/ontology records retain an exact hash of their
-checked-in source artifact.  Records that cannot be regenerated from an
-identified raw artifact are left out of the active product and remain
-historical evidence only.
+All Canadian official sources are governed by `data/manifests/canada_agronomy_sources.json`
+and must carry a commercially redistributable Canadian open government licence
+(`OGLA`, `OpenMB`, or `OGL-Canada`). Raw downloaded PDF/HTML artifacts live in an
+external cache directory (never committed into git); only their SHA-256, URL,
+and licence provenance are recorded in `data/raw/canada_agronomy/<id>/*.lineage.json`
+and `source_receipt.json`.
+
+Key guarantees:
+- Per-chunk `retrieval_policy` classification via `chunk_risk()` (never source-level
+  contagion). Educational/scouting/fertility chunks land in `canadian_context-0001.jsonl`
+  (`context_only`); regulated pesticide rate / PHI / REI / numeric pest threshold chunks
+  land in `canadian_live-0001.jsonl` (`requires_live_authority`).
+- `knowledge_bucket` matches `router.py` (`farmer_knowledge` for applied guidance,
+  `regional_environment_context` for regional/soil-survey specs).
+- Sentence/paragraph-aware chunking (~240 words, 35-word overlap, min 50 words),
+  drop-cap & line-wrap hyphen repair, repeated header/footer stripping, HTML main-content
+  extraction, and human-readable document + section titles.
+- Restores the 4 reviewed MB/AB scouting & rotation semantic-companion sources.
+- Excludes SoilWise ontology stubs (kept as governed KG in `graph_paths`) and mangled
+  Ontario XLSX `structured_table` dumps from the BM25 text index.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import re
 import shutil
 import sys
-import zipfile
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
-from xml.etree import ElementTree
 
-import fitz
+import pymupdf as fitz
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
+from agronomy_agent.canada_sources import (  # noqa: E402
+    load_canada_source_manifest,
+    source_allowed_for,
+    source_license_snapshot,
+)
 from agronomy_agent.corpus_release import (  # noqa: E402
     CORPUS_RELEASE_SCHEMA,
+    answer_evidence_disposition,
     canonical_json,
     normalized_text_sha256,
     quality_ledger_row,
@@ -39,14 +58,53 @@ from agronomy_agent.corpus_release import (  # noqa: E402
     shard_records,
     write_jsonl,
 )
+from agronomy_agent.query_context import (  # noqa: E402
+    extract_crop_entities,
+    extract_topic_entities,
+)
+from ingest_document_sources import (  # noqa: E402
+    _reflow_pdf_paragraphs,
+    chunk_risk,
+    chunk_text_with_spans,
+    clean_text,
+    download_source,
+    extract_html_sections,
+    extract_section_heading,
+    source_raw_path,
+    strip_repeated_headers_footers,
+)
 
 
 DEFAULT_OUTPUT = ROOT / "data" / "derived" / "rag" / "offline_agronomy" / "active"
+DEFAULT_MANIFEST = ROOT / "data" / "manifests" / "canada_agronomy_sources.json"
+DEFAULT_RAW_LINEAGE_DIR = ROOT / "data" / "raw" / "canada_agronomy"
+CURATED_INPUTS_DIR = ROOT / "data" / "derived" / "rag" / "curated_canada" / "inputs" / "2026-08-14"
 PROJECT_CONTEXT_SOURCE = Path("data/seed/agronomy_rag_corpus_v2.jsonl")
+PROJECT_DECISIVE_SOURCE = Path("data/seed/boundary_rag_corpus.jsonl")
 MAX_SHARD_BYTES = 16 * 1024 * 1024
-_PAGE = re.compile(r"\[page\s+(\d+)\]", re.IGNORECASE)
+EXCLUDED_TEXT_SOURCE_IDS = {
+    "on_field_crop_production_current",  # mangled XLSX structured_table rows
+}
+RESTORED_CURATED_COMPANION_IDS = (
+    "ab_tame_pasture_range_health_2017",
+    "mb_2023_crop_rotation_context",
+    "mb_2026_canola_insect_scouting",
+    "mb_2026_crop_disease_scouting",
+)
+_BOILERPLATE_HTML_SECTIONS = {
+    "additional information",
+    "references",
+    "for more information",
+    "contact us",
+    "related links",
+    "related resources",
+    "table of contents",
+}
 _SPACE = re.compile(r"\s+")
-_XML_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REFERENCES_PAGE_RE = re.compile(
+    r"^(?:references|bibliography|works cited|acknowledgements?|table of contents|list of (?:figures|tables)|contents)\b",
+    re.IGNORECASE,
+)
 
 
 def _sha256(path: Path) -> str:
@@ -61,293 +119,456 @@ def _normalize(value: str) -> str:
     return _SPACE.sub(" ", value).strip().casefold()
 
 
-def _portable_archive_path(path: Path, archive: Path) -> str:
-    return path.relative_to(archive).as_posix()
+def _utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def _legacy_canadian_rows() -> list[dict[str, Any]]:
-    paths = (
-        ROOT / "data/derived/rag/curated_canada/releases/2026-08-14/shards/context_only-canada-offline-master-0001.jsonl",
-        ROOT / "data/derived/rag/curated_canada/releases/2026-08-14/shards/requires_live_authority-canada-offline-master-0001.jsonl",
-    )
-    rows: list[dict[str, Any]] = []
-    for path in paths:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
-    return rows
+def _source_bucket_and_type(source: dict[str, Any]) -> tuple[str, str, list[str]]:
+    runtime_source_type = str(source.get("runtime_source_type") or "applied_guidance").strip()
+    raw_buckets = [str(b).strip().lower() for b in source.get("buckets") or [] if str(b).strip()]
+    if runtime_source_type == "regional_environment_profile":
+        knowledge_bucket = "regional_environment_context"
+        domains = sorted(set(["regional_environment_context", *raw_buckets]))
+    else:
+        runtime_source_type = "applied_guidance"
+        knowledge_bucket = "farmer_knowledge"
+        domains = sorted(set(["farmer_knowledge", *raw_buckets]))
+    return runtime_source_type, knowledge_bucket, domains
 
 
-def _raw_by_hash(archive: Path) -> dict[str, Path]:
-    result: dict[str, Path] = {}
-    for path in archive.glob("data/raw/**/*"):
-        if not path.is_file() or path.name.startswith("._"):
-            continue
-        # Only raw source types used by the present Canadian corpus need to
-        # be hashed.  This keeps the rebuild bounded while the separate intake
-        # receipt inventories every archive file.
-        if path.suffix.lower() not in {".pdf", ".xlsx"}:
-            continue
-        result.setdefault(_sha256(path), path)
-    return result
+def _write_lineage_sidecar(
+    source: dict[str, Any],
+    raw_path: Path,
+    *,
+    raw_sha: str,
+    lineage_root: Path,
+) -> Path:
+    ext = raw_path.suffix or (".pdf" if source.get("format") == "pdf" else ".html")
+    sidecar_dir = lineage_root / str(source["id"])
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    sidecar_path = sidecar_dir / f"source{ext}.lineage.json"
+    existing = json.loads(sidecar_path.read_text(encoding="utf-8")) if sidecar_path.is_file() else {}
+    fetched_at = existing.get("fetched_at") if existing.get("raw_sha256") == raw_sha else None
+    if not fetched_at:
+        fetched_at = dt.datetime.fromtimestamp(
+            raw_path.stat().st_mtime, tz=dt.timezone.utc
+        ).isoformat(timespec="seconds")
+    license_record = source.get("license") if isinstance(source.get("license"), dict) else {}
+    payload = {
+        "canonical_url": str(source.get("url") or ""),
+        "download_url": str(source.get("download_url") or source.get("url") or ""),
+        "fetched_at": fetched_at,
+        "license_identifier": str(license_record.get("identifier") or ""),
+        "license_status": str(license_record.get("status") or ""),
+        "raw_bytes": raw_path.stat().st_size,
+        "raw_path": f"data/raw/canada_agronomy/{source['id']}/source{ext}",
+        "raw_sha256": raw_sha,
+        "source_id": str(source["id"]),
+    }
+    sidecar_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return sidecar_path
 
 
-def _source_metadata(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        grouped[str(row.get("source_id") or "")].append(row)
-    metadata: dict[str, dict[str, Any]] = {}
-    for source_id, source_rows in grouped.items():
-        first = source_rows[0]
-        lineage = first.get("lineage") if isinstance(first.get("lineage"), dict) else {}
-        metadata[source_id] = {
-            "source_id": source_id,
-            "source": str(first.get("source") or lineage.get("canonical_url") or ""),
-            "download_url": str(first.get("download_url") or lineage.get("download_url") or first.get("source") or ""),
-            "publisher": str(first.get("publisher") or ""),
-            "source_type": str(first.get("source_type") or "extension_document"),
-            "jurisdiction": list(first.get("jurisdiction") or first.get("region") or []),
-            "license": str(first.get("license") or (first.get("license_snapshot") or {}).get("status") or ""),
-            "license_snapshot": first.get("license_snapshot") or lineage.get("license_snapshot") or {},
-            "raw_sha256": str(lineage.get("raw_sha256") or ""),
-            "requires_live_authority": any(
-                str(row.get("retrieval_policy") or "") == "requires_live_authority" for row in source_rows
-            ),
-            "tags": sorted({str(tag) for row in source_rows for tag in row.get("tags") or []}),
-            "buckets": sorted({str(tag) for row in source_rows for tag in row.get("buckets") or []}),
-            "legacy_rows": source_rows,
-        }
-    return metadata
+def _page_allowed(page_num: int, policy: dict[str, Any]) -> bool:
+    include_ranges = policy.get("include_page_ranges") or []
+    exclude_ranges = policy.get("exclude_page_ranges") or []
+    if include_ranges and not any(int(start) <= page_num <= int(end) for start, end in include_ranges):
+        return False
+    if exclude_ranges and any(int(start) <= page_num <= int(end) for start, end in exclude_ranges):
+        return False
+    return True
 
 
-def _page_candidates(rows: Iterable[dict[str, Any]], pages: list[str]) -> set[int]:
-    """Select only raw pages anchored by legacy admitted records.
-
-    A source page is selected when a 12-token normalized excerpt from a legacy
-    chunk occurs in its raw page text.  The resulting runtime text is the raw
-    page text itself; legacy chunks never become evidence records by copy.
-    """
-
-    selected: set[int] = set()
-    normalized_pages = [_normalize(value) for value in pages]
-    for row in rows:
-        words = _normalize(_PAGE.sub(" ", str(row.get("text") or ""))).split()
-        anchors = [" ".join(words[offset : offset + 12]) for offset in (0, len(words) // 3, (2 * len(words)) // 3)]
-        anchors = [anchor for anchor in anchors if len(anchor.split()) == 12]
-        page_numbers = [int(value) - 1 for value in _PAGE.findall(str(row.get("text") or ""))]
-        candidate_indexes = [index for index in page_numbers if 0 <= index < len(pages)] or list(range(len(pages)))
-        for index in candidate_indexes:
-            if any(anchor in normalized_pages[index] for anchor in anchors):
-                selected.add(index)
-    return selected
+def _format_title(doc_title: str, heading: str, *, page_num: int | None = None) -> str:
+    clean_doc = _SPACE.sub(" ", doc_title).strip()
+    clean_heading = _SPACE.sub(" ", heading).strip()
+    if clean_heading and clean_heading.casefold() in clean_doc.casefold():
+        clean_heading = ""
+    if clean_heading and clean_doc.casefold() in clean_heading.casefold():
+        clean_heading = ""
+    base = f"{clean_doc} — {clean_heading}" if clean_heading else clean_doc
+    if page_num is not None:
+        return f"{base} (p. {page_num})"
+    return base
 
 
-def _chunk_page_text(text: str, *, words_per_chunk: int = 200) -> list[tuple[int, int, str]]:
-    """Return exact contiguous character spans, respecting page text order."""
+def _extract_pdf_source_records(
+    source: dict[str, Any],
+    raw_path: Path,
+    *,
+    raw_sha: str,
+    lineage_rel: str,
+    max_words: int = 240,
+    overlap_words: int = 35,
+    min_words: int = 50,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    doc = fitz.open(str(raw_path))
+    raw_pages = [page.get_text("text") for page in doc]
+    doc.close()
+    stripped_pages = strip_repeated_headers_footers(raw_pages)
+    ingest_policy = source.get("ingest_policy") or {}
+    line_patterns = [re.compile(str(pat)) for pat in ingest_policy.get("exclude_line_patterns") or []]
+    runtime_source_type, knowledge_bucket, knowledge_domains = _source_bucket_and_type(source)
+    license_snapshot = source_license_snapshot(source)
+    license_status = str(license_snapshot.get("status") or "redistributable")
+    license_identifier = str(license_snapshot.get("identifier") or license_status)
+    jurisdictions = list(source.get("jurisdiction") or [])
+    base_tags = sorted(set(list(source.get("buckets") or []) + list(source.get("crops") or []) + jurisdictions))
+    doc_title = str(source.get("title") or source["id"]).strip()
+    source_url = str(source.get("url") or "")
+    download_url = str(source.get("download_url") or source_url)
 
-    matches = list(re.finditer(r"\S+", text))
-    result: list[tuple[int, int, str]] = []
-    for start_index in range(0, len(matches), words_per_chunk):
-        group = matches[start_index : start_index + words_per_chunk]
-        if not group:
-            continue
-        start, end = group[0].start(), group[-1].end()
-        value = text[start:end].strip()
-        if len(_normalize(value)) >= 24:
-            result.append((start, end, value))
-    return result
-
-
-def _canadian_pdf_records(archive: Path, metadata: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    raw_by_hash = _raw_by_hash(archive)
     records: list[dict[str, Any]] = []
-    sources: list[dict[str, Any]] = []
-    for source_id, item in sorted(metadata.items()):
-        raw_path = raw_by_hash.get(str(item["raw_sha256"]))
-        if raw_path is None or raw_path.suffix.lower() != ".pdf":
+    selected_pages: list[int] = []
+    running_heading = ""
+
+    for page_index, raw_page in enumerate(stripped_pages):
+        page_num = page_index + 1
+        if not _page_allowed(page_num, ingest_policy):
             continue
-        document = fitz.open(raw_path)
-        pages = [page.get_text("text") for page in document]
-        selected = _page_candidates(item["legacy_rows"], pages)
-        if not selected:
+        if line_patterns:
+            raw_page = "\n".join(
+                line for line in raw_page.splitlines() if not any(pat.search(line) for pat in line_patterns)
+            )
+        cleaned_page = clean_text(raw_page)
+        if len(cleaned_page.split()) < 25:
             continue
-        policy = "requires_live_authority" if item["requires_live_authority"] else "context_only"
-        sources.append(
-            {
-                "source_id": source_id,
-                "archive_relative_path": _portable_archive_path(raw_path, archive),
-                "raw_sha256": item["raw_sha256"],
-                "source_url": item["download_url"],
-                "selected_pages": [number + 1 for number in sorted(selected)],
-                "extraction_method": "pymupdf_page_text_v1",
-                "legacy_chunk_count": len(item["legacy_rows"]),
-            }
+        first_nonempty = next((ln.strip() for ln in cleaned_page.splitlines() if ln.strip()), "")
+        if _REFERENCES_PAGE_RE.match(first_nonempty):
+            continue
+        page_heading = extract_section_heading(cleaned_page, fallback=running_heading)
+        if page_heading:
+            running_heading = page_heading
+        reflowed = _reflow_pdf_paragraphs(cleaned_page)
+        page_sha = sha256_text(reflowed)
+        spans = chunk_text_with_spans(
+            reflowed,
+            max_words=max_words,
+            overlap_words=overlap_words,
+            min_words=min_words,
         )
-        for page_index in sorted(selected):
-            page_text = pages[page_index]
-            page_sha = sha256_text(page_text)
-            for chunk_index, (start, end, text) in enumerate(_chunk_page_text(page_text), start=1):
-                records.append(
-                    {
-                        "doc_id": f"{source_id}:page-{page_index + 1}:chunk-{chunk_index}",
-                        "title": f"{source_id} — page {page_index + 1}, excerpt {chunk_index}",
-                        "text": text,
-                        "source": item["source"],
-                        "source_id": source_id,
-                        "publisher": item["publisher"],
-                        "source_type": item["source_type"],
-                        "jurisdiction": item["jurisdiction"],
+        if not spans:
+            continue
+        selected_pages.append(page_num)
+        for chunk_index, (char_start, char_end, chunk_body) in enumerate(spans, start=1):
+            if answer_evidence_disposition(chunk_body) != "answer_evidence_candidate":
+                continue
+            chunk_heading = extract_section_heading(chunk_body, fallback=page_heading or running_heading)
+            title = _format_title(doc_title, chunk_heading, page_num=page_num)
+            risk_tags, raw_policy = chunk_risk(source, chunk_body)
+            policy = "requires_live_authority" if raw_policy == "requires_live_authority" else "context_only"
+            chunk_crops = list(extract_crop_entities(chunk_body))
+            chunk_topics = list(extract_topic_entities(chunk_body))
+            tags = sorted(set(base_tags + chunk_crops + chunk_topics))
+            records.append(
+                {
+                    "doc_id": f"{source['id']}:p{page_num}:c{chunk_index}",
+                    "title": title,
+                    "section": chunk_heading or doc_title,
+                    "text": chunk_body,
+                    "source": source_url,
+                    "source_id": str(source["id"]),
+                    "download_url": download_url,
+                    "publisher": str(source.get("publisher") or ""),
+                    "source_type": runtime_source_type,
+                    "document_type": str(source.get("runtime_document_type") or "extension_document"),
+                    "jurisdiction": jurisdictions,
+                    "language": list(source.get("language") or ["en-CA"]),
+                    "authority_tier": "Canadian_official_or_provincial_source",
+                    "rights_status": license_status,
+                    "license": license_identifier,
+                    "license_snapshot": license_snapshot,
+                    "content_risk_tags": risk_tags,
+                    "retrieval_policy": policy,
+                    "knowledge_bucket": knowledge_bucket,
+                    "knowledge_domains": knowledge_domains,
+                    "crops": list(source.get("crops") or []),
+                    "chunk_crops": chunk_crops,
+                    "chunk_topics": chunk_topics,
+                    "tags": tags,
+                    "raw_sha256": raw_sha,
+                    "chunk_sha256": sha256_text(chunk_body),
+                    "source_locator": {
+                        "precision": "page_char_span",
+                        "archive_relative_path": lineage_rel,
+                        "raw_sha256": raw_sha,
+                        "source_url": download_url,
+                        "extraction_method": "pymupdf_sentence_aware_v2",
+                        "page": page_num,
+                        "char_start": char_start,
+                        "char_end": char_end,
+                        "page_text_sha256": page_sha,
+                    },
+                    "quality": {
+                        "extraction_fidelity": "pymupdf_cleaned_sentence_aware_v2",
+                        "language": "English",
                         "authority_tier": "Canadian_official_or_provincial_source",
-                        "rights_status": item["license"],
-                        "license": item["license"],
-                        "license_snapshot": item["license_snapshot"],
-                        "retrieval_policy": policy,
-                        "knowledge_bucket": "canadian_official_guidance",
-                        "knowledge_domains": item["buckets"],
-                        "tags": item["tags"],
-                        "raw_sha256": item["raw_sha256"],
-                        "chunk_sha256": sha256_text(text),
-                        "source_locator": {
-                            "precision": "page_char_span",
-                            "archive_relative_path": _portable_archive_path(raw_path, archive),
-                            "raw_sha256": item["raw_sha256"],
-                            "source_url": item["download_url"],
-                            "extraction_method": "pymupdf_page_text_v1",
-                            "page": page_index + 1,
-                            "char_start": start,
-                            "char_end": end,
-                            "page_text_sha256": page_sha,
-                        },
-                        "quality": {
-                            "extraction_fidelity": "raw_pdf_page_text_exact_character_span",
-                            "language": "English",
-                            "authority_tier": "Canadian_official_or_provincial_source",
-                            "jurisdiction": "; ".join(item["jurisdiction"]),
-                            "temporal_scope": "source_publication_snapshot; live authority policy retained separately",
-                            "risk_class": "requires_live_authority" if policy == "requires_live_authority" else "context_only",
-                            "retrieval_eligibility": policy,
-                            "duplicate_disposition": "pending_global_deduplication",
-                            "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
-                        },
-                    }
-                )
-    return records, sources
+                        "jurisdiction": "; ".join(jurisdictions),
+                        "temporal_scope": str((source.get("currency") or {}).get("status") or "source_publication_snapshot"),
+                        "risk_class": policy,
+                        "retrieval_eligibility": policy,
+                        "duplicate_disposition": "pending_global_deduplication",
+                        "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
+                    },
+                }
+            )
+    receipt = {
+        "source_id": str(source["id"]),
+        "format": "pdf",
+        "lineage_path": lineage_rel,
+        "raw_sha256": raw_sha,
+        "source_url": download_url,
+        "license": license_identifier,
+        "selected_pages": selected_pages,
+        "chunk_count": len(records),
+        "extraction_method": "pymupdf_sentence_aware_v2",
+    }
+    return records, receipt
 
 
-def _xlsx_shared_strings(archive: zipfile.ZipFile) -> list[str]:
-    path = "xl/sharedStrings.xml"
-    if path not in archive.namelist():
-        return []
-    root = ElementTree.fromstring(archive.read(path))
-    return ["".join(value.itertext()) for value in root.findall(f"{_XML_NS}si")]
+def _extract_html_source_records(
+    source: dict[str, Any],
+    raw_path: Path,
+    *,
+    raw_sha: str,
+    lineage_rel: str,
+    max_words: int = 240,
+    overlap_words: int = 35,
+    min_words: int = 50,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    sections = extract_html_sections(raw_path)
+    runtime_source_type, knowledge_bucket, knowledge_domains = _source_bucket_and_type(source)
+    license_snapshot = source_license_snapshot(source)
+    license_status = str(license_snapshot.get("status") or "redistributable")
+    license_identifier = str(license_snapshot.get("identifier") or license_status)
+    jurisdictions = list(source.get("jurisdiction") or [])
+    base_tags = sorted(set(list(source.get("buckets") or []) + list(source.get("crops") or []) + jurisdictions))
+    doc_title = str(source.get("title") or source["id"]).strip()
+    source_url = str(source.get("url") or "")
+    download_url = str(source.get("download_url") or source_url)
 
-
-def _xlsx_records(archive_root: Path, metadata: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    result: list[dict[str, Any]] = []
-    sources: list[dict[str, Any]] = []
-    for source_id, item in sorted(metadata.items()):
-        if source_id != "on_field_crop_production_current":
+    records: list[dict[str, Any]] = []
+    section_index = 0
+    for heading_path, body in sections:
+        cleaned_body = clean_text(body)
+        if len(cleaned_body.split()) < 25:
             continue
-        raw_path = next(
-            (
-                path
-                for path in archive_root.glob("data/raw/**/*.xlsx")
-                if not path.name.startswith("._") and _sha256(path) == item["raw_sha256"]
-            ),
-            None,
+        leaf_heading = heading_path[-1] if heading_path else ""
+        if leaf_heading.strip().casefold() in _BOILERPLATE_HTML_SECTIONS:
+            continue
+        effective_headings = [h for h in heading_path if h.strip()] or [doc_title]
+        spans = chunk_text_with_spans(
+            cleaned_body,
+            max_words=max_words,
+            overlap_words=overlap_words,
+            min_words=min_words,
         )
-        if raw_path is None:
+        if not spans:
             continue
-        with zipfile.ZipFile(raw_path) as workbook:
-            shared = _xlsx_shared_strings(workbook)
-            worksheet_paths = sorted(path for path in workbook.namelist() if path.startswith("xl/worksheets/sheet") and path.endswith(".xml"))
-            for sheet_number, path in enumerate(worksheet_paths, start=1):
-                root = ElementTree.fromstring(workbook.read(path))
-                rows: list[list[tuple[int, str]]] = []
-                for row in root.findall(f".//{_XML_NS}row"):
-                    cells: list[tuple[int, str]] = []
-                    for cell in row.findall(f"{_XML_NS}c"):
-                        reference = str(cell.get("r") or "A1")
-                        column_letters = re.match(r"[A-Z]+", reference)
-                        if not column_letters:
-                            continue
-                        column = 0
-                        for character in column_letters.group(0):
-                            column = column * 26 + ord(character) - ord("A") + 1
-                        cell_type = cell.get("t")
-                        value_node = cell.find(f"{_XML_NS}v")
-                        inline = cell.find(f"{_XML_NS}is")
-                        raw_value = "" if value_node is None else str(value_node.text or "")
-                        if cell_type == "s" and raw_value.isdigit() and int(raw_value) < len(shared):
-                            value = shared[int(raw_value)]
-                        elif cell_type == "inlineStr" and inline is not None:
-                            value = "".join(inline.itertext())
-                        else:
-                            value = raw_value
-                        if value.strip():
-                            cells.append((column, value.strip()))
-                    if cells:
-                        rows.append(cells)
-                if len(rows) < 2:
-                    continue
-                headers = [value for _column, value in rows[0]]
-                for row_number, cells in enumerate(rows[1:], start=2):
-                    values = "; ".join(f"{headers[index] if index < len(headers) else f'column_{column}'}: {value}" for index, (column, value) in enumerate(cells))
-                    if len(_normalize(values)) < 24:
-                        continue
-                    result.append(
-                        {
-                            "doc_id": f"{source_id}:sheet-{sheet_number}:row-{row_number}",
-                            "title": f"Ontario field crop production workbook — sheet {sheet_number}, row {row_number}",
-                            "text": values,
-                            "source": item["source"],
-                            "source_id": source_id,
-                            "publisher": item["publisher"],
-                            "source_type": "structured_table",
-                            "jurisdiction": item["jurisdiction"],
-                            "authority_tier": "Canadian_official_or_provincial_source",
-                            "rights_status": item["license"],
-                            "license": item["license"],
-                            "license_snapshot": item["license_snapshot"],
-                            "retrieval_policy": "context_only",
-                            "knowledge_bucket": "canadian_official_guidance",
-                            "knowledge_domains": item["buckets"],
-                            "tags": item["tags"],
-                            "raw_sha256": item["raw_sha256"],
-                            "chunk_sha256": sha256_text(values),
-                            "source_locator": {
-                                "precision": "table_cells",
-                                "archive_relative_path": _portable_archive_path(raw_path, archive_root),
-                                "raw_sha256": item["raw_sha256"],
-                                "source_url": item["download_url"],
-                                "extraction_method": "xlsx_xml_table_rows_v1",
-                                "table_title": f"sheet-{sheet_number}",
-                                "column_headers": headers,
-                                "cells": [{"row": row_number, "column": column - 1} for column, _value in cells],
-                            },
-                            "quality": {
-                                "extraction_fidelity": "raw_xlsx_structured_cell_projection",
-                                "language": "English",
-                                "authority_tier": "Canadian_official_or_provincial_source",
-                                "jurisdiction": "; ".join(item["jurisdiction"]),
-                                "temporal_scope": "workbook_snapshot",
-                                "risk_class": "context_only",
-                                "retrieval_eligibility": "context_only",
-                                "duplicate_disposition": "pending_global_deduplication",
-                                "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
-                            },
-                        }
-                    )
-        sources.append(
+        section_index += 1
+        for chunk_index, (char_start, char_end, chunk_body) in enumerate(spans, start=1):
+            if answer_evidence_disposition(chunk_body) != "answer_evidence_candidate":
+                continue
+            title = _format_title(doc_title, leaf_heading)
+            risk_tags, raw_policy = chunk_risk(source, chunk_body)
+            policy = "requires_live_authority" if raw_policy == "requires_live_authority" else "context_only"
+            chunk_crops = list(extract_crop_entities(chunk_body))
+            chunk_topics = list(extract_topic_entities(chunk_body))
+            tags = sorted(set(base_tags + chunk_crops + chunk_topics))
+            records.append(
+                {
+                    "doc_id": f"{source['id']}:s{section_index}:c{chunk_index}",
+                    "title": title,
+                    "section": leaf_heading or doc_title,
+                    "text": chunk_body,
+                    "source": source_url,
+                    "source_id": str(source["id"]),
+                    "download_url": download_url,
+                    "publisher": str(source.get("publisher") or ""),
+                    "source_type": runtime_source_type,
+                    "document_type": str(source.get("runtime_document_type") or "extension_document"),
+                    "jurisdiction": jurisdictions,
+                    "language": list(source.get("language") or ["en-CA"]),
+                    "authority_tier": "Canadian_official_or_provincial_source",
+                    "rights_status": license_status,
+                    "license": license_identifier,
+                    "license_snapshot": license_snapshot,
+                    "content_risk_tags": risk_tags,
+                    "retrieval_policy": policy,
+                    "knowledge_bucket": knowledge_bucket,
+                    "knowledge_domains": knowledge_domains,
+                    "crops": list(source.get("crops") or []),
+                    "chunk_crops": chunk_crops,
+                    "chunk_topics": chunk_topics,
+                    "tags": tags,
+                    "raw_sha256": raw_sha,
+                    "chunk_sha256": sha256_text(chunk_body),
+                    "source_locator": {
+                        "precision": "section_char_span",
+                        "archive_relative_path": lineage_rel,
+                        "raw_sha256": raw_sha,
+                        "source_url": download_url,
+                        "extraction_method": "html_main_section_v2",
+                        "heading_path": effective_headings,
+                        "char_start": char_start,
+                        "char_end": char_end,
+                    },
+                    "quality": {
+                        "extraction_fidelity": "html_main_content_section_v2",
+                        "language": "English",
+                        "authority_tier": "Canadian_official_or_provincial_source",
+                        "jurisdiction": "; ".join(jurisdictions),
+                        "temporal_scope": str((source.get("currency") or {}).get("status") or "source_publication_snapshot"),
+                        "risk_class": policy,
+                        "retrieval_eligibility": policy,
+                        "duplicate_disposition": "pending_global_deduplication",
+                        "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
+                    },
+                }
+            )
+    receipt = {
+        "source_id": str(source["id"]),
+        "format": "html",
+        "lineage_path": lineage_rel,
+        "raw_sha256": raw_sha,
+        "source_url": download_url,
+        "license": license_identifier,
+        "sections": section_index,
+        "chunk_count": len(records),
+        "extraction_method": "html_main_section_v2",
+    }
+    return records, receipt
+
+
+def _restored_curated_companion_records(
+    sources_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Restore the 4 redistributable reviewed MB/AB scouting & rotation sources."""
+    records: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
+    for source_id in RESTORED_CURATED_COMPANION_IDS:
+        source = sources_by_id.get(source_id)
+        input_path = CURATED_INPUTS_DIR / f"{source_id}.jsonl"
+        if source is None or not input_path.is_file():
+            continue
+        if not (source_allowed_for(source, "distributable_bundle") and source_allowed_for(source, "local_rag")):
+            continue
+        runtime_source_type, knowledge_bucket, knowledge_domains = _source_bucket_and_type(source)
+        license_snapshot = source_license_snapshot(source)
+        license_status = str(license_snapshot.get("status") or "redistributable")
+        license_identifier = str(license_snapshot.get("identifier") or license_status)
+        rows = [json.loads(line) for line in input_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        source_raw_sha = ""
+        for idx, row in enumerate(rows):
+            text = clean_text(str(row.get("text") or ""))
+            if not text:
+                continue
+            lineage = row.get("lineage") if isinstance(row.get("lineage"), dict) else {}
+            raw_sha = str(lineage.get("raw_sha256") or _sha256(input_path))
+            source_raw_sha = source_raw_sha or raw_sha
+            raw_policy = str(row.get("retrieval_policy") or "context_only")
+            policy = "requires_live_authority" if raw_policy == "requires_live_authority" else "context_only"
+            jurisdictions = list(row.get("jurisdiction") or source.get("jurisdiction") or [])
+            chunk_crops = list(row.get("chunk_crops") or extract_crop_entities(text))
+            chunk_topics = list(row.get("chunk_topics") or extract_topic_entities(text))
+            tags = sorted(set(list(row.get("tags") or []) + chunk_crops + chunk_topics + jurisdictions))
+            doc_id = str(row.get("doc_id") or f"{source_id}_semantic_{idx + 1:04d}")
+            companion = row.get("semantic_companion") if isinstance(row.get("semantic_companion"), dict) else {}
+            companion_path = str(companion.get("companion_path") or input_path.relative_to(ROOT).as_posix())
+            source_url = str(row.get("download_url") or row.get("source") or source.get("download_url") or source.get("url") or "")
+            records.append(
+                {
+                    "doc_id": doc_id,
+                    "title": str(row.get("title") or source.get("title") or doc_id),
+                    "section": str(row.get("title") or source.get("title") or doc_id),
+                    "text": text,
+                    "source": str(row.get("source") or source.get("url") or ""),
+                    "source_id": source_id,
+                    "download_url": source_url,
+                    "publisher": str(row.get("publisher") or source.get("publisher") or ""),
+                    "source_type": runtime_source_type,
+                    "document_type": str(row.get("document_type") or source.get("runtime_document_type") or "reviewed_semantic_companion"),
+                    "jurisdiction": jurisdictions,
+                    "language": list(row.get("language") or source.get("language") or ["en-CA"]),
+                    "authority_tier": "Canadian_official_or_provincial_source",
+                    "rights_status": license_status,
+                    "license": license_identifier,
+                    "license_snapshot": license_snapshot,
+                    "content_risk_tags": list(row.get("content_risk_tags") or []),
+                    "retrieval_policy": policy,
+                    "knowledge_bucket": knowledge_bucket,
+                    "knowledge_domains": knowledge_domains,
+                    "crops": list(row.get("crops") or source.get("crops") or []),
+                    "chunk_crops": chunk_crops,
+                    "chunk_topics": chunk_topics,
+                    "tags": tags,
+                    "semantic_companion": companion,
+                    "raw_sha256": raw_sha,
+                    "chunk_sha256": sha256_text(text),
+                    "source_locator": {
+                        "precision": "json_document_chunk",
+                        "archive_relative_path": companion_path,
+                        "raw_sha256": raw_sha,
+                        "source_url": source_url,
+                        "extraction_method": "reviewed_semantic_companion_v1",
+                        "json_document_id": doc_id,
+                        "chunk_index": idx,
+                        "chunk_text_sha256": sha256_text(text),
+                    },
+                    "quality": {
+                        "extraction_fidelity": "reviewed_semantic_companion_exact_hash",
+                        "language": "English",
+                        "authority_tier": "Canadian_official_or_provincial_source",
+                        "jurisdiction": "; ".join(jurisdictions),
+                        "temporal_scope": str((source.get("currency") or {}).get("status") or "reviewed_context_snapshot"),
+                        "risk_class": policy,
+                        "retrieval_eligibility": policy,
+                        "duplicate_disposition": "pending_global_deduplication",
+                        "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
+                    },
+                }
+            )
+        receipts.append(
             {
                 "source_id": source_id,
-                "archive_relative_path": _portable_archive_path(raw_path, archive_root),
-                "raw_sha256": item["raw_sha256"],
-                "source_url": item["download_url"],
-                "extraction_method": "xlsx_xml_table_rows_v1",
+                "format": "reviewed_semantic_companion",
+                "lineage_path": input_path.relative_to(ROOT).as_posix(),
+                "raw_sha256": source_raw_sha,
+                "source_url": str(source.get("download_url") or source.get("url") or ""),
+                "license": license_identifier,
+                "chunk_count": len(rows),
+                "extraction_method": "reviewed_semantic_companion_v1",
             }
         )
-    return result, sources
+    return records, receipts
+
+
+def _resolve_raw_artifact(
+    source: dict[str, Any],
+    *,
+    cache_dir: Path | None,
+    archive: Path | None,
+    download: bool,
+) -> Path | None:
+    fmt = str(source.get("format") or "").lower()
+    ext = ".pdf" if fmt == "pdf" else ".html"
+    if cache_dir is not None:
+        candidate = cache_dir / str(source["id"]) / f"source{ext}"
+        if candidate.is_file() and candidate.stat().st_size >= 1024:
+            return candidate
+        alt = source_raw_path(source, cache_dir)
+        if alt.is_file() and alt.stat().st_size >= 1024:
+            return alt
+    if archive is not None:
+        lineage_file = DEFAULT_RAW_LINEAGE_DIR / str(source["id"]) / f"source{ext}.lineage.json"
+        if lineage_file.is_file():
+            expected_sha = json.loads(lineage_file.read_text(encoding="utf-8")).get("raw_sha256")
+            for path in archive.glob(f"data/raw/**/*{ext}"):
+                if path.is_file() and not path.name.startswith("._") and _sha256(path) == expected_sha:
+                    return path
+    if download and cache_dir is not None:
+        return download_source(source, cache_dir, force=False)
+    return None
 
 
 def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source_kind: str) -> list[dict[str, Any]]:
@@ -369,7 +590,7 @@ def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source
                 "text": text,
                 "source_id": source_id,
                 "authority_tier": evidence_tier,
-                "rights_status": "project_authored" if source_kind != "soilwise" else "CC-BY-4.0",
+                "rights_status": "project_authored",
                 "jurisdiction": list(source.get("jurisdiction") or ["not_jurisdiction_specific"]),
                 "retrieval_policy": eligibility,
                 "raw_sha256": raw_sha,
@@ -378,7 +599,7 @@ def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source
                     "precision": "json_document_chunk",
                     "archive_relative_path": path.relative_to(ROOT).as_posix(),
                     "raw_sha256": raw_sha,
-                    "source_url": str(source.get("source") if source_kind == "soilwise" else source_url),
+                    "source_url": source_url,
                     "extraction_method": "checked_in_jsonl_record_v1",
                     "json_document_id": str(source.get("doc_id") or f"{source_kind}:{index + 1}"),
                     "chunk_index": index,
@@ -404,21 +625,20 @@ def _deduplicate(records: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]
     records = list(records)
     kept: list[dict[str, Any]] = []
     clusters: dict[str, list[str]] = defaultdict(list)
+    by_id: dict[str, dict[str, Any]] = {}
     for record in sorted(records, key=lambda value: (str(value.get("source_id")), str(value.get("doc_id")))):
+        doc_id = str(record.get("doc_id") or "")
+        by_id[doc_id] = record
         normalized = normalized_text_sha256(str(record.get("text") or ""))
-        clusters[normalized].append(str(record.get("doc_id") or ""))
+        clusters[normalized].append(doc_id)
     for normalized, members in sorted(clusters.items()):
         winner = sorted(members)[0]
-        for record in records:
-            if str(record.get("doc_id")) != winner:
-                continue
-            record = dict(record)
-            quality = dict(record["quality"])
-            quality["duplicate_disposition"] = "retained_first_exact_normalized_text"
-            quality["near_duplicate_disposition"] = "not_clustered"
-            record["quality"] = quality
-            kept.append(record)
-            break
+        record = dict(by_id[winner])
+        quality = dict(record["quality"])
+        quality["duplicate_disposition"] = "retained_first_exact_normalized_text"
+        quality["near_duplicate_disposition"] = "not_clustered"
+        record["quality"] = quality
+        kept.append(record)
     cluster_rows = [
         {
             "cluster_id": f"exact-{index:06d}",
@@ -439,26 +659,88 @@ def _write_component(output: Path, name: str, records: list[dict[str, Any]]) -> 
         path = output / "shards" / f"{name}-{index:04d}.jsonl"
         rows, digest, size = write_jsonl(path, shard)
         policies = {str(row.get("retrieval_policy") or "") for row in shard}
-        shards.append({"path": path.relative_to(output).as_posix(), "rows": rows, "bytes": size, "sha256": digest, "retrieval_policies": sorted(policies)})
+        shards.append(
+            {
+                "path": path.relative_to(output).as_posix(),
+                "rows": rows,
+                "bytes": size,
+                "sha256": digest,
+                "retrieval_policies": sorted(policies),
+            }
+        )
     return shards
 
 
-def build(*, archive: Path, output: Path) -> dict[str, Any]:
+def build(
+    *,
+    archive: Path | None = None,
+    source_cache: Path | None = None,
+    download: bool = False,
+    manifest_path: Path = DEFAULT_MANIFEST,
+    lineage_dir: Path = DEFAULT_RAW_LINEAGE_DIR,
+    output: Path = DEFAULT_OUTPUT,
+) -> dict[str, Any]:
     if output.exists():
         shutil.rmtree(output)
-    rows = _legacy_canadian_rows()
-    metadata = _source_metadata(rows)
-    canadian, pdf_sources = _canadian_pdf_records(archive, metadata)
-    tables, table_sources = _xlsx_records(archive, metadata)
-    project = _project_records(ROOT / PROJECT_CONTEXT_SOURCE, evidence_tier="internal_synthesis", eligibility="context_only", source_kind="project_seed")
-    boundary = _project_records(ROOT / "data/seed/boundary_rag_corpus.jsonl", evidence_tier="project_safety_policy", eligibility="decisive", source_kind="project_boundary")
-    soilwise = _project_records(ROOT / "data/derived/rag/soilwise_rag_corpus.jsonl", evidence_tier="open_ontology", eligibility="context_only", source_kind="soilwise")
+
+    source_manifest = load_canada_source_manifest(manifest_path)
+    sources_by_id = {str(s["id"]): s for s in source_manifest["sources"]}
+    canadian_records: list[dict[str, Any]] = []
+    source_receipts: list[dict[str, Any]] = []
+    skipped_sources: list[dict[str, Any]] = []
+
+    restored_records, restored_receipts = _restored_curated_companion_records(sources_by_id)
+    canadian_records.extend(restored_records)
+    source_receipts.extend(restored_receipts)
+
+    for source in sorted(source_manifest["sources"], key=lambda s: str(s["id"])):
+        sid = str(source["id"])
+        if sid in EXCLUDED_TEXT_SOURCE_IDS or sid in RESTORED_CURATED_COMPANION_IDS:
+            continue
+        if source.get("content_mode") != "corpus_document":
+            continue
+        if not (source_allowed_for(source, "distributable_bundle") and source_allowed_for(source, "local_rag")):
+            continue
+        if (source.get("ingest_policy") or {}).get("emit_source_chunks", True) is False:
+            continue
+        fmt = str(source.get("format") or "").lower()
+        if fmt not in {"pdf", "html"}:
+            skipped_sources.append({"source_id": sid, "reason": f"unsupported_format:{fmt}"})
+            continue
+        raw_path = _resolve_raw_artifact(source, cache_dir=source_cache, archive=archive, download=download)
+        if raw_path is None:
+            skipped_sources.append({"source_id": sid, "reason": "raw_artifact_not_in_cache"})
+            continue
+        raw_sha = _sha256(raw_path)
+        sidecar_path = _write_lineage_sidecar(source, raw_path, raw_sha=raw_sha, lineage_root=lineage_dir)
+        lineage_rel = sidecar_path.relative_to(ROOT).as_posix() if sidecar_path.is_relative_to(ROOT) else str(sidecar_path)
+        if fmt == "pdf":
+            recs, receipt = _extract_pdf_source_records(source, raw_path, raw_sha=raw_sha, lineage_rel=lineage_rel)
+        else:
+            recs, receipt = _extract_html_source_records(source, raw_path, raw_sha=raw_sha, lineage_rel=lineage_rel)
+        if recs:
+            canadian_records.extend(recs)
+            source_receipts.append(receipt)
+        else:
+            skipped_sources.append({"source_id": sid, "reason": "no_extractable_chunks"})
+
+    project = _project_records(
+        ROOT / PROJECT_CONTEXT_SOURCE,
+        evidence_tier="internal_synthesis",
+        eligibility="context_only",
+        source_kind="project_seed",
+    )
+    boundary = _project_records(
+        ROOT / PROJECT_DECISIVE_SOURCE,
+        evidence_tier="project_safety_policy",
+        eligibility="decisive",
+        source_kind="project_boundary",
+    )
     components = {
-        "canadian_context": [row for row in [*canadian, *tables] if row["retrieval_policy"] == "context_only"],
-        "canadian_live": [row for row in canadian if row["retrieval_policy"] == "requires_live_authority"],
+        "canadian_context": [row for row in canadian_records if row["retrieval_policy"] == "context_only"],
+        "canadian_live": [row for row in canadian_records if row["retrieval_policy"] == "requires_live_authority"],
         "project_context": project,
         "project_decisive": boundary,
-        "soilwise_context": soilwise,
     }
     all_records, exact_clusters = _deduplicate(record for records in components.values() for record in records)
     by_component: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -471,17 +753,42 @@ def build(*, archive: Path, output: Path) -> dict[str, Any]:
         path = output / shard["path"]
         for line in path.read_text(encoding="utf-8").splitlines():
             record = json.loads(line)
-            ledger.append(quality_ledger_row(record, corpus_path=shard["path"], duplicate_cluster=normalized_text_sha256(record["text"]), duplicate_disposition=record["quality"]["duplicate_disposition"]))
+            ledger.append(
+                quality_ledger_row(
+                    record,
+                    corpus_path=shard["path"],
+                    duplicate_cluster=normalized_text_sha256(record["text"]),
+                    duplicate_disposition=record["quality"]["duplicate_disposition"],
+                )
+            )
     ledger_path = output / "quality_ledger.json"
-    ledger_path.write_text(json.dumps({"schema_version": "open_agronomy_agent.corpus_quality_ledger.v1", "rows": ledger}, indent=2) + "\n", encoding="utf-8")
+    ledger_path.write_text(
+        json.dumps({"schema_version": "open_agronomy_agent.corpus_quality_ledger.v1", "rows": ledger}, indent=2) + "\n",
+        encoding="utf-8",
+    )
     clusters_path = output / "exact_duplicate_clusters.json"
-    clusters_path.write_text(json.dumps({"schema_version": "open_agronomy_agent.corpus_exact_duplicate_clusters.v1", "clusters": exact_clusters}, indent=2) + "\n", encoding="utf-8")
+    clusters_path.write_text(
+        json.dumps(
+            {"schema_version": "open_agronomy_agent.corpus_exact_duplicate_clusters.v1", "clusters": exact_clusters},
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     source_receipt = {
-        "schema_version": "open_agronomy_agent.active_corpus_source_receipt.v1",
-        "archive_root_label": "Lexar historical archive; path intentionally not persisted",
-        "admitted_raw_sources": [*pdf_sources, *table_sources],
-        "excluded_legacy_rows": len(rows) - sum(len(item["legacy_rows"]) for item in metadata.values() if item["source_id"] in {source["source_id"] for source in [*pdf_sources, *table_sources]}),
-        "reason": "Rows not regenerated from a hash-identified raw source remain historical and are not active runtime evidence.",
+        "schema_version": "open_agronomy_agent.active_corpus_source_receipt.v2",
+        "source_manifest_path": manifest_path.relative_to(ROOT).as_posix() if manifest_path.is_relative_to(ROOT) else str(manifest_path),
+        "source_manifest_sha256": _sha256(manifest_path),
+        "raw_binaries_committed": False,
+        "admitted_raw_sources": sorted(source_receipts, key=lambda r: str(r["source_id"])),
+        "skipped_sources": skipped_sources,
+        "excluded_text_sources": sorted(EXCLUDED_TEXT_SOURCE_IDS),
+        "soilwise_text_shard_retired": True,
+        "reason": (
+            "All Canadian active chunks are extracted from commercially redistributable Canadian open government "
+            "sources (OGLA, OpenMB, OGL-Canada) or reviewed semantic companions with per-chunk policy segregation. "
+            "SoilWise remains active as a governed knowledge graph in graph_paths."
+        ),
     }
     source_receipt_path = output / "source_receipt.json"
     source_receipt_path.write_text(json.dumps(source_receipt, indent=2) + "\n", encoding="utf-8")
@@ -498,7 +805,7 @@ def build(*, archive: Path, output: Path) -> dict[str, Any]:
         "exact_duplicate_clusters_sha256": _sha256(clusters_path),
         "source_receipt_path": source_receipt_path.relative_to(output).as_posix(),
         "source_receipt_sha256": _sha256(source_receipt_path),
-        "unrecoverable_legacy_rows_excluded": source_receipt["excluded_legacy_rows"],
+        "unrecoverable_legacy_rows_excluded": 0,
         "jurisdiction_policy": "Canadian official sources rank before U.S. analogue context; community sources are not loaded.",
     }
     manifest["store_sha256"] = hashlib.sha256(canonical_json(manifest).encode("utf-8")).hexdigest()
@@ -521,8 +828,10 @@ def refresh_project_context(*, previous: Path, output: Path) -> dict[str, Any]:
     if manifest["schema_version"] != CORPUS_RELEASE_SCHEMA or sha256_text(canonical_json(manifest)) != claimed:
         raise ValueError("previous store identity mismatch")
     members = [(item["path"], item["sha256"]) for item in manifest["shards"]]
-    members += [(manifest[key + "_path"], manifest[key + "_sha256"])
-                for key in ("quality_ledger", "exact_duplicate_clusters", "source_receipt")]
+    members += [
+        (manifest[key + "_path"], manifest[key + "_sha256"])
+        for key in ("quality_ledger", "exact_duplicate_clusters", "source_receipt")
+    ]
     names = [name for name, _ in members]
     if len(set(names)) != len(names):
         raise ValueError("duplicate release member paths")
@@ -538,7 +847,12 @@ def refresh_project_context(*, previous: Path, output: Path) -> dict[str, Any]:
         raise ValueError("refresh supports one project-context shard")
     shard = project_shards[0]
     old_project = [json.loads(line) for line in (previous / shard["path"]).read_text().splitlines() if line.strip()]
-    project = _project_records(ROOT / PROJECT_CONTEXT_SOURCE, evidence_tier="internal_synthesis", eligibility="context_only", source_kind="project_seed")
+    project = _project_records(
+        ROOT / PROJECT_CONTEXT_SOURCE,
+        evidence_tier="internal_synthesis",
+        eligibility="context_only",
+        source_kind="project_seed",
+    )
     old_ids = {row["doc_id"] for row in old_project}
     if len(old_ids) != len(old_project) or old_ids != {row["doc_id"] for row in project} or len(project) != len(old_project):
         raise ValueError("project document membership changed; full rebuild required")
@@ -548,8 +862,11 @@ def refresh_project_context(*, previous: Path, output: Path) -> dict[str, Any]:
     external_hashes = set()
     for item in manifest["shards"]:
         if item is not shard:
-            external_hashes.update(normalized_text_sha256(json.loads(line)["text"])
-                                   for line in (previous / item["path"]).read_text().splitlines() if line.strip())
+            external_hashes.update(
+                normalized_text_sha256(json.loads(line)["text"])
+                for line in (previous / item["path"]).read_text().splitlines()
+                if line.strip()
+            )
     hashes = [normalized_text_sha256(row["text"]) for row in project]
     if len(set(hashes)) != len(hashes) or external_hashes.intersection(hashes):
         raise ValueError("new project duplicates require full rebuild")
@@ -568,9 +885,18 @@ def refresh_project_context(*, previous: Path, output: Path) -> dict[str, Any]:
     for item in manifest["shards"]:
         for line in (output / item["path"]).read_text().splitlines():
             record = json.loads(line)
-            ledger.append(quality_ledger_row(record, corpus_path=item["path"], duplicate_cluster=normalized_text_sha256(record["text"]), duplicate_disposition=record["quality"]["duplicate_disposition"]))
+            ledger.append(
+                quality_ledger_row(
+                    record,
+                    corpus_path=item["path"],
+                    duplicate_cluster=normalized_text_sha256(record["text"]),
+                    duplicate_disposition=record["quality"]["duplicate_disposition"],
+                )
+            )
     ledger_path = output / manifest["quality_ledger_path"]
-    ledger_path.write_text(json.dumps({"schema_version": "open_agronomy_agent.corpus_quality_ledger.v1", "rows": ledger}, indent=2) + "\n")
+    ledger_path.write_text(
+        json.dumps({"schema_version": "open_agronomy_agent.corpus_quality_ledger.v1", "rows": ledger}, indent=2) + "\n"
+    )
     manifest["quality_ledger_sha256"] = _sha256(ledger_path)
     manifest["store_sha256"] = sha256_text(canonical_json(manifest))
     (output / "store_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -580,13 +906,36 @@ def refresh_project_context(*, previous: Path, output: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--source-cache", type=Path, help="external scratch cache holding raw downloaded PDFs/HTMLs")
     mode.add_argument("--archive", type=Path, help="mounted historical source archive")
     mode.add_argument("--refresh-project-context-from", type=Path, help="hash-verified previous complete store; output must be new")
+    parser.add_argument("--download", action="store_true", help="download missing rights-cleared sources into --source-cache")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--lineage-dir", type=Path, default=DEFAULT_RAW_LINEAGE_DIR)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
-    manifest = (refresh_project_context(previous=args.refresh_project_context_from, output=args.output)
-                if args.refresh_project_context_from else build(archive=args.archive, output=args.output))
-    print(json.dumps({"output": str(args.output), "rows": manifest["row_count"], "sha256": manifest["store_sha256"]}, indent=2))
+    if args.refresh_project_context_from:
+        manifest = refresh_project_context(previous=args.refresh_project_context_from, output=args.output)
+    else:
+        manifest = build(
+            archive=args.archive,
+            source_cache=args.source_cache,
+            download=args.download,
+            manifest_path=args.manifest,
+            lineage_dir=args.lineage_dir,
+            output=args.output,
+        )
+    print(
+        json.dumps(
+            {
+                "output": str(args.output),
+                "rows": manifest["row_count"],
+                "component_rows": manifest["component_rows"],
+                "sha256": manifest["store_sha256"],
+            },
+            indent=2,
+        )
+    )
     return 0
 
 

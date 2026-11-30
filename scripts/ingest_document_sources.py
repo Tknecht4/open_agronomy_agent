@@ -52,29 +52,118 @@ class RawSha256MismatchError(RuntimeError):
     """A source's fetched or reused raw bytes differ from its declared pin."""
 
 
+_HTML_SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form"}
+_HTML_CHROME_TOKENS = (
+    "access-links",
+    "sidemenu",
+    "breadcrumb",
+    "navigation",
+    "nav_inner",
+    "top-links",
+    "site-footer",
+    "share_toolbox",
+    "addthis_",
+    "skip-link",
+    "cookie-banner",
+    "col-left",
+)
+_HTML_MAIN_IDS = {"main-content", "wb-cont", "maincontent", "content-main"}
+
+
 class VisibleTextParser(html.parser.HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, restrict_to_main: bool = False) -> None:
         super().__init__()
         self._skip_depth = 0
+        self._skip_tags: list[str] = []
+        self._restrict_to_main = restrict_to_main
+        self._in_main = not restrict_to_main
+        self._main_depth = 0
+        self._in_heading_level: int | None = None
+        self._heading_buf: list[str] = []
         self.parts: list[str] = []
+        self.events: list[tuple[str, Any]] = []  # ("heading", (level, text)) | ("text", str) | ("break", None)
+
+    def _is_chrome_or_hidden(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+        if tag in _HTML_SKIP_TAGS:
+            return True
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if attr_map.get("aria-hidden", "").strip().lower() == "true":
+            return True
+        style = attr_map.get("style", "").replace(" ", "").lower()
+        if "display:none" in style or "visibility:hidden" in style:
+            return True
+        ident = f"{attr_map.get('id', '')} {attr_map.get('class', '')}".lower()
+        if ident.strip():
+            for token in _HTML_CHROME_TOKENS:
+                if token in ident:
+                    return True
+            if re.search(r"(?:^|\s)(?:header|footer|search|logo)(?:\s|$)", ident):
+                return True
+        return False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in {"script", "style", "noscript", "svg"}:
-            self._skip_depth += 1
-        if tag in {"p", "br", "li", "tr", "h1", "h2", "h3", "h4", "section", "article"}:
-            self.parts.append("\n")
+        tag = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if self._restrict_to_main and not self._in_main:
+            if tag == "main" or attr_map.get("id", "").strip().lower() in _HTML_MAIN_IDS:
+                self._in_main = True
+                self._main_depth = 1
+            return
+        if self._restrict_to_main and self._in_main and tag not in {"br", "img", "hr", "input", "meta", "link"}:
+            self._main_depth += 1
+        if self._skip_depth:
+            if tag not in {"br", "img", "hr", "input", "meta", "link"}:
+                self._skip_depth += 1
+            return
+        if self._is_chrome_or_hidden(tag, attrs):
+            if tag not in {"br", "img", "hr", "input", "meta", "link"}:
+                self._skip_depth = 1
+            return
+        if tag in {"h1", "h2", "h3", "h4"}:
+            self._in_heading_level = int(tag[1])
+            self._heading_buf = []
+            self.parts.append("\n\n")
+            self.events.append(("break", None))
+        elif tag in {"p", "br", "li", "tr", "section", "article", "div", "table", "ul", "ol"}:
+            self.parts.append("\n\n" if tag in {"p", "section", "article"} else "\n")
+            self.events.append(("break", None))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in {"script", "style", "noscript", "svg"} and self._skip_depth:
-            self._skip_depth -= 1
-        if tag in {"p", "li", "tr", "h1", "h2", "h3", "h4", "section", "article"}:
-            self.parts.append("\n")
+        tag = tag.lower()
+        if self._restrict_to_main and not self._in_main:
+            return
+        if self._skip_depth:
+            if tag not in {"br", "img", "hr", "input", "meta", "link"}:
+                self._skip_depth = max(0, self._skip_depth - 1)
+        else:
+            if tag in {"h1", "h2", "h3", "h4"} and self._in_heading_level is not None:
+                heading = " ".join("".join(self._heading_buf).split()).strip()
+                if heading:
+                    self.events.append(("heading", (self._in_heading_level, heading)))
+                self._in_heading_level = None
+                self._heading_buf = []
+                self.parts.append("\n\n")
+                self.events.append(("break", None))
+            elif tag in {"p", "li", "tr", "section", "article", "table"}:
+                self.parts.append("\n\n" if tag in {"p", "section", "article"} else "\n")
+                self.events.append(("break", None))
+        if self._restrict_to_main and self._in_main and tag not in {"br", "img", "hr", "input", "meta", "link"}:
+            self._main_depth -= 1
+            if self._main_depth <= 0:
+                self._in_main = False
 
     def handle_data(self, data: str) -> None:
-        if not self._skip_depth:
-            text = " ".join(data.split())
-            if text:
-                self.parts.append(text)
+        if not self._in_main or self._skip_depth:
+            return
+        text = " ".join(data.split())
+        if not text:
+            return
+        if self._in_heading_level is not None:
+            self._heading_buf.append(text + " ")
+            self.parts.append(text)
+            return
+        self.parts.append(text)
+        self.events.append(("text", text))
 
     def text(self) -> str:
         raw = " ".join(self.parts)
@@ -82,6 +171,38 @@ class VisibleTextParser(html.parser.HTMLParser):
         raw = re.sub(r"[ \t]{2,}", " ", raw)
         raw = re.sub(r"\n{3,}", "\n\n", raw)
         return raw.strip()
+
+    def sections(self) -> list[tuple[list[str], str]]:
+        stack: list[tuple[int, str]] = []
+        sections: list[tuple[list[str], list[str]]] = []
+        current_heading: list[str] = []
+        current_parts: list[str] = []
+
+        def _flush() -> None:
+            nonlocal current_parts
+            raw = " ".join(current_parts)
+            raw = re.sub(r"\s*\n\s*", "\n", raw)
+            raw = re.sub(r"[ \t]{2,}", " ", raw)
+            raw = re.sub(r"\n{3,}", "\n\n", raw).strip()
+            if raw:
+                sections.append((list(current_heading), [raw]))
+            current_parts = []
+
+        for kind, payload in self.events:
+            if kind == "heading":
+                _flush()
+                level, heading = payload
+                while stack and stack[-1][0] >= level:
+                    stack.pop()
+                stack.append((level, heading))
+                current_heading = [item[1] for item in stack]
+            elif kind == "break":
+                if current_parts and current_parts[-1] != "\n\n":
+                    current_parts.append("\n\n")
+            elif kind == "text":
+                current_parts.append(payload)
+        _flush()
+        return [(headings, "\n\n".join(parts)) for headings, parts in sections]
 
 
 def safe_id(value: str) -> str:
@@ -365,21 +486,232 @@ def extract_pdf(path: Path) -> tuple[str, dict[str, Any]]:
     }
 
 
+def _html_has_main_container(raw_html: str) -> bool:
+    return bool(
+        re.search(
+            r"<main\b|id\s*=\s*[\"'](?:main-content|wb-cont|maincontent|content-main)[\"']",
+            raw_html,
+            re.IGNORECASE,
+        )
+    )
+
+
 def extract_html(path: Path) -> tuple[str, dict[str, Any]]:
-    parser = VisibleTextParser()
-    parser.feed(path.read_text(encoding="utf-8", errors="ignore"))
-    return parser.text(), {"pages": None, "low_text_pages": 0}
+    raw_html = path.read_text(encoding="utf-8", errors="ignore")
+    restrict = _html_has_main_container(raw_html)
+    parser = VisibleTextParser(restrict_to_main=restrict)
+    parser.feed(raw_html)
+    text = parser.text()
+    if restrict and len(text.split()) < 40:
+        fallback = VisibleTextParser(restrict_to_main=False)
+        fallback.feed(raw_html)
+        text = fallback.text()
+    return text, {"pages": None, "low_text_pages": 0}
+
+
+def extract_html_sections(path: Path) -> list[tuple[list[str], str]]:
+    raw_html = path.read_text(encoding="utf-8", errors="ignore")
+    restrict = _html_has_main_container(raw_html)
+    parser = VisibleTextParser(restrict_to_main=restrict)
+    parser.feed(raw_html)
+    sections = parser.sections()
+    if restrict and sum(len(body.split()) for _, body in sections) < 40:
+        fallback = VisibleTextParser(restrict_to_main=False)
+        fallback.feed(raw_html)
+        sections = fallback.sections()
+    return sections
+
+
+_INLINE_HYPHEN_FRAGMENT_RE = re.compile(
+    r"\b([a-z]{3,})-[ \t]+("
+    r"ization|isation|izing|ising|ized|ised|izer|iser|ation|ition|ution|"
+    r"ments?|ness|able|ible|tions?|sions?|ical|ally|eous|ious|ences?|ances?|"
+    r"logy|phorus|sium|ogen|phur|lizers?|lity|tility|cides?|tance|tives?|"
+    r"tory|tures?|ities|ings|fication|fying|fied|bility|metry|nomy|pathy|"
+    r"phyt\w*|rhiz\w*|spor\w*|root\w*|leaf|seed\w*|soil\w*|crop\w*|water|"
+    r"rus|gen|ide|ate|ite|ose|ase|oid|ium|ent|ant|ive|ous|ary|ory"
+    r")\b"
+)
+_DROP_CAP_TAB_RE = re.compile(r"(?<![A-Za-z])([A-Z])(?:\n[ \t]*\t+|\t+)([a-z]{2,})")
+_DROP_CAP_NEWLINE_RE = re.compile(r"(?m)^([A-Z])\n([a-z]{2,})")
+_DROP_CAP_KNOWN_SPACE_RE = re.compile(
+    r"(?m)(^|[.!?]\s+)([A-Z]) ("
+    r"lubroot|ulphur|hosphorus|otassium|itrogen|alinity|odicity|olonetzic|"
+    r"usarium|clerotinia|lackleg|lea|ertilizer|utrient|anola|heat|arley|"
+    r"oybean|entil|oil|eed|rop|ield|lant|ater|anitoba|lberta"
+    r")\b"
+)
+_STANDALONE_NUTRIENT_FOLLOWERS = {
+    "is", "in", "of", "to", "on", "at", "or", "by", "as", "an", "for", "and",
+    "are", "was", "can", "may", "not", "has", "had", "the", "from", "with",
+    "that", "this", "will", "does", "into", "over", "also", "more", "less",
+    "most", "some", "such", "when", "then", "than", "only", "very", "well",
+    "high", "low", "soil", "crop", "rate", "test", "used", "need", "loss",
+    "flux", "form", "type", "pool", "uptake", "levels", "rates", "tests",
+    "needs", "losses", "forms", "types", "deficiency", "fertilizer",
+    "fertilizers", "application", "availability", "management", "requirements",
+    "recommendations", "concentration", "concentrations", "content", "status",
+    "supply", "balance", "budget", "cycle", "fixation", "leaching",
+    "mineralization", "nitrification", "volatilization", "denitrification",
+    "immobilization", "placement", "timing", "source", "sources", "response",
+    "index", "values", "value", "level", "credit", "credits", "toxicity",
+}
+_KNOWN_DROP_CAP_JOINS = {
+    ("S", "oil"), ("S", "ulphur"), ("S", "alinity"), ("S", "odicity"),
+    ("S", "olonetzic"), ("S", "clerotinia"), ("S", "eed"), ("S", "oybean"),
+    ("C", "lubroot"), ("C", "rop"), ("C", "anola"), ("P", "hosphorus"),
+    ("P", "otassium"), ("P", "lant"), ("N", "itrogen"), ("N", "utrient"),
+    ("F", "usarium"), ("F", "lea"), ("F", "ield"), ("F", "ertilizer"),
+    ("B", "lackleg"), ("B", "arley"), ("W", "heat"), ("W", "ater"),
+    ("M", "anitoba"), ("A", "lberta"), ("I", "n"), ("T", "he"),
+}
+_BOILERPLATE_LINE_PATTERNS = (
+    re.compile(r"^ISO\s+19131\b", re.IGNORECASE),
+    re.compile(r"^Data\s+Product\s+Specification\b", re.IGNORECASE),
+    re.compile(r"^Page\s+\d+\s+of\s+\d+$", re.IGNORECASE),
+    re.compile(r"^\d+\s+of\s+\d+$", re.IGNORECASE),
+    re.compile(r"^Agri-Facts$", re.IGNORECASE),
+    re.compile(r"^Practical Information for Alberta'?s Agriculture Industry$", re.IGNORECASE),
+    re.compile(r"^©?\s*20\d{2}\s+Government of Alberta\b", re.IGNORECASE),
+    re.compile(r"^Classification:\s*Public$", re.IGNORECASE),
+    re.compile(r"^Contact the Ag-Info Centre,\s*toll-free in Alberta\b", re.IGNORECASE),
+    re.compile(r"^Agriculture and Agri-Food Canada$", re.IGNORECASE),
+    re.compile(r"^\d{1,3}$"),
+)
+
+
+def _repair_drop_cap_match(match: re.Match[str]) -> str:
+    lead, tail = match.group(1), match.group(2)
+    if (lead, tail) in _KNOWN_DROP_CAP_JOINS:
+        return lead + tail
+    if lead in {"A", "I"}:
+        return match.group(0)
+    if tail.lower() in _STANDALONE_NUTRIENT_FOLLOWERS:
+        return match.group(0)
+    return lead + tail
 
 
 def clean_text(text: str) -> str:
     text = text.replace("\x00", " ")
     text = text.replace("\u00ad", "")
+    text = text.replace("\ufeff", "")
     # Only rejoin line-end hyphenation. Suspended compounds such as
     # "macro- and mesopores" must keep their hyphens and word boundaries.
     text = re.sub(r"([a-z])-[ \t]*\n[ \t]*([a-z])", r"\1\2", text)
+    text = _INLINE_HYPHEN_FRAGMENT_RE.sub(r"\1\2", text)
+    text = _DROP_CAP_TAB_RE.sub(_repair_drop_cap_match, text)
+    text = _DROP_CAP_NEWLINE_RE.sub(_repair_drop_cap_match, text)
+    text = _DROP_CAP_KNOWN_SPACE_RE.sub(r"\1\2\3", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def strip_repeated_headers_footers(pages: list[str]) -> list[str]:
+    """Strip known boilerplate and verbatim running headers/footers across pages."""
+    edge_counts: Counter[str] = Counter()
+    if len(pages) >= 4:
+        for page in pages:
+            lines = [line.strip() for line in page.splitlines() if line.strip()]
+            edges = set(lines[:3] + lines[-3:])
+            for line in edges:
+                norm = re.sub(r"\s+", " ", line).strip()
+                if 4 <= len(norm) <= 95 and not norm.endswith("."):
+                    edge_counts[norm] += 1
+    repeated_edges = {
+        line for line, count in edge_counts.items() if count >= max(3, int(len(pages) * 0.25))
+    }
+
+    cleaned_pages: list[str] = []
+    for page in pages:
+        kept: list[str] = []
+        raw_lines = page.splitlines()
+        for idx, line in enumerate(raw_lines):
+            stripped = re.sub(r"\s+", " ", line).strip()
+            if not stripped:
+                kept.append("")
+                continue
+            if any(pat.search(stripped) for pat in _BOILERPLATE_LINE_PATTERNS):
+                continue
+            if stripped in repeated_edges and (idx < 4 or idx >= len(raw_lines) - 4):
+                continue
+            kept.append(line.rstrip())
+        cleaned_pages.append("\n".join(kept).strip())
+    return cleaned_pages
+
+
+def extract_section_heading(text: str, *, fallback: str = "") -> str:
+    """Extract a clean human-readable section heading from a page or chunk."""
+    for raw_line in text.splitlines()[:12]:
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        line = re.sub(r"^\d+(?:\.\d+)*\s+", "", line).strip()
+        if not (4 <= len(line) <= 85):
+            continue
+        if line.endswith((".", ",", ";", ":")):
+            continue
+        if re.match(r"^(?:Table|Figure|Fig\.?|Appendix|Source|Note|Page|Agdex|Revised|Updated)\b", line, re.I):
+            continue
+        if re.search(r"https?://|www\.|@", line):
+            continue
+        alpha = sum(ch.isalpha() for ch in line)
+        if alpha < 4 or alpha / max(1, len(line)) < 0.65:
+            continue
+        words = line.split()
+        if not (1 <= len(words) <= 11):
+            continue
+        if words[-1].lower() in {"and", "or", "of", "in", "to", "for", "the", "a", "an", "with", "by", "on", "from", "at", "as"}:
+            continue
+        if len(words) >= 2 and any(w.lower() in {"cannot", "should", "must", "will", "were", "have", "has", "does"} for w in words):
+            continue
+        if line[0].isupper() and (line.isupper() or sum(w[0].isupper() for w in words if w and w[0].isalpha()) >= max(1, (len(words) + 1) // 2)):
+            return line.title() if line.isupper() and len(line) > 8 else line
+    return fallback
+
+
+def _split_sentences(paragraph: str) -> list[str]:
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[])", paragraph) if s.strip()]
+    return sentences if len(sentences) > 1 else [paragraph]
+
+
+def _reflow_pdf_paragraphs(text: str) -> str:
+    """Collapse hard line wraps inside prose paragraphs while keeping paragraph/heading breaks."""
+    lines = text.splitlines()
+    blocks: list[list[str]] = []
+    buf: list[str] = []
+
+    def _flush() -> None:
+        if buf:
+            blocks.append(list(buf))
+            buf.clear()
+
+    for line in lines:
+        s = line.strip()
+        if not s:
+            _flush()
+            continue
+        if re.match(r"^\[page \d+\]$", s, re.IGNORECASE):
+            _flush()
+            blocks.append([s])
+            continue
+        is_bullet = bool(re.match(r"^(?:[-•*]|\d+[.)])\s+", s))
+        is_heading = (
+            4 <= len(s) <= 80
+            and not s.endswith((".", ",", ";"))
+            and s[0].isupper()
+            and len(s.split()) <= 10
+            and not is_bullet
+        )
+        if is_heading and buf:
+            _flush()
+            blocks.append([s])
+            continue
+        if is_bullet and buf:
+            _flush()
+        buf.append(s)
+        if is_heading:
+            _flush()
+    _flush()
+    return "\n\n".join(" ".join(block) for block in blocks if block)
 
 
 def apply_source_ingest_policy(text: str, source: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -505,6 +837,26 @@ def chunk_risk(source: dict[str, Any], chunk: str) -> tuple[list[str], str]:
     return sorted(set(tags)), policy
 
 
+def _overlap_sentences(units: list[str], overlap_words: int) -> list[str]:
+    if overlap_words <= 0 or not units:
+        return []
+    kept: list[str] = []
+    word_count = 0
+    for unit in reversed(units):
+        words = unit.split()
+        if kept and word_count + len(words) > overlap_words + 15:
+            break
+        kept.append(unit)
+        word_count += len(words)
+        if word_count >= overlap_words:
+            break
+    kept.reverse()
+    if word_count > overlap_words + 20:
+        tail = " ".join(units).split()[-overlap_words:]
+        return [" ".join(tail)] if tail else []
+    return kept
+
+
 def chunk_text(text: str, max_words: int, overlap_words: int, *, min_words: int = 50) -> list[str]:
     if type(min_words) is not int or not 20 <= min_words <= max_words:
         raise ValueError("min_chunk_words must be an integer between 20 and max_words")
@@ -523,25 +875,66 @@ def chunk_text(text: str, max_words: int, overlap_words: int, *, min_words: int 
             current, current_words = [], 0
         words = paragraph.split()
         if len(words) > max_words:
-            if current:
-                chunks.append(" ".join(current).strip())
-                current, current_words = [], 0
-            step = max_words - overlap_words
-            for i in range(0, len(words), step):
-                piece = words[i : i + max_words]
-                if len(piece) >= min_words:
-                    chunks.append(" ".join(piece).strip())
+            # Split long paragraphs on sentence boundaries first.
+            for sentence in _split_sentences(paragraph):
+                s_words = sentence.split()
+                if len(s_words) > max_words:
+                    if current:
+                        chunks.append(" ".join(current).strip())
+                        current, current_words = [], 0
+                    step = max_words - overlap_words
+                    for i in range(0, len(s_words), step):
+                        piece = s_words[i : i + max_words]
+                        if len(piece) >= min_words:
+                            chunks.append(" ".join(piece).strip())
+                    continue
+                if current_words + len(s_words) > max_words and current:
+                    chunks.append(" ".join(current).strip())
+                    current = _overlap_sentences(current, overlap_words)
+                    current_words = sum(len(u.split()) for u in current)
+                current.append(sentence)
+                current_words += len(s_words)
             continue
         if current_words + len(words) > max_words and current:
             chunks.append(" ".join(current).strip())
-            tail = " ".join(current).split()[-overlap_words:] if overlap_words else []
-            current = [" ".join(tail)] if tail else []
-            current_words = len(tail)
+            current = _overlap_sentences(current, overlap_words)
+            current_words = sum(len(u.split()) for u in current)
         current.append(paragraph)
         current_words += len(words)
     if current:
         chunks.append(" ".join(current).strip())
     return [chunk for chunk in chunks if len(chunk.split()) >= min_words]
+
+
+def chunk_text_with_spans(
+    text: str,
+    *,
+    max_words: int = 240,
+    overlap_words: int = 35,
+    min_words: int = 50,
+) -> list[tuple[int, int, str]]:
+    """Sentence/paragraph-aware chunking returning (char_start, char_end, chunk_text)."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    chunks = chunk_text(cleaned, max_words=max_words, overlap_words=overlap_words, min_words=min_words)
+    if not chunks and len(cleaned.split()) >= 20:
+        chunks = [cleaned]
+    spans: list[tuple[int, int, str]] = []
+    cursor = 0
+    total_len = len(cleaned)
+    for chunk in chunks:
+        anchor = chunk[:48].strip()
+        pos = cleaned.find(anchor, max(0, cursor - 250))
+        if pos < 0:
+            pos = cursor if cursor < total_len else 0
+        end = min(total_len, pos + max(1, len(chunk)))
+        if end <= pos:
+            pos = 0
+            end = max(1, total_len)
+        spans.append((pos, end, chunk))
+        cursor = max(cursor, pos + max(1, len(chunk) // 2))
+    return spans
 
 
 def make_rows(

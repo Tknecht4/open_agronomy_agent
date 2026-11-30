@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://open.alberta.ca/dataset/b029f338-73d0-4e42-90f7-49d9234a154e",
+  "download_url": "https://open.alberta.ca/dataset/b029f338-73d0-4e42-90f7-49d9234a154e/resource/eb14f78e-2a57-4fca-a610-f2a28e3f52c0/download/5333889-2010-agri-facts-management-sodic-soils-alberta-518-20-2010-06.pdf",
+  "fetched_at": "2026-11-30T03:51:55+00:00",
+  "license_identifier": "Open Government Licence - Alberta",
+  "license_status": "redistributable",
+  "raw_bytes": 309290,
+  "raw_path": "data/raw/canada_agronomy/ab_management_sodic_soils_2010/source.pdf",
+  "raw_sha256": "db9f526150283cf7e9fb13c15cfb8d14345fa779324d60a120e7d1936ec532d8",
+  "source_id": "ab_management_sodic_soils_2010"
+}

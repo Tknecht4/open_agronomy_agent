@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/crop-management/forages/legume-inoculation-cut-fertilizer-need.html",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/crop-management/forages/legume-inoculation-cut-fertilizer-need.html",
+  "fetched_at": "2026-11-30T03:51:56+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 57823,
+  "raw_path": "data/raw/canada_agronomy/mb_legume_inoculation/source.html",
+  "raw_sha256": "43955d90317dd692338138ff889d5be0f66946bcc94e084eadb2a7d403bad503",
+  "source_id": "mb_legume_inoculation"
+}
