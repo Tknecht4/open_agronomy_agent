@@ -28,7 +28,7 @@ def test_field_lan_pairing_keeps_https_cookie_behavior(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert all("secure" in cookie.lower() for cookie in response.headers.get_list("set-cookie"))
-    assert client.get("/auth/me").status_code == 200
+    assert client.get("/api/fields").status_code == 200
     assert client.get("/api/health").json()["local_pairing"]["transport_required"] == "https"
     assert "launch_id" not in client.get("/api/health").json()["local_pairing"]
 
@@ -53,14 +53,15 @@ def test_field_pairing_rejects_http_without_consuming_token(tmp_path: Path, base
         assert not rejected.headers.get_list("set-cookie")
         assert not insecure.cookies
         assert app.state.local_pairing_consumed is False
-        assert app.state.trace_store.get_phase4_user_by_email("local-demo@open-agronomy.local") is None
-        assert insecure.get("/auth/me").status_code == 401
+        with app.state.trace_store._cursor() as cursor:
+            assert cursor.execute("SELECT COUNT(*) FROM phase4_users WHERE email = ?", ("local-demo@open-agronomy.local",)).fetchone()[0] == 0
+        assert insecure.get("/api/fields").status_code == 401
 
     secure = TestClient(app, base_url="https://field-runtime.test")
     accepted = secure.post("/auth/local-pair", json={"token": TOKEN})
     assert accepted.status_code == 200
     assert all("secure" in cookie.lower() for cookie in accepted.headers.get_list("set-cookie"))
-    assert secure.get("/auth/me").status_code == 200
+    assert secure.get("/api/fields").status_code == 200
     assert secure.post("/auth/local-pair", json={"token": TOKEN}).status_code == 409
 
 
@@ -80,6 +81,7 @@ def test_field_pairing_rejects_forwarding_metadata_even_with_https_scope(tmp_pat
     assert rejected.status_code == 403
     assert not rejected.headers.get_list("set-cookie")
     assert app.state.local_pairing_consumed is False
-    assert app.state.trace_store.get_phase4_user_by_email("local-demo@open-agronomy.local") is None
+    with app.state.trace_store._cursor() as cursor:
+        assert cursor.execute("SELECT COUNT(*) FROM phase4_users WHERE email = ?", ("local-demo@open-agronomy.local",)).fetchone()[0] == 0
     accepted = client.post("/auth/local-pair", json={"token": TOKEN})
     assert accepted.status_code == 200

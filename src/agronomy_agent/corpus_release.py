@@ -72,6 +72,9 @@ def answer_evidence_disposition(text: str, *, title: str = "") -> str:
     return "answer_evidence_candidate"
 
 
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
 def source_locator_status(locator: Mapping[str, Any] | None) -> tuple[bool, str]:
     if not isinstance(locator, Mapping):
         return False, "missing_source_locator"
@@ -79,7 +82,7 @@ def source_locator_status(locator: Mapping[str, Any] | None) -> tuple[bool, str]
     source_url = str(locator.get("source_url") or "")
     method = str(locator.get("extraction_method") or "")
     precision = str(locator.get("precision") or "")
-    if not re.fullmatch(r"[0-9a-f]{64}", raw_sha):
+    if not _SHA256_RE.fullmatch(raw_sha):
         return False, "invalid_raw_sha256"
     if not source_url.startswith(("https://", "http://")):
         return False, "missing_source_url"
@@ -92,7 +95,7 @@ def source_locator_status(locator: Mapping[str, Any] | None) -> tuple[bool, str]
             return False, "missing_document_locator"
         if not isinstance(locator.get("chunk_index"), int) or int(locator["chunk_index"]) < 0:
             return False, "invalid_chunk_index"
-        if not re.fullmatch(r"[0-9a-f]{64}", str(locator.get("chunk_text_sha256") or "")):
+        if not _SHA256_RE.fullmatch(str(locator.get("chunk_text_sha256") or "")):
             return False, "invalid_chunk_text_sha256"
     if precision in {"page_char_span", "section_char_span"}:
         start, end = locator.get("char_start"), locator.get("char_end")

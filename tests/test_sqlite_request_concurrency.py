@@ -66,7 +66,7 @@ def test_concurrent_auth_upserts_and_lists_use_one_user(tmp_path: Path) -> None:
         for _ in range(16):
             user = store.upsert_phase4_user(email="Parallel@example.test", display_name="Parallel")
             identities.add(user["id"])
-            assert store.list_phase4_organizations_for_user(user["id"]) == []
+            assert store.list_phase4_workspaces_for_user(user["id"]) == []
         assert len(identities) == 1
         return next(iter(identities))
 
@@ -130,15 +130,15 @@ def test_parallel_http_field_data_history_and_imagery_readiness(tmp_path: Path) 
     )
     with TestClient(create_app(settings)) as client:
         headers = {"X-Agronomy-User-Email": "shared-owner@example.test"}
-        created = client.post("/api/demo/fields", headers=headers, json={
+        created = client.post("/api/fields", headers=headers, json={
             "name": "Mixed requests", "field": {"region": "Alberta"}, "geometry": {"kind": "none"},
         })
         assert created.status_code == 201, created.text
         field_id = created.json()["field"]["field_context_id"]
         paths = [
-            f"/api/demo/fields/{field_id}/data",
-            f"/api/demo/fields/{field_id}/history",
-            f"/api/demo/fields/{field_id}/imagery/analytics",
+            f"/api/fields/{field_id}/data",
+            f"/api/fields/{field_id}/history",
+            f"/api/fields/{field_id}/imagery/analytics",
         ]
 
         def request(index: int) -> int:
@@ -163,7 +163,10 @@ def test_concurrent_personal_workspace_creation_is_single_transaction(tmp_path: 
         list(pool.map(lambda _: ensure(), range(8)))
     workspaces = store.list_phase4_workspaces_for_user(user_id)
     assert len(workspaces) == 1
-    assert len(store.list_phase4_organizations_for_user(user_id)) == 1
+    assert store._conn.execute(
+        "SELECT COUNT(*) FROM phase4_memberships WHERE user_id = ? AND status = 'active'",
+        (user_id,),
+    ).fetchone()[0] == 1
 
 
 def test_failed_personal_workspace_creation_rolls_back_organization(tmp_path: Path, monkeypatch) -> None:
@@ -177,7 +180,10 @@ def test_failed_personal_workspace_creation_rolls_back_organization(tmp_path: Pa
     monkeypatch.setattr(store, "create_phase4_workspace", fail_workspace)
     with pytest.raises(RuntimeError, match="workspace creation failed"):
         store.ensure_personal_workspace(user_id)
-    assert store.list_phase4_organizations_for_user(user_id) == []
+    assert store._conn.execute(
+        "SELECT COUNT(*) FROM phase4_memberships WHERE user_id = ? AND status = 'active'",
+        (user_id,),
+    ).fetchone()[0] == 0
     assert store.list_phase4_workspaces_for_user(user_id) == []
     monkeypatch.setattr(store, "create_phase4_workspace", original_create)
     store.ensure_personal_workspace(user_id)

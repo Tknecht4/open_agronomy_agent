@@ -27,8 +27,8 @@ def test_jobs_retain_results_and_old_geometry_without_scope_leak(runtime, monkey
     retry = client.post(f'/api/fields/{field_id}/imagery-jobs', headers=OWNER, json=request)
     assert retry.json()['id']==job_id
     assert len(client.get(f'/api/fields/{field_id}/imagery-jobs', headers=OWNER).json()['jobs'])==1
-    field = client.get('/api/demo/fields',headers=OWNER).json()['fields'][0]
-    edited = client.patch(f'/api/demo/fields/{field_id}', headers=OWNER, json={'name':'Moved','field':{},'geometry':{'kind':'point','point':{'lat':40.2,'lon':-103.2}},'expectedUpdatedAt':field['updatedAt']})
+    field = client.get('/api/fields',headers=OWNER).json()['fields'][0]
+    edited = client.patch(f'/api/fields/{field_id}', headers=OWNER, json={'name':'Moved','field':{},'geometry':{'kind':'point','point':{'lat':40.2,'lon':-103.2}},'expectedUpdatedAt':field['updatedAt']})
     assert edited.status_code == 200, edited.text
     historical = client.get(f'/api/imagery-jobs/{job_id}',headers=OWNER).json()
     assert not historical['current_geometry']

@@ -56,7 +56,16 @@ _ADMIN_LAYERS = {
 
 def _pack_root() -> Path | None:
     raw = os.getenv("AGRONOMY_AGENT_ADMINISTRATIVE_PACK_ROOT")
-    return Path(raw).expanduser() if raw else None
+    if raw:
+        return Path(raw).expanduser()
+    from agronomy_agent.server.services.geospatial_service import get_managed_app_data_dir
+
+    app_data_dir = get_managed_app_data_dir()
+    if app_data_dir is not None:
+        managed = app_data_dir / "spatial-packs" / "field-location-v1"
+        if managed.is_dir():
+            return managed
+    return None
 
 
 def _candidates(layer_id: str, field_shape: Any, root: Path | None) -> tuple[dict[str, Any], list[tuple[dict, Any]]]:
@@ -149,12 +158,34 @@ def mapped_location(field: dict[str, Any], *, geometry_revision_id: str | None =
         locality_name = locality["name"] if locality else None
         reported_country = field.get("country")
         reported_region = field.get("province_state")
+        accepted_regions = (
+            {
+                region_name.casefold(),
+                str(region.get("province_abbreviation", "")).rstrip(".").casefold(),
+                str(region.get("abbreviation", "")).rstrip(".").casefold(),
+            }
+            if region and region_name
+            else set()
+        )
+        region_matches = True
+        if region and reported_region:
+            cleaned_region = reported_region.rstrip(".").casefold()
+            if cleaned_region in accepted_regions:
+                region_matches = True
+            elif "," in cleaned_region:
+                parts = [part.strip().rstrip(".") for part in cleaned_region.split(",") if part.strip()]
+                region_matches = bool(
+                    parts
+                    and (
+                        (parts[0] in accepted_regions and (len(parts) == 1 or parts[-1] == country.casefold()))
+                        or parts[-1] in accepted_regions
+                    )
+                )
+            else:
+                region_matches = False
         conflict = bool(
             reported_country and reported_country != country
-            or region and reported_region and reported_region.rstrip(".").casefold() not in {
-                region_name.casefold(), str(region.get("province_abbreviation", "")).rstrip(".").casefold(),
-                str(region.get("abbreviation", "")).casefold(),
-            }
+            or (region and reported_region and not region_matches)
         )
         return {
             **base, "status": "conflict" if conflict else "resolved" if region and locality else "partial",

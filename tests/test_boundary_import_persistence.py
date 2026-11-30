@@ -36,7 +36,7 @@ def settings(tmp_path, monkeypatch):
 
 
 def create(client, body):
-    result = client.post("/api/demo/fields", headers=OWNER, json=body)
+    result = client.post("/api/fields", headers=OWNER, json=body)
     assert result.status_code == 201, result.text
     return result.json()["field"]
 
@@ -57,7 +57,7 @@ def test_client_import_snapshot_survives_save_reload_and_metadata_edit(settings)
         body = deepcopy(original)
         del body["boundaryImport"]
         body["name"] = "Renamed historic source field"
-        updated = client.patch(f"/api/demo/fields/{field['id']}", headers=OWNER, json=body)
+        updated = client.patch(f"/api/fields/{field['id']}", headers=OWNER, json=body)
         assert updated.status_code == 200, updated.text
         assert updated.json()["field"]["boundaryImport"] == lineage
         assert updated.json()["field"]["fieldRevision"]["snapshot_sha256"] == field["fieldRevision"]["snapshot_sha256"]
@@ -65,7 +65,7 @@ def test_client_import_snapshot_survives_save_reload_and_metadata_edit(settings)
         assert record["metadata"]["open_agronomy_agent"]["boundary_import"] == lineage
         assert record["crop_current"] is None
     with TestClient(create_app(settings)) as reloaded:
-        saved = reloaded.get("/api/demo/fields", headers=OWNER).json()["fields"][0]
+        saved = reloaded.get("/api/fields", headers=OWNER).json()["fields"][0]
         assert saved["boundaryImport"] == lineage
         assert saved["crop"] == ""
 
@@ -77,7 +77,7 @@ def test_geometry_edit_supersedes_and_explicit_clear_removes_source_snapshot(set
         body = deepcopy(original)
         del body["boundaryImport"]
         body["geometry"]["point"]["lon"] = -112.0
-        updated = client.patch(f"/api/demo/fields/{field['id']}", headers=OWNER, json=body)
+        updated = client.patch(f"/api/fields/{field['id']}", headers=OWNER, json=body)
         assert updated.status_code == 200, updated.text
         changed = updated.json()["field"]["boundaryImport"]
         assert changed["binding_status"] == "superseded_geometry_edit"
@@ -87,7 +87,7 @@ def test_geometry_edit_supersedes_and_explicit_clear_removes_source_snapshot(set
         assert changed["selected_feature"] == field["boundaryImport"]["selected_feature"]
         assert updated.json()["field"]["fieldRevision"]["snapshot_sha256"] != field["fieldRevision"]["snapshot_sha256"]
         body["boundaryImport"] = None
-        cleared = client.patch(f"/api/demo/fields/{field['id']}", headers=OWNER, json=body)
+        cleared = client.patch(f"/api/fields/{field['id']}", headers=OWNER, json=body)
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["field"]["boundaryImport"] is None
 
@@ -131,9 +131,9 @@ def test_invalid_receipt_refuses_entire_field_create(settings, bad):
     with TestClient(create_app(settings)) as client:
         body = payload()
         body["boundaryImport"]["import_receipt"]["source_bytes"] = bad
-        response = client.post("/api/demo/fields", headers=OWNER, json=body)
+        response = client.post("/api/fields", headers=OWNER, json=body)
         assert response.status_code == 422, response.text
-        assert client.get("/api/demo/fields", headers=OWNER).json()["fields"] == []
+        assert client.get("/api/fields", headers=OWNER).json()["fields"] == []
 
 
 def test_invalid_import_update_preserves_original_field_and_lineage(settings):
@@ -144,9 +144,9 @@ def test_invalid_import_update_preserves_original_field_and_lineage(settings):
         body["name"] = "Invalid replacement"
         body["geometry"]["point"]["lon"] = -112.0
         body["boundaryImport"]["import_receipt"]["source_sha256"] = "not-a-digest"
-        response = client.patch(f"/api/demo/fields/{field['id']}", headers=OWNER, json=body)
+        response = client.patch(f"/api/fields/{field['id']}", headers=OWNER, json=body)
         assert response.status_code == 422, response.text
-        saved = client.get("/api/demo/fields", headers=OWNER).json()["fields"][0]
+        saved = client.get("/api/fields", headers=OWNER).json()["fields"][0]
         assert saved["name"] == field["name"]
         assert saved["geometry"] == field["geometry"]
         assert saved["boundaryImport"] == field["boundaryImport"]

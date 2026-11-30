@@ -16,30 +16,28 @@ function SourceValues({ source, values }: { source: string; values: unknown }) {
       <div><dt>Mean temperature</dt><dd>{number(object(parameters.T2M).mean, ' °C')}</dd></div>
       <div><dt>Rain + snow water equivalent</dt><dd>{number(object(parameters.PRECTOTCORR).sum, ' mm')}</dd></div>
       <div><dt>Days reported</dt><dd>{number(raw.observed_day_count, '')} of {number(raw.requested_day_count, '')}</dd></div>
-    </dl><small>Gridded historical weather; totals cover available days only.</small></>
+    </dl></>
   }
   if (source === 'soil') {
     const landscapes = Array.isArray(raw.landscapes) ? raw.landscapes.map(object) : []
     const mapUnits = Array.isArray(raw.map_units) ? raw.map_units.map(object) : []
     return <>{landscapes.slice(0, 3).map((row, index) => <p key={index}>{text(row.soil_great_group) || text(row.soil_order) || 'Unnamed soil landscape'}</p>)}
-      {mapUnits.slice(0, 3).map((row, index) => <p key={index}>{text(row.muname) || text(row.name) || 'Mapped soil unit'}</p>)}<small>Mapped soil context. Confirm field conditions with observations and soil tests.</small></>
+      {mapUnits.slice(0, 3).map((row, index) => <p key={index}>{text(row.muname) || text(row.name) || 'Mapped soil unit'}</p>)}</>
   }
   if (source === 'crop_cover') {
     if (raw.status === 'not_applicable') return null
     const facts = cropCoverFacts(raw)
-    return facts.length ? <>{facts.map(fact => <p key={fact}>{fact}</p>)}
-      <small>Check the boundary and year, then use planting, harvest or scouting records to verify mixed classes.</small>
-    </> : <p>Previous point-sample result. Refresh to check mapped coverage.</p>
+    return facts.length ? <>{facts.map(fact => <p key={fact}>{fact}</p>)}</> : <p>Previous point-sample result. Refresh to check mapped coverage.</p>
   }
   if (source === 'imagery') {
     const scenes = Array.isArray(raw.scenes) ? raw.scenes.map(object) : []
     const latest = scenes.map(row => text(row.acquired_at)).filter(Boolean).sort().pop()
-    return <><p>{scenes.length} images found in the last search{latest ? ` · latest ${displayDate(latest)}` : ''}</p><small>Catalog results only; image quality over this field has not been checked.</small></>
+    return <p>{scenes.length} images found in the last search{latest ? ` · latest ${displayDate(latest)}` : ''}</p>
   }
   return null
 }
 
-export function FieldSourceSummary({ source, result, onOpen }: { source: string; result: SourceState; onOpen?: () => void }) {
+export function FieldSourceSummary({ source, result }: { source: string; result: SourceState }) {
   const successful = ['available', 'partial', 'no_match', 'not_applicable'].includes(result.availability)
   const retained = successful ? result : result.last_success
   const raw = object(retained?.values)
@@ -52,7 +50,6 @@ export function FieldSourceSummary({ source, result, onOpen }: { source: string;
     {retained?.values ? <>{!successful ? <p>Previous successful check · {retained.freshness === 'stale' ? 'out of date' : 'retained'}</p> : null}<SourceValues source={source} values={retained.values} /></> : null}
     {result.fetched_at ? <small className="field-source-checked">Checked {displayDate(result.fetched_at, true)}</small> : null}
     {result.message && (!successful || result.availability === 'not_applicable') ? <p>{result.message}</p> : null}
-    {(result.values || result.message || result.last_success) ? <details><summary>Coverage & source details</summary>{name ? <p><strong>{name}</strong></p> : null}<p>{result.message}</p>{text(raw.coverage) ? <p>{text(raw.coverage)}</p> : null}{safeSourceUrl(sourceUrl) ? <a href={sourceUrl} target="_blank" rel="noreferrer">Open source</a> : null}{result.observed_at ? <p>Observation: {String(result.observed_at).length === 4 ? result.observed_at : displayDate(String(result.observed_at))}</p> : null}<details><summary>Technical source record</summary><pre>{JSON.stringify({ ...result, last_success: result.last_success ? { ...result.last_success, values: result.last_success.values } : undefined }, null, 2)}</pre></details></details> : null}
-    {onOpen ? <button type="button" onClick={onOpen}>{source === 'imagery' ? 'View imagery' : 'View soil & terrain'}</button> : null}
+    {(name || text(raw.coverage) || safeSourceUrl(sourceUrl) || result.observed_at) ? <details><summary>Source details</summary>{name ? <p><strong>{name}</strong></p> : null}{text(raw.coverage) ? <p>{text(raw.coverage)}</p> : null}{safeSourceUrl(sourceUrl) ? <a href={sourceUrl} target="_blank" rel="noreferrer">Open source</a> : null}{result.observed_at ? <p>Observation: {String(result.observed_at).length === 4 ? result.observed_at : displayDate(String(result.observed_at))}</p> : null}</details> : null}
   </section>
 }

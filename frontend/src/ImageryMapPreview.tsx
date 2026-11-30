@@ -74,7 +74,7 @@ export default function ImageryMapPreview({ jobId, chipHash, geometry, geometryK
     {!overlay ? <button type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Preparing image…' : onShowImage ? 'Show NDVI on map' : 'View image on field map'}</button> : <>
       <h4>NDVI · {displayDate(acquiredAt)}</h4>
       <label>Image opacity<input aria-label="Image opacity" type="range" min="0" max="1" step="0.05" value={opacity} onChange={event => setOpacity(Number(event.target.value))} /></label>
-      <div className="farm-map"><Suspense fallback={<p>Loading image map…</p>}><LeafletFieldMap mode="inspect" scenarioId="analysis" fieldLabel="Analysis boundary" fieldKey={geometryKey} geometry={geometry} analyticalOverlay={layer} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} /></Suspense></div>
+      <div className="farm-map"><Suspense fallback={<p>Loading image map…</p>}><LeafletFieldMap mode="inspect" scenarioId="analysis" fieldLabel="Analysis boundary" fieldKey={geometryKey} geometry={geometry} analyticalOverlay={layer} regionalCandidates={[]} regionalFeatureCollection={null} onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} showContextLayers={false} /></Suspense></div>
       <ImageColorLegend scale={overlay.color_scale} />
       <small>{overlay.boundary} Basemap imagery has separate acquisition dates.</small>
     </>}

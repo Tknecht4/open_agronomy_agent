@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agronomy_agent.answer_safety import normalize_public_answer
+from agronomy_agent.answer_safety import normalize_general_answer
 from agronomy_agent.evals import (
     aggregate,
     enrich_eval_metadata_with_expected_source_trace,
@@ -37,7 +37,7 @@ def main() -> int:
     parser.add_argument(
         "--normalize",
         action="store_true",
-        help="Apply legacy public-answer normalization before scoring. Disabled by default because it changes model output.",
+        help="Apply general-answer normalization before scoring. Disabled by default because it changes model output.",
     )
     args = parser.parse_args()
 
@@ -57,7 +57,7 @@ def main() -> int:
         item = suite_by_id[eval_id]
         original_output = str(row.get("output", ""))
         normalized_output = (
-            normalize_public_answer(original_output, question=eval_question(item))
+            normalize_general_answer(original_output, question=eval_question(item))
             if args.normalize
             else original_output
         )

@@ -4,9 +4,20 @@ import { apiGet, apiPatch, apiPost } from './api'
 import { recoverableLazy as lazy } from './WorkspaceSectionBoundary'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { fieldArea, readableError, type Farm, type FarmOverview, type FieldSummary } from './farmTypes'
-import type { FieldGeometry } from './fieldGeometry'
+import {
+  createGeometryHistory,
+  currentGeometryHistory,
+  hasEditableBoundary,
+  pushGeometryHistory,
+  redoGeometryHistory,
+  undoGeometryHistory,
+  type FieldGeometry,
+  type GeometryHistory,
+  type MapMode,
+} from './fieldGeometry'
 import { decodeImageryOverlay, ImageColorLegend, type FieldMapImage, type ShowFieldImage } from './ImageryMapPreview'
 import { FarmDirectory } from './FarmDirectory'
+import { FieldInlineEditor } from './FieldInlineEditor'
 import './FarmWorkspace.css'
 
 const LeafletFieldMap = lazy(() => import('./LeafletFieldMap').then(m => ({ default: m.LeafletFieldMap })), 'Farm map')
@@ -25,10 +36,11 @@ const readScope = () => {
   }
 }
 
-export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddField, onEditField, onAsk, onGeneralQuestion, onFieldsImported }: {
+export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddField, onAsk, onGeneralQuestion, onFieldsImported, onFieldsChanged, onManageDataPacks }: {
   mode: 'farms' | 'records'; allowNetwork: boolean; refreshKey: string
-  onAddField: (farmId: string | null) => void; onEditField: (fieldId: string) => void
-  onAsk: (fieldId: string, question?: string, season?: number, imageryJobId?: string) => void; onGeneralQuestion: () => void; onFieldsImported: () => void
+  onAddField: (farmId: string | null) => void
+  onAsk: (fieldId: string, question?: string, season?: number, imageryJobId?: string) => void; onGeneralQuestion: () => void
+  onFieldsImported: () => void; onFieldsChanged?: () => void; onManageDataPacks?: () => void
 }) {
   const [scope, setScope] = useState(readScope)
   const [farms, setFarms] = useState<Farm[]>([])
@@ -53,12 +65,25 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
   const [narrowPane, setNarrowPane] = useState<'details' | 'map'>('details')
   const [image, setImage] = useState<(FieldMapImage & { url: string }) | null>(null)
   const [opacity, setOpacity] = useState(.85)
+  const [editingFieldId, setEditingFieldId] = useState('')
+  const [editMode, setEditMode] = useState<MapMode>('edit')
+  const [editHistory, setEditHistory] = useState<GeometryHistory>(() => createGeometryHistory(emptyGeometry))
+  const [editStatus, setEditStatus] = useState('')
+  const [editBusy, setEditBusy] = useState(false)
+  const editGeometry = currentGeometryHistory(editHistory)
+  const canUndoEdit = editHistory.index > 0
+  const canRedoEdit = editHistory.index < editHistory.entries.length - 1
   const request = useRef(0)
   const openFieldButton = useRef<HTMLButtonElement>(null)
   const backToMapButton = useRef<HTMLButtonElement>(null)
 
   const records = mode === 'records'
   const detailOpen = !records && Boolean(scope.field) && !scope.mapView
+  const editingField = detailOpen && Boolean(editingFieldId) && editingFieldId === scope.field
+  const notifyFieldsChanged = () => {
+    if (onFieldsChanged) onFieldsChanged()
+    else onFieldsImported()
+  }
   const previousDetailOpen = useRef(detailOpen)
   const selectedField = overview?.fields.find(field => field.id === scope.field)
   const field = detailOpen && summary?.id === scope.field && summary.season === scope.season ? summary : null
@@ -87,7 +112,7 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
     setImage(next ? { ...next, url: URL.createObjectURL(decodeImageryOverlay(next.overlay)) } : null)
     if (next) setNarrowPane('map')
   }
-  const visibleImage = detailOpen && scope.tab === 'imagery' && image?.geometryKey === selectedField?.geometry_revision_id ? image : null
+  const visibleImage = detailOpen && !editingField && scope.tab === 'imagery' && image?.geometryKey === selectedField?.geometry_revision_id ? image : null
   useEffect(() => {
     if (image) return () => URL.revokeObjectURL(image.url)
   }, [image])
@@ -95,6 +120,69 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
     setImage(null)
     setNarrowPane('details')
   }, [detailOpen, scope.field, scope.tab, selectedField?.geometry_revision_id])
+  useEffect(() => {
+    if (!detailOpen || editingFieldId !== scope.field) {
+      setEditingFieldId('')
+      setEditStatus('')
+    }
+  }, [detailOpen, scope.field])
+
+  const pushEditGeometry = (next: FieldGeometry) => {
+    setEditHistory(current => pushGeometryHistory(current, next))
+  }
+
+  const syncEditModeAfterHistoryMove = (previous: FieldGeometry, restored: FieldGeometry) => {
+    if (!hasEditableBoundary(restored)) {
+      if (editMode !== 'boundary') setEditMode('boundary')
+    } else if (editMode !== 'edit' && (previous.kind === 'none' || editMode === 'inspect')) {
+      setEditMode('edit')
+    }
+  }
+
+  const undoEditGeometry = () => {
+    if (editBusy || !canUndoEdit) return
+    const previous = currentGeometryHistory(editHistory)
+    const nextHistory = undoGeometryHistory(editHistory)
+    const restored = currentGeometryHistory(nextHistory)
+    setEditHistory(nextHistory)
+    syncEditModeAfterHistoryMove(previous, restored)
+    setEditStatus('Undid boundary change.')
+  }
+
+  const redoEditGeometry = () => {
+    if (editBusy || !canRedoEdit) return
+    const previous = currentGeometryHistory(editHistory)
+    const nextHistory = redoGeometryHistory(editHistory)
+    const restored = currentGeometryHistory(nextHistory)
+    setEditHistory(nextHistory)
+    syncEditModeAfterHistoryMove(previous, restored)
+    setEditStatus('Redid boundary change.')
+  }
+
+  const startEditingField = () => {
+    if (!scope.field) return
+    const currentGeometry = field?.geometry || selectedField?.geometry || emptyGeometry
+    setEditingFieldId(scope.field)
+    setEditHistory(createGeometryHistory(currentGeometry))
+    if (hasEditableBoundary(currentGeometry)) {
+      setEditMode('edit')
+      setEditStatus('Drag corners to reshape, drag midpoints or click an edge to add a corner, or right-click / Shift-click a corner to remove it.')
+    } else {
+      setEditMode('boundary')
+      setEditStatus(
+        currentGeometry.kind === 'point'
+          ? 'This field has a legacy point location. Click corners on the map to draw a polygon boundary, or import one.'
+          : 'Click around the field edge on the map, or import a boundary.',
+      )
+    }
+    setImage(null)
+  }
+
+  const cancelEditingField = () => {
+    if (editBusy) return
+    setEditingFieldId('')
+    setEditStatus('')
+  }
 
   const updateScope = (patch: Partial<typeof scope>, replace = false) => {
     const next = { ...scope, ...patch }
@@ -234,8 +322,8 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
       </div>
       {!records ? periodControls : null}
       {field ? <div className="farm-actions">
-        <button type="button" onClick={() => onEditField(field.id)}>Edit field</button>
-        <button type="button" onClick={() => onAsk(field.id, undefined, scope.season, undefined)}>Ask about this field</button>
+        {!editingField ? <button type="button" onClick={startEditingField}>Edit field</button> : null}
+        <button type="button" disabled={editingField} onClick={() => onAsk(field.id, undefined, scope.season, undefined)}>Ask about this field</button>
       </div> : null}
       {!records && !detailOpen ? <div className="farm-actions">
         <button type="button" onClick={() => openFarmForm(null)}>Create farm</button>
@@ -262,16 +350,54 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
         </div> : null}
         <div className="farm-list-column">
           {detailOpen ? <>
-            <div className="farm-back-bar">
-              <button ref={backToMapButton} type="button" className="farm-back-to-map" onClick={() => updateScope({ farm: farmId, mapView: true })}>
-                <ArrowLeft size={16} aria-hidden="true" />Back to farms
-              </button>
-            </div>
-            <Suspense fallback={<p role="status">Opening field…</p>}>
-              <FieldDossier key={scope.field} field={field} summaryError={summaryError} fieldId={scope.field} season={scope.season} tab={scope.tab} farms={farms} allowNetwork={allowNetwork} unit={unit}
-                onShowImage={showImage} onTab={tab => updateScope({ farm: farmId, tab })} onChanged={() => setRefresh(value => value + 1)} onEdit={() => onEditField(scope.field)}
-                onAsk={(question, imageryJobId) => onAsk(scope.field, question, scope.season, imageryJobId)} />
-            </Suspense>
+            {!editingField ? (
+              <div className="farm-back-bar">
+                <button ref={backToMapButton} type="button" className="farm-back-to-map" onClick={() => updateScope({ farm: farmId, mapView: true })}>
+                  <ArrowLeft size={16} aria-hidden="true" />Back to farms
+                </button>
+              </div>
+            ) : null}
+            {editingField ? (
+              <FieldInlineEditor
+                key={scope.field}
+                fieldId={scope.field}
+                initialName={field?.name || selectedField?.name || ''}
+                initialGeometry={field?.geometry || selectedField?.geometry || emptyGeometry}
+                unit={unit}
+                mode={editMode}
+                draftGeometry={editGeometry}
+                draftStatus={editStatus}
+                canUndo={canUndoEdit}
+                canRedo={canRedoEdit}
+                onUndo={undoEditGeometry}
+                onRedo={redoEditGeometry}
+                onModeChange={setEditMode}
+                onDraftGeometryChange={pushEditGeometry}
+                onDraftStatusChange={setEditStatus}
+                onBusyChange={setEditBusy}
+                onFocusMap={() => setNarrowPane('map')}
+                onSaved={() => {
+                  setEditingFieldId('')
+                  setEditStatus('')
+                  setRefresh(value => value + 1)
+                  notifyFieldsChanged()
+                }}
+                onDeleted={() => {
+                  setEditingFieldId('')
+                  setEditStatus('')
+                  updateScope({ farm: farmId, field: '', tab: 'overview' })
+                  setRefresh(value => value + 1)
+                  notifyFieldsChanged()
+                }}
+                onCancel={cancelEditingField}
+              />
+            ) : (
+              <Suspense fallback={<p role="status">Opening field…</p>}>
+                <FieldDossier key={scope.field} field={field} summaryError={summaryError} fieldId={scope.field} season={scope.season} tab={scope.tab} farms={farms} allowNetwork={allowNetwork} unit={unit}
+                  onShowImage={showImage} onTab={tab => updateScope({ farm: farmId, tab })} onChanged={() => { setRefresh(value => value + 1); onFieldsChanged?.() }} onEdit={startEditingField}
+                  onAsk={(question, imageryJobId) => onAsk(scope.field, question, scope.season, imageryJobId)} />
+              </Suspense>
+            )}
           </> : empty ? <div className="farm-empty">
             <h2>Add your first farm</h2>
             <button type="button" onClick={onGeneralQuestion}>Ask a question</button>
@@ -316,11 +442,26 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
               <label>Opacity<input aria-label="Image opacity" type="range" min="0" max="1" step=".05" value={opacity} onChange={event => setOpacity(Number(event.target.value))} /></label>
             </div> : null}
             <Suspense fallback={<p role="status">Loading farm map…</p>}>
-              <LeafletFieldMap mode="inspect" scenarioId="farm-overview" fieldLabel={selectedField?.name || ''} fieldKey={selectedField?.id || (searchPoint.kind !== 'none' ? 'coordinates' : 'farm')}
-                geometry={geometry} fieldCollection={mapFields} collectionKey={farmId || 'all'} collectionMaxZoom={13} viewportKey="farm-overview"
-                focusRequest={focusRequest} onSelectField={selectField}
+              <LeafletFieldMap mode={editingField ? editMode : 'inspect'} scenarioId="farm-overview" fieldLabel={selectedField?.name || ''} fieldKey={selectedField?.id || (searchPoint.kind !== 'none' ? 'coordinates' : 'farm')}
+                geometry={editingField ? editGeometry : geometry} fieldCollection={editingField ? mapFields.filter(item => item.id !== scope.field) : mapFields} collectionKey={farmId || 'all'} collectionMaxZoom={13} viewportKey="farm-overview"
+                focusRequest={focusRequest} onSelectField={editingField ? undefined : selectField}
                 analyticalOverlay={visibleImage ? { url: visibleImage.url, bounds: visibleImage.overlay.bounds, opacity } : undefined} regionalCandidates={[]} regionalFeatureCollection={null}
-                onGeometryChange={() => {}} onStatusChange={() => {}} allowNetwork={allowNetwork} />
+                onGeometryChange={editingField ? pushEditGeometry : () => {}} onStatusChange={editingField ? setEditStatus : () => {}}
+                onFinishBoundary={editingField ? () => setEditMode('edit') : undefined}
+                hideCancelAction={editingField}
+                hideUndoRedoActions={editingField}
+                onUndo={editingField ? undoEditGeometry : undefined}
+                onRedo={editingField ? redoEditGeometry : undefined}
+                canUndo={editingField ? canUndoEdit : false}
+                canRedo={editingField ? canRedoEdit : false}
+                onCancelDrawing={editingField && editMode === 'boundary' ? () => {
+                  const restored = structuredClone(field?.geometry || selectedField?.geometry || emptyGeometry)
+                  pushEditGeometry(restored)
+                  setEditMode(hasEditableBoundary(restored) ? 'edit' : 'boundary')
+                  setEditStatus('Drawing cancelled. Restored the previous boundary.')
+                } : undefined}
+                onManageDataPacks={onManageDataPacks}
+                allowNetwork={allowNetwork} />
             </Suspense>
           </div>
           {!detailOpen ? <details className="farm-coordinate-disclosure">
@@ -335,14 +476,17 @@ export default function FarmWorkspace({ mode, allowNetwork, refreshKey, onAddFie
     ) : null}
     {importOpen ? <Suspense fallback={<p>Opening import…</p>}>
       <FieldImportDialog farms={farms} initialFarm={farm && !farm.archived ? farm.id : ''} allowNetwork={allowNetwork} onClose={() => setImportOpen(false)}
-        onSaved={() => { setRefresh(value => value + 1); onFieldsImported() }} />
+        onSaved={() => { setRefresh(value => value + 1); notifyFieldsChanged() }} />
     </Suspense> : null}
     {newFarm ? <WorkspaceDialog title={editFarm ? 'Manage farm' : 'Create farm'} busy={saving} onClose={() => { if (!saving) setNewFarm(false) }}>
       <form className="farm-form" onSubmit={event => { event.preventDefault(); void saveFarm() }}>
         <label>Farm name<input data-dialog-initial-focus value={farmName} onChange={event => setFarmName(event.target.value)} maxLength={160} required /></label>
         {editFarm ? <label><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />Archive farm (move its fields first)</label> : null}
         {error ? <p role="alert">{error}</p> : null}
-        <button type="submit" className="primary-button" disabled={saving || !farmName.trim()}>{saving ? 'Saving…' : editFarm ? 'Save farm' : 'Create farm'}</button>
+        <footer>
+          <button type="button" disabled={saving} onClick={() => setNewFarm(false)}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={saving || !farmName.trim()}>{saving ? 'Saving…' : editFarm ? 'Save farm' : 'Create farm'}</button>
+        </footer>
       </form>
     </WorkspaceDialog> : null}
   </section>

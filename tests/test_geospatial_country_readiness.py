@@ -166,7 +166,7 @@ def test_saved_field_country_and_import_snapshot_survive_api_reload_without_crop
             "source_feature_id": "native-field-17", "properties": original_properties}}
     headers = {"X-Agronomy-User-Email": "synthetic-ingestion@example.test"}
     client = TestClient(app_module.create_app(build_settings(db_path=tmp_path / "state.sqlite3", artifact_root=tmp_path / "artifacts", network_mode="offline")))
-    created = client.post("/api/demo/fields", headers=headers, json={"name": "Synthetic imported field",
+    created = client.post("/api/fields", headers=headers, json={"name": "Synthetic imported field",
         "field": {"jurisdiction": jurisdiction}, "geometry": {"kind": "point", "point": {"lon": -93.5, "lat": 42.1}},
         "boundaryImport": snapshot})
     assert created.status_code == 201, created.text
@@ -179,7 +179,7 @@ def test_saved_field_country_and_import_snapshot_survive_api_reload_without_crop
     assert saved["crop"] == ""
     assert saved["boundaryImport"]["selected_feature"]["properties"] == original_properties
     assert saved["boundaryImport"]["source_attested"] is False
-    listed = client.get("/api/demo/fields", headers=headers)
+    listed = client.get("/api/fields", headers=headers)
     assert listed.status_code == 200
     reloaded = listed.json()["fields"][0]
     assert reloaded["boundaryImport"] == saved["boundaryImport"]

@@ -6,12 +6,11 @@ from html import escape
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from agronomy_agent.answer_safety import normalize_general_answer, normalize_public_answer
+from agronomy_agent.answer_safety import normalize_general_answer
 from agronomy_agent.canada_sources import apply_canadian_coverage_disclosure, apply_soileri_coverage_disclosure
 from agronomy_agent.map_component_interpretation import is_map_component_explanation_question
 from agronomy_agent.server.services.leak_guard import detect_prompt_leaks
 from agronomy_agent.geospatial.context_support import mapped_coverage_label
-from agronomy_agent.geospatial.crop_cover import coverage_facts
 from agronomy_agent.server.services.field_context_compiler import IMAGERY_BOUNDARY, SOIL_MAP_ADAPTERS, imagery_support_facts
 
 
@@ -58,6 +57,7 @@ def render_structured_answer(
     trace: dict[str, Any] | None = None,
     question: str | None = None,
     trusted_field_context: dict[str, Any] | None = None,
+    safety_postconditions_applied: bool = False,
 ) -> StructuredAnswer:
     trace = trace or {}
     literal_identifiers = _validated_field_column_identifiers(
@@ -66,16 +66,18 @@ def render_structured_answer(
     sanitized = _sanitize_markdown(_strip_leaking_lines(answer_text, literal_identifiers=literal_identifiers) if leak_findings else answer_text.strip())
     metadata = trace.get("metadata") or {}
     retrieval_policy = str(metadata.get("retrieval_policy") or "")
-    answer_profile = str(metadata.get("answer_policy_profile") or "")
     validated_calculator = _validated_calculator_answer(sanitized, trace, question)
     if validated_calculator:
         clean_answer = sanitized
     elif retrieval_policy == "user_grounded_bypass":
         clean_answer = sanitized
-    elif answer_profile == "general_agronomy":
-        clean_answer = normalize_general_answer(sanitized, question=question, route=trace.get("route"))
     else:
-        clean_answer = normalize_public_answer(sanitized)
+        clean_answer = normalize_general_answer(
+            sanitized,
+            question=question,
+            route=trace.get("route"),
+            apply_safety_postconditions=not safety_postconditions_applied,
+        )
     map_interpretation = _map_component_explanation_answer(question, trace) or _map_interpretation_answer(question, trace)
     if map_interpretation:
         clean_answer = map_interpretation
@@ -240,35 +242,6 @@ def _complete_named_regional_product_boundary(
     return answer_text
 
 
-def _keep_supporting_provenance_in_evidence_drawer(
-    trace: dict[str, Any],
-    *,
-    question: str | None = None,
-) -> bool:
-    # The deterministic map/tool summaries are currently authored in English.
-    # For a clearly French request, keep those supporting details in the evidence
-    # drawer instead of contaminating an otherwise French answer. The retrieved
-    # evidence remains visible and auditable; this is a presentation boundary,
-    # not evidence suppression.
-    if question and _looks_french(question):
-        return True
-    metadata = trace.get("metadata") if isinstance(trace.get("metadata"), dict) else {}
-    generation_bypass = (
-        metadata.get("generation_bypass")
-        if isinstance(metadata.get("generation_bypass"), dict)
-        else {}
-    )
-    if generation_bypass.get("renderer") == "statcan_field_crop_statistics.v1":
-        return True
-    field_context = metadata.get("field_context") if isinstance(metadata.get("field_context"), dict) else {}
-    field_history = field_context.get("field_history") if isinstance(field_context.get("field_history"), dict) else {}
-    if int(field_history.get("event_count") or 0) > 0:
-        return True
-    verification = metadata.get("answer_verification") if isinstance(metadata.get("answer_verification"), dict) else {}
-    reasons = verification.get("rejection_reasons")
-    return isinstance(reasons, list) and "named_product_field_decision_fast_fallback" in reasons
-
-
 def _looks_french(text: str) -> bool:
     lowered = text.lower()
     markers = re.findall(
@@ -417,24 +390,6 @@ def _localize_known_safety_boundaries(answer_text: str, *, question: str | None)
     }
     for english, french in replacements.items():
         answer_text = answer_text.replace(english, french)
-    return answer_text
-
-
-def _merge_public_adapter_context_into_answer(answer_text: str, trace: dict[str, Any]) -> str:
-    field_sentence, limitation_sentence = _public_adapter_answer_sentences(trace)
-    if field_sentence:
-        answer_text = _append_to_labeled_line(answer_text, "Field read", field_sentence)
-    if limitation_sentence:
-        answer_text = _append_to_labeled_line(answer_text, "Evidence that changes the decision", limitation_sentence)
-    return answer_text
-
-
-def _merge_map_context_into_answer(answer_text: str, trace: dict[str, Any]) -> str:
-    field_sentence, limitation_sentence = _map_context_answer_sentences(trace)
-    if field_sentence:
-        answer_text = _append_to_labeled_line(answer_text, "Field read", field_sentence)
-    if limitation_sentence:
-        answer_text = _append_to_labeled_line(answer_text, "Evidence that changes the decision", limitation_sentence)
     return answer_text
 
 
@@ -602,355 +557,6 @@ def _map_interpretation_answer(question: str | None, trace: dict[str, Any]) -> s
         "and current land use. Sample the zones separately for texture, pH, organic matter, salinity where relevant, and crop-specific nutrients; "
         "then add field and yield history, previous crops and inputs, the grower's crop objective, and current local crop and product guidance."
     )
-
-
-def _map_context_answer_sentences(trace: dict[str, Any]) -> tuple[str | None, str | None]:
-    field_context = _trace_field_context(trace)
-    if not field_context:
-        return None, None
-    intersection_bits = _map_context_intersection_bits(field_context)
-    if intersection_bits:
-        field_sentence = f"Map context checked: {'; '.join(intersection_bits[:2])}."
-    else:
-        regional_context = str(field_context.get("regional_context") or "").strip()
-        geometry_summary = str(field_context.get("geometry_summary") or "").strip()
-        if regional_context:
-            field_sentence = f"Map context checked: {regional_context}."
-        elif geometry_summary:
-            field_sentence = f"Map context checked: {geometry_summary}."
-        else:
-            field_sentence = None
-    limitation_parts = []
-    if field_sentence:
-        limitation_parts.append("official map context is a regional prior, not a replacement for soil tests, scouting, labels, grower records, or legal boundary evidence")
-    warnings = [
-        str(warning).strip()
-        for warning in field_context.get("upload_warnings", [])[:2]
-        if str(warning).strip()
-    ] if isinstance(field_context.get("upload_warnings"), list) else []
-    limitation_parts.extend(warnings)
-    limitation_sentence = f"Treat map context as a prior: {'; '.join(_dedupe(limitation_parts)[:3])}." if limitation_parts else None
-    return field_sentence, limitation_sentence
-
-
-def _map_context_intersection_bits(field_context: dict[str, Any]) -> list[str]:
-    bits: list[str] = []
-    intersections = field_context.get("regional_intersections")
-    if not isinstance(intersections, list):
-        return bits
-    for item in intersections[:4]:
-        if not isinstance(item, dict):
-            continue
-        system = str(item.get("system") or "Regional layer").strip()
-        code = str(item.get("code") or "").strip()
-        name = str(item.get("name") or "").strip()
-        label = " ".join(part for part in [system, code] if part)
-        if name:
-            label = f"{label}: {name}" if label else name
-        label = f"{label} ({mapped_coverage_label(item)})"
-        if label:
-            bits.append(label)
-    return bits
-
-
-def _public_adapter_answer_sentences(trace: dict[str, Any]) -> tuple[str | None, str | None]:
-    facts: list[str] = []
-    limitations: list[str] = []
-    unavailable: list[str] = []
-    for tool in trace.get("tool_invocations", []) or []:
-        if not isinstance(tool, dict):
-            continue
-        payload = tool.get("payload") if isinstance(tool.get("payload"), dict) else {}
-        if payload.get("kind") != "public_adapter":
-            continue
-        name = str(tool.get("name") or "")
-        status = str(payload.get("status") or "unknown")
-        summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-        if status in {"available", "available_offline_snapshot", "partial_available", "source_lane_available"}:
-            fact = _public_adapter_answer_fact(name, summary)
-            if fact:
-                facts.append(fact)
-            limitations.extend(_public_adapter_answer_limitations(name, payload))
-        else:
-            unavailable.append(_public_adapter_unavailable_phrase(name, status, payload))
-    field_sentence = None
-    if facts:
-        field_sentence = f"Checked public context: {'; '.join(_dedupe(facts)[:3])}."
-    limitation_parts = [*_prioritize_public_adapter_limitations(_dedupe(limitations))[:3], *_dedupe(unavailable)[:2]]
-    limitation_sentence = None
-    if limitation_parts:
-        limitation_sentence = f"Treat the public context as a prior: {'; '.join(limitation_parts)}."
-    return field_sentence, limitation_sentence
-
-
-def _public_adapter_answer_fact(name: str, summary: dict[str, Any]) -> str | None:
-    if name in {"aafc_nasdi_agroclimate", "canada_et_or_water_use_source_needed"}:
-        indicators = summary.get("indicator_summary") if isinstance(summary.get("indicator_summary"), dict) else {}
-        bits = []
-        for indicator, short_label in (("spi", "SPI"), ("spei", "SPEI"), ("temperature_anomaly", "temperature anomaly"), ("percent_of_average_precipitation", "precipitation")):
-            item = indicators.get(indicator) if isinstance(indicators.get(indicator), dict) else {}
-            value = item.get("value") if item.get("value") is not None else item.get("mean")
-            if value is not None:
-                units = str(item.get("units") or "").strip()
-                bits.append(f"{short_label} {value}{f' {units}' if units else ''}")
-        window = str(summary.get("time_window") or "").strip()
-        end = str(summary.get("observation_end") or "").strip()
-        window_text = " using product-specific windows" if window == "mixed" else (f" for {window}" if window else "")
-        end_text = f" ending {end}" if end else ""
-        if bits:
-            return f"AAFC NASDI regional grid context{window_text}{end_text}: {', '.join(bits[:4])}"
-        return "AAFC NASDI regional agroclimate context was checked"
-    if name == "nrcs_soil_survey_geometry":
-        count = summary.get("map_unit_count")
-        components = ((summary.get("component_summary") or {}).get("dominant_components") or []) if isinstance(summary.get("component_summary"), dict) else []
-        component_bits = []
-        for component in components[:2]:
-            if not isinstance(component, dict):
-                continue
-            label = str(component.get("component") or "").strip()
-            drainage = str(component.get("drainagecl") or "").strip()
-            hydgrp = str(component.get("hydgrp") or "").strip()
-            if label:
-                detail = label
-                if drainage or hydgrp:
-                    details = ", ".join(part for part in [drainage, f"HSG {hydgrp}" if hydgrp else ""] if part)
-                    detail = f"{detail} ({details})"
-                component_bits.append(detail)
-        if count and component_bits:
-            return f"NRCS boundary soil survey returned {count} map units, including {' and '.join(component_bits)}"
-        if count:
-            return f"NRCS boundary soil survey returned {count} map units"
-        return "NRCS boundary soil survey was checked"
-    if name == "nrcs_soil_survey_point":
-        map_units = summary.get("map_units") or []
-        first = map_units[0] if map_units and isinstance(map_units[0], dict) else {}
-        muname = first.get("muname")
-        return f"NRCS point soil survey returned {muname}" if muname else "NRCS point soil survey was checked"
-    if name in {"cropland_data_layer_geometry", "cropland_data_layer_point", "aafc_annual_crop_inventory"} and summary.get("coverage_by_year"):
-        return " / ".join(coverage_facts(summary["coverage_by_year"]))
-    if name == "cropland_data_layer_geometry":
-        sample_count = summary.get("sample_point_count")
-        years = summary.get("years") or []
-        year_summary = summary.get("year_summary") if isinstance(summary.get("year_summary"), dict) else {}
-        labels = []
-        for year in years[:2]:
-            dominant = (year_summary.get(str(year)) or year_summary.get(year) or {}).get("dominant_class") or {}
-            label = dominant.get("cdl_label")
-            count = dominant.get("count")
-            total = (year_summary.get(str(year)) or year_summary.get(year) or {}).get("sample_count")
-            if label and count and total:
-                labels.append(f"{year} {label} in {count}/{total} samples")
-            elif label:
-                labels.append(f"{year} {label}")
-        if sample_count and labels:
-            return f"CDL sampled {sample_count} boundary points, with {' and '.join(labels)}"
-        if sample_count:
-            return f"CDL sampled {sample_count} boundary points"
-        return "CDL boundary crop-cover sampling was checked"
-    if name == "cropland_data_layer_point":
-        label = summary.get("cdl_label") or summary.get("label")
-        year = summary.get("year")
-        return f"CDL point lookup returned {year} {label}" if year and label else "CDL point crop-cover lookup was checked"
-    if name == "aafc_annual_crop_inventory":
-        class_summary = summary.get("class_summary") if isinstance(summary.get("class_summary"), dict) else {}
-        dominant = class_summary.get("dominant_class") if isinstance(class_summary.get("dominant_class"), dict) else {}
-        label = dominant.get("aci_label")
-        count = dominant.get("count")
-        total = class_summary.get("sample_count")
-        year = summary.get("year")
-        if label and count and total:
-            return f"AAFC Annual Crop Inventory sampled {total} point(s): {year} {label} in {count}/{total}"
-        return "AAFC Annual Crop Inventory crop-cover sampling was checked"
-    if name == "statcan_field_crop_statistics":
-        geography = summary.get("geography") or "Canada"
-        crop = summary.get("crop") or "crop"
-        latest = ((summary.get("statistics") or {}).get("production_metric_tonnes") or {}).get("latest") or {}
-        snapshot_suffix = (
-            f"; offline snapshot {summary.get('snapshot_as_of') or 'date unknown'}"
-            if summary.get("snapshot_hit")
-            else ""
-        )
-        if latest.get("value") is not None:
-            return (
-                f"Statistics Canada reported {latest['value']} metric tonnes of {crop} for {geography} "
-                f"({str(latest.get('reference_period') or '')[:4]}{snapshot_suffix})"
-            )
-        return f"Statistics Canada regional {crop} statistics were checked for {geography}{snapshot_suffix}"
-    if name == "nasa_power_daily":
-        parameters = summary.get("parameter_summary") if isinstance(summary.get("parameter_summary"), dict) else {}
-        rain = (parameters.get("PRECTOTCORR") or {}).get("sum") if isinstance(parameters.get("PRECTOTCORR"), dict) else None
-        wind = (parameters.get("WS2M") or {}).get("mean") if isinstance(parameters.get("WS2M"), dict) else None
-        bits = []
-        if rain is not None:
-            bits.append(f"{rain} mm precipitation")
-        if wind is not None:
-            bits.append(f"{wind} m/s mean wind")
-        return f"NASA POWER checked daily weather ({', '.join(bits)})" if bits else "NASA POWER daily weather was checked"
-    if name == "daymet_single_pixel_daily":
-        start = summary.get("start")
-        end = summary.get("end")
-        variables = summary.get("variable_summary") if isinstance(summary.get("variable_summary"), dict) else {}
-        bits = []
-        prcp = (variables.get("prcp") or {}).get("sum") if isinstance(variables.get("prcp"), dict) else None
-        tmax = (variables.get("tmax") or {}).get("mean") if isinstance(variables.get("tmax"), dict) else None
-        tmin = (variables.get("tmin") or {}).get("mean") if isinstance(variables.get("tmin"), dict) else None
-        if prcp is not None:
-            bits.append(f"{prcp} mm precipitation")
-        if tmax is not None:
-            bits.append(f"{tmax} C mean Tmax")
-        if tmin is not None:
-            bits.append(f"{tmin} C mean Tmin")
-        window = f" from {start} to {end}" if start and end else ""
-        return f"Daymet checked climate-window context{window}" + (f" ({', '.join(bits)})" if bits else "")
-    if name == "openet_point_timeseries":
-        start = summary.get("start")
-        end = summary.get("end")
-        interval = summary.get("interval")
-        variable = summary.get("variable") or "ET"
-        units = summary.get("units") or "units"
-        timeseries = summary.get("timeseries_summary") if isinstance(summary.get("timeseries_summary"), dict) else {}
-        bits = []
-        if timeseries.get("sum") is not None:
-            bits.append(f"{timeseries.get('sum')} {units} total {variable}")
-        if timeseries.get("mean") is not None:
-            bits.append(f"{timeseries.get('mean')} {units} mean per {interval or 'period'}")
-        window = f" from {start} to {end}" if start and end else ""
-        return f"OpenET checked {interval or 'periodic'} evapotranspiration context{window}" + (
-            f" ({', '.join(bits)})" if bits else ""
-        )
-    if name == "nass_quickstats_crop_stats":
-        crop = summary.get("crop")
-        record_count = summary.get("record_count")
-        if crop and record_count:
-            return f"NASS Quick Stats returned {record_count} regional records for {crop}"
-        return "NASS Quick Stats regional crop statistics were checked"
-    if name == "epa_ppls_product_search":
-        search_value = summary.get("search_value")
-        result_count = summary.get("result_count")
-        products = summary.get("products") if isinstance(summary.get("products"), list) else []
-        first = products[0] if products and isinstance(products[0], dict) else {}
-        first_name = first.get("product_name")
-        first_reg = first.get("epa_reg_no")
-        target = f" for {search_value}" if search_value else ""
-        count = f" returned {result_count} records" if result_count is not None else " was checked"
-        first_text = ""
-        if first_name and first_reg:
-            first_text = f", first result {first_name} ({first_reg})"
-        elif first_name:
-            first_text = f", first result {first_name}"
-        return f"EPA PPLS{target}{count}{first_text}"
-    if name == "health_canada_pmra_label_search":
-        registration = summary.get("registration_number")
-        products = summary.get("products") if isinstance(summary.get("products"), list) else []
-        first = products[0] if products and isinstance(products[0], dict) else {}
-        product_name = first.get("product_name")
-        count = summary.get("product_record_count")
-        target = f" for registration {registration}" if registration else ""
-        count_text = f" returned {count} product record" if count is not None else " was checked"
-        if count not in (None, 1):
-            count_text += "s"
-        product_text = f", product {product_name}" if product_name else ""
-        return f"Health Canada PMRA registry metadata{target}{count_text}{product_text}"
-    if summary.get("source_lane_id") and summary.get("source_name"):
-        source_name = str(summary.get("source_name") or "").strip()
-        coverage = str(summary.get("coverage") or "").strip().rstrip(".")
-        if coverage:
-            return f"{source_name} checked: {coverage}"
-        return f"{source_name} was checked"
-    return None
-
-
-def _public_adapter_answer_limitations(name: str, payload: dict[str, Any]) -> list[str]:
-    boundary = str(payload.get("boundary") or "")
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    limitations: list[str] = []
-    if summary.get("source_lane_id") and name not in {"aafc_annual_crop_inventory", "statcan_field_crop_statistics"}:
-        if boundary:
-            limitations.append(boundary)
-        else:
-            limitations.append("source cards are decision frameworks, not live field proof")
-        return limitations
-    if name.startswith("nrcs_"):
-        limitations.append("NRCS soil survey is a map-unit prior, not lab or in-field truth")
-    if name.startswith("cropland_data_layer"):
-        limitations.append("CDL describes mapped cover. Use grower records to confirm planted crops and acreage")
-    if name == "aafc_annual_crop_inventory":
-        limitations.append("AAFC Annual Crop Inventory describes mapped cover. Use grower records to confirm planted crops and acreage")
-    if name == "statcan_field_crop_statistics":
-        limitations.append("Statistics Canada is regional crop context, not field yield prediction or grower records")
-    if name == "nasa_power_daily":
-        limitations.append("NASA POWER is gridded weather context, not an on-field sensor")
-    if name == "daymet_single_pixel_daily":
-        limitations.append("Daymet is historical gridded climate context, not a current forecast")
-    if name == "openet_point_timeseries":
-        limitations.append("OpenET is ET context, not an irrigation prescription")
-    if name == "nass_quickstats_crop_stats":
-        limitations.append("NASS Quick Stats is regional statistics, not field yield prediction")
-    if name == "epa_ppls_product_search":
-        limitations.append("EPA PPLS metadata is not legal label interpretation")
-    if name == "health_canada_pmra_label_search":
-        limitations.append("Health Canada PMRA registry metadata is not legal label interpretation or current-label text")
-    if boundary and not limitations:
-        limitations.append(boundary)
-    return limitations
-
-
-def _public_adapter_unavailable_phrase(name: str, status: str, payload: dict[str, Any] | None = None) -> str:
-    if status == "not_run_in_eval":
-        summary = payload.get("summary") if isinstance((payload or {}).get("summary"), dict) else {}
-        reason = str(summary.get("not_run_reason") or "it was not executable in this run").strip()
-        return f"{_public_adapter_title(name, payload or {})} was expected but not executed, so treat that public context as unchecked ({reason})"
-    if name == "nass_quickstats_crop_stats" and status == "not_configured":
-        return "NASS Quick Stats was not configured, so regional crop statistics were not checked"
-    if name == "openet_point_timeseries" and status == "not_configured":
-        return "OpenET was not configured, so ET context was not checked"
-    return f"{name.replace('_', ' ')} status was {status}"
-
-
-def _prioritize_public_adapter_limitations(limitations: list[str]) -> list[str]:
-    priority_markers = (
-        "CDL ",
-        "NRCS ",
-        "EPA PPLS",
-        "OpenET",
-        "Daymet",
-        "NASA POWER",
-        "NASS Quick Stats",
-    )
-
-    def priority(value: str) -> int:
-        for index, marker in enumerate(priority_markers):
-            if marker in value:
-                return index
-        return len(priority_markers)
-
-    return sorted(limitations, key=priority)
-
-
-def _append_to_labeled_line(answer_text: str, label: str, sentence: str) -> str:
-    if not sentence.strip() or re.search(re.escape(sentence[: min(48, len(sentence))]), answer_text, re.IGNORECASE):
-        return answer_text
-    markdown_pattern = re.compile(
-        rf"^(\*\*{re.escape(label)}\*\*\s*\n+)(.*?)(?=\n{{2,}}\*\*[^*\n]+\*\*\s*(?:\n|$)|\Z)",
-        re.IGNORECASE | re.MULTILINE | re.DOTALL,
-    )
-    markdown_match = markdown_pattern.search(answer_text)
-    if markdown_match:
-        current = markdown_match.group(2).rstrip()
-        separator = " " if current.endswith((".", "!", "?")) else ". "
-        replacement = f"{markdown_match.group(1)}{current}{separator}{sentence.strip()}"
-        return answer_text[: markdown_match.start()] + replacement + answer_text[markdown_match.end():]
-    pattern = re.compile(rf"^({re.escape(label)}\s*:\s*)(.*)$", re.IGNORECASE | re.MULTILINE)
-    match = pattern.search(answer_text)
-    if match:
-        current = match.group(2).rstrip()
-        separator = " " if current.endswith((".", "!", "?")) else ". "
-        replacement = f"{match.group(1)}{current}{separator}{sentence.strip()}"
-        return answer_text[: match.start()] + replacement + answer_text[match.end():]
-    stripped = answer_text.rstrip()
-    if not stripped:
-        return f"**{label}**\n\n{sentence.strip()}"
-    return f"{stripped}\n\n**{label}**\n\n{sentence.strip()}"
 
 
 def _validated_calculator_answer(answer_text: str, trace: dict[str, Any], question: str | None) -> bool:
@@ -1390,13 +996,18 @@ def _field_context_used(trace: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _extract_caveats(answer_text: str, *, trace: dict[str, Any], risk_banner: str | None) -> list[str]:
     caveats: list[str] = []
+    risk_level = _risk_level(trace)
     if risk_banner:
         caveats.append(risk_banner)
-    if _risk_level(trace) == "regulated":
+    if risk_level == "regulated":
         caveats.append("Do not treat this as a product label, legal requirement, or rate recommendation.")
     if not _evidence_cards(trace):
         caveats.append("No source-backed evidence cards were available for this answer.")
-    if re.search(r"\b(local|jurisdiction|region|county|state|province)\b", answer_text, re.IGNORECASE):
+    if risk_level in {"high", "regulated"} and re.search(
+        r"\b(?:local\s+(?:rules?|regulations?|label|authority|requirements?)|jurisdiction)\b",
+        answer_text,
+        re.IGNORECASE,
+    ):
         caveats.append("Local rules, weather, and field conditions still need verification.")
     return _dedupe(caveats)
 

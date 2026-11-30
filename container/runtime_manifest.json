@@ -1,8 +1,8 @@
 {
   "schema_version": "open_agronomy_agent.edge_runtime_manifest.v1",
-  "generated_at": "2026-11-26T01:30:53+00:00",
+  "generated_at": "2026-11-30T02:47:16+00:00",
   "status": "pass",
-  "contract_sha256": "ddb1a09a58e345e04c31e82cb5eda611a873e265b6f7c2cf63df0b8416a2d9f0",
+  "contract_sha256": "d1229d4f9e2d7954ba0e9537d92d2f52ef38f6478566e0a5457a32ba31305ab9",
   "image_contract": {
     "containerfile": "Containerfile",
     "application_port": 8080,
@@ -413,21 +413,21 @@
   "runtime_assets": [
     {
       "path": "src/agronomy_agent",
-      "file_count": 221,
-      "bytes": 7054705,
-      "sha256": "1b2c5b4c6d418041e87d8d649edb88a46693315a2732a3d34ffd02cb51ba3eef"
+      "file_count": 212,
+      "bytes": 5625989,
+      "sha256": "e4d6747948a67bcf07b6be909ce95499aa58592d135dca88c9e812f20b45d6b9"
     },
     {
       "path": "frontend/src",
-      "file_count": 118,
-      "bytes": 1497084,
-      "sha256": "5b85ad895050206e5b00b0cd5aa12413448f36ad63a3768b0f781545631e67f4"
+      "file_count": 110,
+      "bytes": 1231302,
+      "sha256": "219cf4acefecb6676dbf616884fbf4a5b49b07a8343a4119fef8e696b8a2b32b"
     },
     {
       "path": "frontend/scripts",
       "file_count": 4,
-      "bytes": 19807,
-      "sha256": "797d2f3945d97d4937d6eaf6c2841863c706c68c7773604a91084e5412510079"
+      "bytes": 21168,
+      "sha256": "9963691a43ec2edf809cabfa67130b3001cc39893148b4b17b0f714fc038c197"
     },
     {
       "path": "frontend/public",
@@ -437,15 +437,15 @@
     },
     {
       "path": "scripts",
-      "file_count": 141,
-      "bytes": 1875988,
-      "sha256": "998800910f19360f12cbcccdf9e98ca062523c350a09e9f1965102736346f1bc"
+      "file_count": 139,
+      "bytes": 1869749,
+      "sha256": "a08f373e96ef9a402a9761ee3a62864cd9e2ad66e554c3197c31cfed9c3d39a5"
     },
     {
       "path": "configs",
       "file_count": 97,
-      "bytes": 403983,
-      "sha256": "3ae6f23062a4858297b14cd8c13705fe49313a0fe7fa0860d40bd60b58906793"
+      "bytes": 403900,
+      "sha256": "93aaeb5e3175bc202f8d7754e5417d7eef43bf5688c38f90260c8b558832e079"
     },
     {
       "path": "data/manifests",
@@ -467,9 +467,9 @@
     },
     {
       "path": "docs/public",
-      "file_count": 104,
-      "bytes": 9762854,
-      "sha256": "24102b366860a4109f7813c181e161af62af0df27a558e90acfa6d22224d3263"
+      "file_count": 103,
+      "bytes": 9758403,
+      "sha256": "06768d595243ecd7f362a1fdefd99d9237ca7b2a13fded0ab9cdceca1d47b1ef"
     }
   ],
   "geo_cache_seed": {
@@ -618,8 +618,8 @@
     {
       "path": "container/README.md",
       "role": "runtime_control",
-      "bytes": 5599,
-      "sha256": "541db5181bd048bd1dbb9ce78fa57dd3d0bf2e1488110b554a42b9cc5c188e20"
+      "bytes": 5585,
+      "sha256": "2682c6cffd7a491746059f4331d31d3120199d83cb7519392d2c5b84ce8336a8"
     },
     {
       "path": "container/runtime-common.sh",

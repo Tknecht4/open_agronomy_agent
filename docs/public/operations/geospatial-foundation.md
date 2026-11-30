@@ -1,10 +1,6 @@
 # Geospatial foundation and terrain screening
 
-The app now shares geometry, source definitions and raster support between map services, HLS imagery and a new terrain operator path. This is the first development slice: source discovery is available through the app API and CLI; terrain runs on an explicitly prepared local DTM. Government DEM acquisition, mosaicking and an interactive terrain UI are not yet connected.
-
-Saved Quebec polygons also have a local MAPAQ tile availability check. Follow
-the [Quebec terrain setup](quebec-terrain.md) to prepare its pinned index and
-optionally derive a private clipped vector summary.
+The app now shares geometry, source definitions and raster support between map services, HLS imagery and a new terrain operator path. This is the first development slice: source discovery is available through the CLI; terrain runs on an explicitly prepared local DTM. Government DEM acquisition, mosaicking and an interactive terrain UI are not yet connected.
 
 ## Data flow and ownership
 
@@ -64,13 +60,7 @@ PYTHONPATH=src .venv/bin/python scripts/discover_field_sources.py \
 
 Without `--online`, discovery returns `blocked_offline` and makes no request. Online discovery sends the geometry/extent to the selected provider. It fetches at most one page, at most ten records and at most 2 MiB of metadata. No pixel assets or pagination URLs are followed. A context buffer plans a search extent; it does not prove a complete upstream catchment. `no_records` means an empty returned catalog page, not verified absence of coverage. Provider errors and malformed/unknown records are kept separate.
 
-The service exposes `GET /api/geo/sources` and the workspace-authorized `POST /api/demo/fields/{field_id}/geospatial/discover`. Example JSON body:
-
-```json
-{"source_id":"ca-hrdem-mosaic-1m","context_buffer_m":250,"limit":3}
-```
-
-The latter uses only saved field geometry, respects service offline mode, and rejects in-flight results if that geometry changes. Arbitrary URLs, credentials and filesystem paths are not accepted. Existing `/imagery/search` and provider IDs remain compatible. Raster source definitions are centralized; regional vector/service definitions still live in their existing adapter registry pending a later common catalog view.
+Source discovery runs via `scripts/discover_field_sources.py` rather than a dedicated HTTP discovery route. Arbitrary URLs, credentials and filesystem paths are not accepted. Existing `/api/fields/{field_id}/imagery/search` and provider IDs remain available in the app API. Raster source definitions are centralized; regional vector/service definitions live in the spatial layer and adapter registries.
 
 ## Run terrain on a prepared local DTM
 

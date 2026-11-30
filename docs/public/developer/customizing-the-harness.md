@@ -12,7 +12,7 @@ This repository can be forked as a field workspace or as a governed agent resear
 | Local model | `configs/model.yaml`, `configs/runtime_profiles.json`, `scripts/download_model.py`, `agent.py` | Pin a revision, provision explicitly, test generation and model identity, then evaluate quality under a new run identity. |
 | Documents and graphs | `configs/rag.yaml`, `data/manifests/runtime_corpus_policy.json`, `data/derived/rag/`, `agno_runtime/` | Bind source bytes, rights, jurisdiction, locators, graph manifests, hashes, and admission before runtime use. |
 | Typed tools and adapters | `capability_registry.py`, `tools/`, `local_tools.py`, `agno_runtime/tool_adapters.py` | One canonical specification, typed result and invocation IDs, offline/failure behavior, planner, evidence, renderer, and trace tests. |
-| Persistence and private state | `server/storage/db.py`, `server/storage/runtime.py`, field-event and export services | Preserve actor/workspace checks, append history, receipt lineage, and explicit migration. |
+| Persistence and private state | `server/storage/db.py` (`sqlite_base.py`, `schema.py`, `session_store.py`, `local_workspace_store.py`, `field_store.py`), field-event and export services | Preserve actor/workspace checks, append history, receipt lineage, and explicit migration. |
 
 The active model, RAG, and runtime-profile registry are `configs/model.yaml`, `configs/rag.yaml`, and `configs/runtime_profiles.json`. A newer-looking candidate file is not active by filename. Frozen benchmark configurations and artifacts are evidence; a fork should give new experiments new identities rather than editing them.
 
@@ -43,7 +43,7 @@ quality and budget-fit evaluation separate from fake-editor regression tests.
 | Field records and soil tests | **Fields → Records & soil tests**, append-only field events, import/export sync | A measurement is a dated user observation, not a source document or a model-training row. |
 | Private reference | **Data** and `/api/private-knowledge/inspect` for bounded PDF/text/Markdown/JSON | Inspection is ephemeral, context-only, and not a governed public-corpus admission. |
 | Workspace attachment or source | Authenticated attachment/data-source routes, ingestion job status, storage | Availability and use depend on workspace policy and configured services; a queued job is not completed ingestion. |
-| Image observation and image RAG | Attachment/image jobs and `/image-rag/query` service path | A visual model observation is not a field diagnosis, representative sample, or admitted public document. |
+| Field imagery jobs | `server/imagery_job_routes.py` and isolated imagery worker | A processed spectral observation is not a field diagnosis, representative sample, or admitted public document. |
 | Shared document corpus | Source manifest/receipt → `scripts/ingest_document_sources.py` or a source-specific builder → active-store builder → runtime-policy audit | Extracted bytes are not automatically licensed, admitted, or training-authorized. |
 | Agno source intake | `scripts/ingest_agno_sources.py` and `agno_runtime/source_ingest.py` with explicit source IDs and rights | A source registry entry or download alone does not activate retrieval. |
 | U.S. NRCS analogue | `scripts/ingest_nrcs_esd_json.py`, release builder and manifests | U.S. context remains on-demand for explicit U.S./MLRA comparison, never Canadian decisive authority. |
@@ -54,7 +54,9 @@ For a new shared source, record publisher, URL or exact bytes, retrieval date, r
 
 Graphs require a stable graph ID, version, source and licence, namespace/relation ownership, checksum, and collision policy in a manifest. The runtime must fail closed on an invalid required graph. A capability requires a canonical registry specification and typed executor before adding an API button or chat trigger; see [extending the system](extending.md).
 
-Artifacts use the local filesystem and request limits run in memory. Ingest, export, image and evaluation records stay in the configured application database. Redis/S3 backend selection and the standalone queue worker were removed; do not build extensions around those retired paths.
+Artifacts use the local filesystem and application state lives in local SQLite.
+Postgres, Redis, S3 backend selection, hosted rate limiting, and the standalone
+queue worker were removed; do not build extensions around those retired paths.
 
 ## Measure before changing answer behavior
 

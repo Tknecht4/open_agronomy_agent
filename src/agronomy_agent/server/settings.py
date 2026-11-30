@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +20,8 @@ from agronomy_agent.runtime_profiles import DEFAULT_MODEL_CONFIG, DEFAULT_RAG_CO
 
 
 RETIRED_HOSTED_BACKEND_ENV_VARS = (
+    "AGRONOMY_AGENT_DB_BACKEND",
+    "AGRONOMY_AGENT_DATABASE_URL",
     "AGRONOMY_AGENT_RATE_LIMIT_BACKEND",
     "AGRONOMY_AGENT_RATE_LIMIT_FAIL_OPEN",
     "AGRONOMY_AGENT_REDIS_URL",
@@ -93,10 +97,21 @@ class ServerSettings:
     imagery_worker_python: Path | None = None
     imagery_cache_max_bytes: int = 2 * 1024**3
     imagery_min_free_bytes: int = 1024**3
+    app_data_dir: Path | None = None
 
     @property
     def db_name(self) -> str:
         return self.db_path.name
+
+    @property
+    def resolved_app_data_dir(self) -> Path:
+        if self.app_data_dir is not None:
+            return self.app_data_dir
+        return resolve_app_data_dir(db_path=self.db_path, artifact_root=self.artifact_root)
+
+    @property
+    def spatial_packs_root(self) -> Path:
+        return self.resolved_app_data_dir / "spatial-packs"
 
     @property
     def default_model_id(self) -> str:
@@ -117,6 +132,60 @@ class ServerSettings:
 
 def _coerce_path(value: str) -> Path:
     return repo_path(value)
+
+
+def is_test_runtime() -> bool:
+    """Return True when running under pytest so host app-data state never leaks into tests."""
+    return bool(os.getenv("PYTEST_CURRENT_TEST")) or "pytest" in sys.modules
+
+
+def platform_app_data_dir() -> Path:
+    """Return the default per-user application data directory outside any checkout."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Open Agronomy"
+    if os.name == "nt":
+        local_app_data = os.getenv("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
+        return base / "Open Agronomy"
+    xdg_data_home = os.getenv("XDG_DATA_HOME")
+    base = Path(xdg_data_home).expanduser() if xdg_data_home else (Path.home() / ".local" / "share")
+    return base / "open-agronomy"
+
+
+def resolve_app_data_dir(
+    *,
+    explicit: str | Path | None = None,
+    db_path: Path | None = None,
+    artifact_root: Path | None = None,
+    explicit_storage: bool = False,
+) -> Path:
+    """Resolve the managed app-data root, keeping pytest runs hermetic."""
+    repository = repo_path(".").resolve()
+    env_value = os.getenv("AGRONOMY_AGENT_APP_DATA_DIR")
+    if explicit is not None and str(explicit).strip():
+        candidate = Path(explicit).expanduser().resolve()
+    elif env_value and env_value.strip():
+        candidate = Path(env_value).expanduser().resolve()
+    elif is_test_runtime() or explicit_storage:
+        # Hermetic test isolation: never read the host user's real Application Support dir.
+        anchor: Path | None = None
+        for path in (artifact_root, db_path):
+            if path is None:
+                continue
+            resolved_parent = path.expanduser().resolve().parent
+            if not resolved_parent.is_relative_to(repository):
+                anchor = resolved_parent
+                break
+        if anchor is not None:
+            candidate = (anchor / "app-data").resolve()
+        else:
+            candidate = (Path(tempfile.gettempdir()) / f"open-agronomy-test-{os.getpid()}").resolve()
+    else:
+        candidate = platform_app_data_dir().expanduser().resolve()
+
+    if candidate.is_relative_to(repository):
+        raise ValueError("app_data_dir must be outside the Git checkout")
+    return candidate
 
 
 def build_settings(
@@ -175,13 +244,14 @@ def build_settings(
     imagery_worker_python: str | Path | None = None,
     imagery_cache_max_bytes: int | None = None,
     imagery_min_free_bytes: int | None = None,
+    app_data_dir: str | Path | None = None,
 ) -> ServerSettings:
     retired_environment = sorted(
         name for name in RETIRED_HOSTED_BACKEND_ENV_VARS if name in os.environ
     )
     if retired_environment:
         raise ValueError(
-            "Redis/S3 hosted backends were removed from the local-private runtime; "
+            "Postgres/Redis/S3 hosted backends were removed from the local-private runtime; "
             "unset retired environment variables: " + ", ".join(retired_environment)
         )
     db = _coerce_path(str(db_path or os.getenv("AGRONOMY_AGENT_DB_PATH") or "outputs/cockpit/phase3.sqlite3"))
@@ -192,12 +262,10 @@ def build_settings(
     artifact.mkdir(parents=True, exist_ok=True)
     if static_path is not None:
         static_path.mkdir(parents=True, exist_ok=True)
-    db_backend = (database_backend or os.getenv("AGRONOMY_AGENT_DB_BACKEND") or "sqlite").strip().lower()
-    if db_backend not in {"sqlite", "postgres"}:
-        raise ValueError("AGRONOMY_AGENT_DB_BACKEND must be 'sqlite' or 'postgres'")
-    db_url = database_url or os.getenv("AGRONOMY_AGENT_DATABASE_URL") or os.getenv("DATABASE_URL")
-    if db_backend == "postgres" and not db_url:
-        raise ValueError("AGRONOMY_AGENT_DATABASE_URL or DATABASE_URL is required when AGRONOMY_AGENT_DB_BACKEND=postgres")
+    db_backend = (database_backend or "sqlite").strip().lower()
+    if db_backend != "sqlite" or database_url is not None:
+        raise ValueError("Postgres hosted backend was removed from the local-private runtime; only SQLite is supported")
+    db_url = None
     limit_value = rate_limit_requests if rate_limit_requests is not None else os.getenv("AGRONOMY_AGENT_RATE_LIMIT_REQUESTS", "600")
     window_value = (
         rate_limit_window_seconds
@@ -432,9 +500,19 @@ def build_settings(
             raise ValueError("imagery cache must be outside the checkout and not a symlink")
     if imagery_python is not None and (not imagery_python.is_file() or not os.access(imagery_python, os.X_OK)):
         raise ValueError("imagery worker Python must be an existing executable")
+    resolved_app_data = resolve_app_data_dir(
+        explicit=app_data_dir,
+        db_path=db if db_path is not None else None,
+        artifact_root=artifact if artifact_root is not None else None,
+        explicit_storage=bool(
+            is_test_runtime()
+            and (db_path is not None or artifact_root is not None)
+        ),
+    )
     return ServerSettings(
         db_path=db,
         artifact_root=artifact,
+        app_data_dir=resolved_app_data,
         imagery_cache_root=imagery_root,
         imagery_worker_python=imagery_python,
         imagery_cache_max_bytes=maximum,

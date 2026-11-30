@@ -101,15 +101,3 @@ def test_inventory_rejects_overwriting_a_retained_record(tmp_path):
     assert result.returncode == 2
     assert "preserve previous inventories" in result.stderr
     assert retained.read_text() == "original retained record"
-
-
-def test_app_benchmark_metadata_routes_to_current_suite_and_labels_history():
-    from agronomy_agent.server.services.benchmark_service import open_agronomy_benchmark_summary
-
-    report = open_agronomy_benchmark_summary()
-    assert report["claim_eligible"] is False
-    assert report["execution_contract"] == "historical_legacy_agent_path"
-    assert "run_release_evaluation.py" in report["canonical_command"]
-    assert "--dry-run" in report["canonical_command"]
-    assert "run_open_agronomy_benchmark.py" in report["historical_command"]
-    assert report["external_diagnostic"]["execution_contract"] == "historical_legacy_agent_path"

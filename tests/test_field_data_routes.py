@@ -31,14 +31,14 @@ def mapping():
 def runtime(tmp_path: Path):
     settings = build_settings(db_path=tmp_path / "fields.sqlite3", artifact_root=tmp_path / "artifacts", network_mode="offline")
     client = TestClient(create_app(settings))
-    created = client.post("/api/demo/fields", headers=OWNER, json={"name": "Imported field", "field": {"crop": "wheat", "region": "Colorado", "jurisdiction": "United States"}, "geometry": {"kind": "none"}})
+    created = client.post("/api/fields", headers=OWNER, json={"name": "Imported field", "field": {"crop": "wheat", "region": "Colorado", "jurisdiction": "United States"}, "geometry": {"kind": "none"}})
     assert created.status_code == 201, created.text
     yield client, created.json()["field"]["field_context_id"], settings
     client.close()
 
 
 def preview(client, field_id):
-    response = client.post(f"/api/demo/fields/{field_id}/data/preview", headers=OWNER,
+    response = client.post(f"/api/fields/{field_id}/data/preview", headers=OWNER,
         json={"filename": "yield.csv", "base64_content": base64.b64encode(CONTENT).decode()})
     assert response.status_code == 201, response.text
     return response.json()["import_id"]
@@ -47,7 +47,7 @@ def preview(client, field_id):
 def test_upload_review_commit_query_and_reload(runtime):
     client, field_id, _ = runtime
     import_id = preview(client, field_id)
-    path = f"/api/demo/fields/{field_id}/data"
+    path = f"/api/fields/{field_id}/data"
     assert client.get(path, headers=OWNER).json() == {"imports": []}
     denied = client.post(f"{path}/{import_id}/query", headers=OWNER, json={"operation": "mean", "column": "yield_kg_ha"})
     assert denied.status_code == 422
@@ -76,7 +76,7 @@ def test_http_cscap_requires_persisted_context_and_preserves_measurement_metadat
                     for name in ("study_site", "plot_id", "year")] + [
                     {"column": "corn_yield_kg_ha", "label": "Corn grain yield at 15.5% MB", "unit": "kg/ha", "role": "measurement",
                      "aggregation": "mean", "evidence_role": "observation", "value_scope": "record"}]}
-    path = f"/api/demo/fields/{field_id}/data"
+    path = f"/api/fields/{field_id}/data"
     response = client.post(path + "/preview", headers=OWNER,
         json={"filename": "synthetic-cscap.csv", "base64_content": base64.b64encode(content).decode()})
     assert response.status_code == 201, response.text
@@ -105,23 +105,23 @@ def test_http_cscap_requires_persisted_context_and_preserves_measurement_metadat
 def test_every_field_route_checks_workspace_and_deleted_field(runtime):
     client, field_id, _ = runtime
     import_id = preview(client, field_id)
-    path = f"/api/demo/fields/{field_id}/data"
+    path = f"/api/fields/{field_id}/data"
     for response in (
         client.get(path, headers=OUTSIDER),
         client.post(f"{path}/preview", headers=OUTSIDER, json={"filename": "x.csv", "base64_content": "YQo="}),
         client.post(f"{path}/{import_id}/commit", headers=OUTSIDER, json={"mapping": mapping()}),
         client.post(f"{path}/{import_id}/query", headers=OUTSIDER, json={"operation": "count"}),
-        client.post(f"/api/demo/fields/{field_id}/imagery/search", headers=OUTSIDER,
+        client.post(f"/api/fields/{field_id}/imagery/search", headers=OUTSIDER,
             json={"provider_id": "sentinel2-c1-earth-search", "start_date": "2025-06-01", "end_date": "2025-06-10"}),
     ):
         assert response.status_code == 403, response.text
-    assert client.delete(f"/api/demo/fields/{field_id}", headers=OWNER).status_code == 200
+    assert client.delete(f"/api/fields/{field_id}", headers=OWNER).status_code == 200
     assert client.get(path, headers=OWNER).status_code == 404
 
 
 def test_invalid_upload_and_mapping_remain_noncommitted(runtime):
     client, field_id, _ = runtime
-    path = f"/api/demo/fields/{field_id}/data"
+    path = f"/api/fields/{field_id}/data"
     assert client.post(path + "/preview", headers=OWNER, json={"filename": "x.csv", "base64_content": "not base64"}).status_code == 422
     import_id = preview(client, field_id)
     unsafe = mapping()
@@ -136,10 +136,10 @@ def test_malformed_xlsx_is_a_validation_response_not_server_error(runtime):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
         archive.writestr("foo.txt", "This ZIP is not a workbook")
-    result = client.post(f"/api/demo/fields/{field_id}/data/preview", headers=OWNER,
+    result = client.post(f"/api/fields/{field_id}/data/preview", headers=OWNER,
         json={"filename": "malformed.xlsx", "base64_content": base64.b64encode(stream.getvalue()).decode()})
     assert result.status_code == 422, result.text
-    assert client.get(f"/api/demo/fields/{field_id}/data", headers=OWNER).json() == {"imports": []}
+    assert client.get(f"/api/fields/{field_id}/data", headers=OWNER).json() == {"imports": []}
 
 
 def test_imagery_requires_stored_polygon_and_offline_blocks(runtime):
@@ -147,11 +147,11 @@ def test_imagery_requires_stored_polygon_and_offline_blocks(runtime):
     providers = client.get("/api/imagery/providers").json()["providers"]
     assert any(not p["account_required"] for p in providers)
     body = {"provider_id": "hls-s30-planetary-computer", "start_date": "2025-06-01", "end_date": "2025-06-10"}
-    assert client.post(f"/api/demo/fields/{field_id}/imagery/search", headers=OWNER, json=body).status_code == 422
-    saved = client.patch(f"/api/demo/fields/{field_id}", headers=OWNER, json={"name": "Polygon field", "field": {}, "geometry": {"kind": "polygon", "points": [
+    assert client.post(f"/api/fields/{field_id}/imagery/search", headers=OWNER, json=body).status_code == 422
+    saved = client.patch(f"/api/fields/{field_id}", headers=OWNER, json={"name": "Polygon field", "field": {}, "geometry": {"kind": "polygon", "points": [
         {"lat": 40.15, "lon": -103.15}, {"lat": 40.15, "lon": -103.14}, {"lat": 40.16, "lon": -103.14}, {"lat": 40.16, "lon": -103.15}]}})
     assert saved.status_code == 200, saved.text
-    result = client.post(f"/api/demo/fields/{field_id}/imagery/search", headers=OWNER, json=body)
+    result = client.post(f"/api/fields/{field_id}/imagery/search", headers=OWNER, json=body)
     assert result.status_code == 200, result.text
     assert result.json()["status"] == "blocked_offline"
 
@@ -159,7 +159,7 @@ def test_imagery_requires_stored_polygon_and_offline_blocks(runtime):
 def test_stored_table_reaches_production_receipts_and_client_cannot_supply_it(runtime):
     client, field_id, settings = runtime
     import_id = preview(client, field_id)
-    assert client.post(f"/api/demo/fields/{field_id}/data/{import_id}/commit", headers=OWNER, json={"mapping": mapping()}).status_code == 200
+    assert client.post(f"/api/fields/{field_id}/data/{import_id}/commit", headers=OWNER, json={"mapping": mapping()}).status_code == 200
     store = TraceStore(settings.db_path)
     field = store.get_phase4_field_context(field_id)
     session = store.create_session("Import query", {}, {})
@@ -188,13 +188,13 @@ def test_source_named_column_answer_survives_http_and_persistence(runtime):
     from dataclasses import replace
     client = TestClient(create_app(replace(settings, allow_model_id_override=True)))
     content = CONTENT.replace(b"yield_kg_ha", b"source_yd")
-    uploaded = client.post(f"/api/demo/fields/{field_id}/data/preview", headers=OWNER,
+    uploaded = client.post(f"/api/fields/{field_id}/data/preview", headers=OWNER,
         json={"filename": "study.csv", "base64_content": base64.b64encode(content).decode()})
     assert uploaded.status_code == 201
     reviewed = mapping()
     reviewed["columns"][1].update(column="source_yd", label="Seed yield")
     import_id = uploaded.json()["import_id"]
-    assert client.post(f"/api/demo/fields/{field_id}/data/{import_id}/commit", headers=OWNER,
+    assert client.post(f"/api/fields/{field_id}/data/{import_id}/commit", headers=OWNER,
                        json={"mapping": reviewed}).status_code == 200
     session = client.post("/api/sessions", headers=OWNER, json={"title": "Source column", "consent": {}}).json()
     response = client.post(f"/api/sessions/{session['session_id']}/turns", headers=OWNER, json={

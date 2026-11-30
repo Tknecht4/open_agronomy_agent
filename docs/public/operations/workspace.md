@@ -1,6 +1,6 @@
 # Use the field workspace
 
-The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved boundary or pin. Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, and **Questions** keeps general or single-field conversations. **Data management** and **Evidence** are in the side navigation. A loaded page does not establish model or provider readiness.
+The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved boundary or pin. Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, and **Questions** keeps general or single-field conversations. **Data management** is in the side navigation, and per-turn sources open inline through **Sources & checks** on each answer. A loaded page does not establish model or provider readiness.
 
 ## Farms, seasons and field summaries
 
@@ -11,10 +11,7 @@ New field setup saves a crop against the season shown in the form. A field's cur
 The overview reads retained summaries. **Refresh sources** explicitly requests bounded weather, mapped soil, historical crop cover and imagery discovery. Connected requests send the saved location/boundary to the relevant public services; offline mode keeps external calls blocked. Each result retains its source, dates, coverage and freshness. Failed checks remain distinct from no matches, with prior successful results labeled separately. Country-specific checks require a confirmed jurisdiction. When the administrative pack is installed, the backend looks up country, province or state, and municipality or county from the saved boundary or point. Open **Sources & boundary details** for the map sources. If the field crosses a boundary, the app shows the levels it can resolve. The [field services setup](local-browser-setup.md#field-location-and-imagery) installs the pack.
 
 **Soil & terrain** shows the retained mapped-soil check and its source details. Use
-**Refresh mapped soil** to check that source on its own. The Quebec terrain
-availability check uses the installed MAPAQ tile index for eligible saved fields.
-It identifies source tiles for preparation and leaves terrain derivation to the
-operator workflow.
+**Refresh mapped soil** to check that source on its own.
 
 Use **Add another crop** to record an intercrop mixture, crops grown in sequence, or crops in separate parts of a field. Each crop retains its cultivar. Dates describe the season as a whole; the record does not establish crop shares, per-crop dates or spatial allocation.
 
@@ -222,8 +219,8 @@ Esri imagery credits follow the [provider's current service metadata](https://se
 ## Add and manage a field
 
 1. In **Farms**, expand the farm if you want to assign the field to it, then select **Add field**. Enter a field name. Crop, region, and province are optional. You can choose to reuse the region from a previous field.
-2. Choose **No location yet · data only**, or place a pin, draw a boundary, enter coordinates, or import one from `.geojson`, `.json`, `.zip`, or `.gpkg`. For files with multiple features, choose the intended field. A location can be added later. The map checks supplied geometry before save.
-3. Review the supplied details and any imported provenance note, then save. A polygon-derived acreage is an estimate. A pin does not establish acreage. With no location, table imports and records remain usable; map context and imagery remain unavailable.
+2. Draw a polygon boundary, enter boundary coordinates, or import a polygon from `.geojson`, `.json`, `.zip`, or `.gpkg`. For files with multiple features, choose the intended field. The map checks supplied geometry before save.
+3. Review the supplied details and any imported provenance note, then save. A polygon-derived acreage is an estimate. Legacy saved points and data-only fields remain usable for records and questions without inventing boundaries or acreage.
 
 Select a field in **Farms** and choose **Open field** to access its **Overview**, **Imagery**, **Soil & terrain**, **Records**, and **Data tables**. Use **Edit field** to change saved details or geometry and to open the detailed map context. Field-event sync and recovery are available with the records. A browser draft is not a synchronized record until the API confirms it.
 
@@ -272,7 +269,7 @@ To add material to the shared runtime corpus, start from a publisher/source rece
 
 The model, admitted corpus, graph, calculations, and local history can run without public-provider access once provisioned. Weather, current product metadata, regulations, and other live adapters depend on network/provider/credential availability and should show an unavailable state when blocked. Optional Prairie Detailed Soil Survey layers require the [separate verified pack](offline-data-setup.md); a missing pack is reported as `not_installed`.
 
-Use **Sources & checks** to inspect or download a reviewer report for a saved answer. Exports preserve source and trace boundaries; a receipt verifies application-level linkage, not independent correctness or current regulatory authority. Confirm current labels and regulations and seek qualified local review before high-consequence decisions.
+Use **Sources & checks** on any answer to inspect retrieved sources, tool checks, lineage, and trace boundaries. Receipts verify application-level linkage, not independent correctness or current regulatory authority. Confirm current labels and regulations and seek qualified local review before high-consequence decisions.
 
 ## Guided setup
 

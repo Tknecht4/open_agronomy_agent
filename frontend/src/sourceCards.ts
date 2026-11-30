@@ -1,4 +1,5 @@
 import { StructuredEvidenceCard, ToolInvocation, Turn } from './types'
+import { formatUtcDateRange } from './weatherPresentation'
 
 export type PublicToolCard = {
   name: string
@@ -61,7 +62,7 @@ const formatNumber = (value: number): string => {
   return value.toFixed(2).replace(/\.?0+$/, '')
 }
 
-export const formatToolName = (name: string | undefined): string =>
+const formatToolName = (name: string | undefined): string =>
   (asString(name) || 'Unknown tool')
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
@@ -167,7 +168,7 @@ export const buildSourceCheckSummary = (
   }
 }
 
-export const structuredEvidenceCards = (turn: Turn | null): StructuredEvidenceCard[] => {
+const structuredEvidenceCards = (turn: Turn | null): StructuredEvidenceCard[] => {
   const structured = turn?.trace?.structured_answer
   const cards = structured?.evidence_cards?.length ? structured.evidence_cards : structured?.evidence || []
   return cards.filter((card): card is StructuredEvidenceCard => Boolean(card && typeof card === 'object'))
@@ -228,47 +229,88 @@ export const buildTraceToolGroups = (
   ]
 }
 
-const mapTraceGroup = (mapCards: StructuredEvidenceCard[]): TraceToolGroup => ({
-  id: 'map_context',
-  label: 'Map evidence',
-  count: mapCards.length,
-  summary: mapCards.length ? `${mapCards.length} visible map card${mapCards.length === 1 ? '' : 's'}` : 'not checked',
-  statusTone: mapCards.length ? 'ok' : 'attention',
-  items: mapCards.slice(0, 4).map((card) => ({
+export const summarizeEvidenceChecks = (
+  groups: TraceToolGroup[],
+  sourceCheckSummary: SourceCheckSummary,
+  isDeterministicCalc: boolean,
+): string => {
+  const mapCount = sourceCheckSummary.mapEvidenceCount
+  const publicCount = sourceCheckSummary.publicCheckCount
+  const guardCount = groups.find((group) => group.id === 'guard_checks')?.count || 0
+  const otherCount = groups.find((group) => group.id === 'other_tools')?.count || 0
+
+  if (isDeterministicCalc && mapCount === 0 && publicCount === 0) {
+    return 'Local calculation'
+  }
+
+  if (publicCount > 0 || mapCount > 0) {
+    const parts: string[] = []
+    if (mapCount > 0 && publicCount > 0) {
+      parts.push(`${mapCount} map match${mapCount === 1 ? '' : 'es'}`)
+      parts.push(sourceCheckSummary.label)
+    } else {
+      parts.push(sourceCheckSummary.label)
+    }
+    if (guardCount > 0) {
+      parts.push(`${guardCount} guard ${guardCount === 1 ? 'check' : 'checks'}`)
+    }
+    return parts.join(' · ')
+  }
+
+  if (guardCount > 0 && otherCount === 0) {
+    return `${guardCount} guard ${guardCount === 1 ? 'check' : 'checks'} · No external checks needed`
+  }
+  if (guardCount > 0 && otherCount > 0) {
+    const localCount = guardCount + otherCount
+    return `${localCount} local checks · No external checks needed`
+  }
+  if (otherCount > 0) {
+    return `${otherCount} local ${otherCount === 1 ? 'check' : 'checks'} · No external checks needed`
+  }
+  return 'No external checks needed'
+}
+
+const mapTraceGroup = (mapCards: StructuredEvidenceCard[]): TraceToolGroup => {
+  const items: TraceToolGroup['items'] = mapCards.map((card) => ({
     name: asString(card.doc_id) || asString(card.title) || 'map_context',
     label: asString(card.title) || 'Official regional polygon',
     detail: structuredEvidenceLimitation(card),
     statusTone: structuredEvidenceStatusTone(asString(card.adapter_status) || 'available'),
-  })),
-})
+  }))
+  return {
+    id: 'map_context',
+    label: 'Map evidence',
+    count: items.length,
+    summary: items.length ? `${items.length} visible map card${items.length === 1 ? '' : 's'}` : 'not checked',
+    statusTone: items.length ? 'ok' : 'attention',
+    items,
+  }
+}
 
 const publicSourceTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => {
   const cards = tools.map(buildPublicToolCard)
   const unavailable = cards.filter((card) => card.statusTone === 'unavailable').length
   const attention = cards.filter((card) => card.statusTone === 'attention').length
   const statusTone: TraceToolGroup['statusTone'] = unavailable ? 'unavailable' : attention || !cards.length ? 'attention' : 'ok'
+  const items: TraceToolGroup['items'] = cards.map((card) => ({
+    name: card.name,
+    label: card.title,
+    detail: card.limitation,
+    statusTone: card.statusTone,
+  }))
   return {
     id: 'live_public_sources',
     label: 'Public source checks',
-    count: cards.length,
-    summary: cards.length ? summarizePublicToolCards(tools) : 'no source checks yet',
+    count: items.length,
+    summary: items.length ? summarizePublicToolCards(tools) : 'no source checks yet',
     statusTone,
-    items: cards.slice(0, 5).map((card) => ({
-      name: card.name,
-      label: card.title,
-      detail: card.limitation,
-      statusTone: card.statusTone,
-    })),
+    items,
   }
 }
 
-const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceToolGroup => ({
-  id: 'guard_checks',
-  label: 'Guard checks',
-  count: guardNames.length,
-  summary: guardNames.length ? `${guardNames.length} applied` : 'none triggered',
-  statusTone: guardNames.length ? 'ok' : 'attention',
-  items: guardNames.slice(0, 6).map((name) => {
+const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceToolGroup => {
+  const uniqueNames = Array.from(new Set(guardNames.map((name) => name.trim()).filter(Boolean)))
+  const items: TraceToolGroup['items'] = uniqueNames.map((name) => {
     const tool = tools.find((candidate) => toolName(candidate) === name)
     const payload = asRecord(tool?.payload)
     return {
@@ -281,22 +323,33 @@ const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceTo
         'Decision-support guardrail; asks for missing field evidence and prevents overclaiming.',
       statusTone: 'ok',
     }
-  }),
-})
+  })
+  return {
+    id: 'guard_checks',
+    label: 'Guard checks',
+    count: items.length,
+    summary: items.length ? `${items.length} applied` : 'none triggered',
+    statusTone: items.length ? 'ok' : 'attention',
+    items,
+  }
+}
 
-const otherToolTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => ({
-  id: 'other_tools',
-  label: 'Other tool work',
-  count: tools.length,
-  summary: tools.length ? `${tools.length} other trace item${tools.length === 1 ? '' : 's'}` : 'none',
-  statusTone: tools.length ? 'attention' : 'ok',
-  items: tools.slice(0, 5).map((tool, index) => ({
-    name: tool.schema_version ? `${toolName(tool)}:${tool.schema_version}:${index}` : toolName(tool),
+const otherToolTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => {
+  const items: TraceToolGroup['items'] = tools.map((tool, index) => ({
+    name: tool.schema_version ? `${toolName(tool)}:${tool.schema_version}:${index}` : `${toolName(tool)}:${index}`,
     label: formatToolName(toolName(tool)),
     detail: typedToolDetail(tool) || asString(tool.text) || asString(asRecord(tool.payload).status) || 'Auxiliary trace item.',
     statusTone: 'attention',
-  })),
-})
+  }))
+  return {
+    id: 'other_tools',
+    label: 'Other tool work',
+    count: items.length,
+    summary: items.length ? `${items.length} other trace item${items.length === 1 ? '' : 's'}` : 'none',
+    statusTone: items.length ? 'attention' : 'ok',
+    items,
+  }
+}
 
 const toolNoteNames = (turn: Turn | null): string[] => {
   const metadata = asRecord(turn?.trace?.metadata)
@@ -370,11 +423,7 @@ const structuredEvidenceFacts = (card: StructuredEvidenceCard): string[] => {
 
 const structuredEvidenceLimitation = (card: StructuredEvidenceCard): string => {
   const limitations = asStringArray(card.known_limitations)
-  if (limitations.length) return limitations[0]
-  if (card.source_type === 'map_context') {
-    return 'Official map context is a regional prior, not a replacement for soil tests, scouting, labels, grower records, or legal boundary evidence.'
-  }
-  return 'Use as decision-support context only; verify against field records before acting.'
+  return limitations[0] || ''
 }
 
 const toolTitle = (name: string, summary: JsonRecord): string => {
@@ -621,7 +670,8 @@ const nasaPowerFacts = (summary: JsonRecord): string[] => {
   const facts = []
   const first = asString(summary.observation_start)
   const last = asString(summary.observation_end)
-  if (first && last) facts.push(`Observed UTC ${first}${first === last ? '' : `–${last}`}`)
+  const range = formatUtcDateRange(first, last)
+  if (range) facts.push(`Observed ${range}`)
   const observed = asNumber(summary.observed_day_count)
   const requested = asNumber(summary.requested_day_count)
   if (observed !== undefined && requested !== undefined) facts.push(`${observed} of ${requested} requested days had usable observations`)
@@ -752,25 +802,15 @@ const unavailableFacts = (summary: JsonRecord, status: string): string[] => {
 }
 
 const toolLimitation = (name: string, payload: JsonRecord, status: string): string => {
-  if (isCanadaSourceLane(name)) return asString(payload.boundary) || 'Canadian source lane is identified for review; live intersected facts are not returned yet.'
-  if (isPublicSourceCard(name)) return asString(payload.boundary) || 'Source card is a decision framework, not live field proof.'
-  if (name === 'nasa_power_daily' && status === 'partial_available') return 'Partial weather window: values include only published observations. NASA POWER is gridded context, not an on-field sensor.'
+  if (isCanadaSourceLane(name)) return asString(payload.boundary) || ''
+  if (isPublicSourceCard(name)) return asString(payload.boundary) || ''
+  if (name === 'nasa_power_daily' && status === 'partial_available') return 'Partial window — values reflect published gridded observations only.'
   if (status !== 'available') {
-    const boundary = asString(payload.boundary)
-    return boundary
-      ? `${boundary} Treat this source as missing until it is configured or returns records.`
-      : 'The answer should treat this source as missing until it is configured or returns records.'
+    return asString(payload.boundary) || 'Source unavailable for this check.'
   }
-  if (name.startsWith('nrcs_')) return 'Soil survey is a map-unit prior, not a lab result or field truth.'
-  if (name.startsWith('cropland_data_layer')) return 'CDL is sampled crop-cover context, not a planting record, acreage proof, or crop-insurance evidence.'
-  if (name === 'nasa_power_daily') return 'NASA POWER is gridded weather context, not an on-field sensor.'
-  if (name === 'daymet_single_pixel_daily') return 'Daymet is historical gridded climate context, not a current forecast.'
-  if (name === 'openet_point_timeseries') return 'OpenET is ET context, not an irrigation prescription.'
-  if (name === 'nass_quickstats_crop_stats') return 'Quick Stats is regional statistics, not field yield prediction.'
   if (name === 'epa_ppls_product_search') {
     const summary = asRecord(payload.summary)
-    const note = asString(summary.disambiguation_note)
-    return note || 'PPLS metadata is not legal label interpretation.'
+    return asString(summary.disambiguation_note) || ''
   }
-  return asString(payload.boundary) || 'Use as public context only; verify against field records before acting.'
+  return asString(payload.boundary) || ''
 }

@@ -15,7 +15,6 @@ from agronomy_agent.server.storage.backup import (
     restore_backup,
     restore_journal_path,
 )
-from agronomy_agent.server.storage.object_store import LocalObjectStore
 
 
 def test_database_startup_allows_absent_restore_journal(tmp_path: Path) -> None:
@@ -43,9 +42,11 @@ def test_restore_rebases_attachment_reference_for_local_store(
     tmp_path: Path, relocated: bool,
 ) -> None:
     original_root = tmp_path / "original-artifacts"
-    original_store = LocalObjectStore(original_root)
     content = b"synthetic private attachment"
-    original_uri = original_store.put_bytes("phase4/attachments/workspace/attachment.txt", content).uri
+    original_file = original_root / "phase4/attachments/workspace/attachment.txt"
+    original_file.parent.mkdir(parents=True, exist_ok=True)
+    original_file.write_bytes(content)
+    original_uri = str(original_file.resolve())
     original_db = tmp_path / "original.sqlite3"
     with sqlite3.connect(original_db) as connection:
         connection.execute(
@@ -71,10 +72,11 @@ def test_restore_rebases_attachment_reference_for_local_store(
         restored_uri = connection.execute(
             "SELECT storage_uri FROM phase4_attachments WHERE id = 'attachment'"
         ).fetchone()[0]
-    restored_store = LocalObjectStore(target_root)
-    assert restored_store.get_bytes(restored_uri) == content
-    assert restored_store.delete_uri(restored_uri) is True  # attachment deletion consumer
-    assert restored_uri == str(target_root / "phase4/attachments/workspace/attachment.txt")
+    restored_file = Path(restored_uri)
+    assert restored_file.read_bytes() == content
+    restored_file.unlink()
+    assert not restored_file.exists()
+    assert restored_uri == str(target_root.resolve() / "phase4/attachments/workspace/attachment.txt")
     assert receipt["restore_transform"]["rewritten"]["attachments"] == int(relocated)
     assert receipt["restore_transform"]["staged_database_sha256"] == hashlib.sha256(
         target_db.read_bytes()
@@ -83,9 +85,17 @@ def test_restore_rebases_attachment_reference_for_local_store(
     assert (backup.backup_dir / "cockpit.sqlite3").read_bytes() == snapshot_bytes
 
 
+def _put_artifact(root: Path, relative: str, content: bytes) -> str:
+    root.mkdir(parents=True, exist_ok=True)
+    target = (root / relative).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    return str(target)
+
+
 def test_backup_rejects_attachment_reference_outside_source_root(tmp_path: Path) -> None:
     source_root = tmp_path / "artifacts"
-    LocalObjectStore(source_root)
+    source_root.mkdir(parents=True, exist_ok=True)
     db = tmp_path / "source.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute(
@@ -104,8 +114,7 @@ def test_backup_rejects_attachment_reference_outside_source_root(tmp_path: Path)
 
 def test_restore_rebases_legacy_absolute_export_references(tmp_path: Path) -> None:
     source_root = tmp_path / "artifacts"
-    source_store = LocalObjectStore(source_root)
-    uri = source_store.put_bytes("phase4/export/report.json", b"{}").uri
+    uri = _put_artifact(source_root, "phase4/export/report.json", b"{}")
     db = tmp_path / "source.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute("CREATE TABLE phase4_exports (id TEXT, storage_uri TEXT, metadata TEXT)")
@@ -128,8 +137,8 @@ def test_restore_rebases_legacy_absolute_export_references(tmp_path: Path) -> No
         directory, metadata = connection.execute(
             "SELECT storage_uri, metadata FROM phase4_exports WHERE id = 'export'"
         ).fetchone()
-    assert directory == str(target_root / "phase4/export")
-    assert LocalObjectStore(target_root).get_bytes(json.loads(metadata)["files"]["report.json"]) == b"{}"
+    assert directory == str(target_root.resolve() / "phase4/export")
+    assert Path(json.loads(metadata)["files"]["report.json"]).read_bytes() == b"{}"
     assert receipt["restore_transform"]["rewritten"] == {
         "attachments": 0, "exports": 1, "export_files": 1,
     }
@@ -140,7 +149,7 @@ def test_recovery_finalizes_rebased_database_after_commit_interrupt(
 ) -> None:
     source_root = tmp_path / "artifacts"
     content = b"attachment"
-    uri = LocalObjectStore(source_root).put_bytes("phase4/a.txt", content).uri
+    uri = _put_artifact(source_root, "phase4/a.txt", content)
     db = tmp_path / "source.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute(
@@ -170,7 +179,7 @@ def test_recovery_finalizes_rebased_database_after_commit_interrupt(
     assert recovered["action"] == "finalized_committed_restore"
     with sqlite3.connect(target_db) as connection:
         restored_uri = connection.execute("SELECT storage_uri FROM phase4_attachments").fetchone()[0]
-    assert LocalObjectStore(target_root).get_bytes(restored_uri) == content
+    assert Path(restored_uri).read_bytes() == content
 
 
 def test_recovery_rolls_back_rebased_database_before_artifact_install(
@@ -189,7 +198,7 @@ def test_recovery_rolls_back_rebased_database_before_artifact_install(
 
     source_root = tmp_path / "source-artifacts"
     new_content = b"new generation"
-    new_uri = LocalObjectStore(source_root).put_bytes("phase4/a.txt", new_content).uri
+    new_uri = _put_artifact(source_root, "phase4/a.txt", new_content)
     source_db = tmp_path / "source.sqlite3"
     attachment_db(source_db, new_uri, new_content)
     archive = create_backup(
@@ -200,7 +209,7 @@ def test_recovery_rolls_back_rebased_database_before_artifact_install(
 
     target_root = tmp_path / "target-artifacts"
     old_content = b"prior generation"
-    old_uri = LocalObjectStore(target_root).put_bytes("phase4/a.txt", old_content).uri
+    old_uri = _put_artifact(target_root, "phase4/a.txt", old_content)
     target_db = tmp_path / "target.sqlite3"
     attachment_db(target_db, old_uri, old_content)
     prior_db_bytes = target_db.read_bytes()
@@ -219,7 +228,7 @@ def test_recovery_rolls_back_rebased_database_before_artifact_install(
         interrupted_uri, interrupted_sha = connection.execute(
             "SELECT storage_uri, sha256 FROM phase4_attachments"
         ).fetchone()
-    assert interrupted_uri == str(target_root / "phase4/a.txt")
+    assert interrupted_uri == str(target_root.resolve() / "phase4/a.txt")
     assert interrupted_sha == hashlib.sha256(new_content).hexdigest()
     assert target_db.read_bytes() != prior_db_bytes
     assert (target_root / "phase4/a.txt").read_bytes() == old_content
@@ -230,10 +239,10 @@ def test_recovery_rolls_back_rebased_database_before_artifact_install(
     assert target_db.read_bytes() == prior_db_bytes
     with sqlite3.connect(target_db) as connection:
         restored_uri = connection.execute("SELECT storage_uri FROM phase4_attachments").fetchone()[0]
-    restored_store = LocalObjectStore(target_root)
     assert restored_uri == old_uri
-    assert restored_store.get_bytes(restored_uri) == old_content
-    assert restored_store.delete_uri(restored_uri) is True
+    assert Path(restored_uri).read_bytes() == old_content
+    Path(restored_uri).unlink()
+    assert not Path(restored_uri).exists()
     assert archive.manifest_path.read_bytes() == manifest_bytes
     assert (archive.backup_dir / "cockpit.sqlite3").read_bytes() == snapshot_bytes
 
@@ -244,7 +253,7 @@ def test_backup_refuses_snapshot_with_missing_or_changed_attachment(
 ) -> None:
     source_root = tmp_path / "artifacts"
     content = b"original attachment"
-    uri = LocalObjectStore(source_root).put_bytes("phase4/a.txt", content).uri
+    uri = _put_artifact(source_root, "phase4/a.txt", content)
     db = tmp_path / "source.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute(
@@ -273,7 +282,7 @@ def test_backup_refuses_snapshot_with_missing_or_changed_attachment(
 
 def test_backup_refuses_changed_export_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source_root = tmp_path / "artifacts"
-    uri = LocalObjectStore(source_root).put_bytes("phase4/export/report.json", b"{}").uri
+    uri = _put_artifact(source_root, "phase4/export/report.json", b"{}")
     db = tmp_path / "source.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute("CREATE TABLE phase4_exports (id TEXT, storage_uri TEXT, metadata TEXT)")

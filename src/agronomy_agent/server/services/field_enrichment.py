@@ -9,7 +9,7 @@ from agronomy_agent.server.services.tool_service import run_local_tool
 from agronomy_agent.field_imagery import search_field_imagery
 from agronomy_agent.server.storage.farm_store import geometry_geojson
 from agronomy_agent.server.storage.field_context_store import (
-    SOURCES, SUCCESS, get_job, scope_identity, current_sources, cancel_job, update_job, save_snapshot,
+    SUCCESS, get_job, scope_identity, current_sources, cancel_job, update_job, save_snapshot,
 )
 _SLOTS = threading.BoundedSemaphore(2)
 

@@ -12,17 +12,19 @@ from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from agronomy_agent.paths import repo_path
+from agronomy_agent.geospatial import source_integrity as _source_integrity
 from agronomy_agent.geospatial.geometry import canonical_geometry, geodesic_metrics, geometry_shape
 from agronomy_agent.geospatial.vector_io import read_vector_upload
 from agronomy_agent.geospatial.json_properties import bounded_json_properties, bounded_json_value
 from agronomy_agent.geospatial.source_integrity import local_layer_integrity
+from agronomy_agent.server.settings import is_test_runtime, platform_app_data_dir
 
 if TYPE_CHECKING:
     from shapely.geometry.base import BaseGeometry
@@ -70,14 +72,149 @@ class RegionLayer:
     country_code: str | None = None
 
 
-def _local_database_path(*, environment_variable: str, filename: str) -> str:
+_ACTIVE_APP_DATA_DIR_LOCK = threading.Lock()
+_ACTIVE_APP_DATA_DIR: Path | None = None
+
+_LOCAL_LAYER_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "ca_statcan_2021_provinces_territories": (
+        "AGRONOMY_AGENT_CA_STATCAN_2021_PR_DB_PATH",
+        "ca_statcan_2021_provinces_territories.sqlite3",
+        ("canada-context-boundaries-v1", "field-location-v1"),
+    ),
+    "ca_statcan_2021_census_agricultural_regions": (
+        "AGRONOMY_AGENT_CA_STATCAN_2021_CAR_DB_PATH",
+        "ca_statcan_2021_census_agricultural_regions.sqlite3",
+        ("canada-context-boundaries-v1",),
+    ),
+    "ca_aafc_terrestrial_ecoregions_v2_2": (
+        "AGRONOMY_AGENT_CA_AAFC_ECOREGION_DB_PATH",
+        "ca_aafc_terrestrial_ecoregions_v2_2.sqlite3",
+        ("canada-context-boundaries-v1",),
+    ),
+    "sk_detailed_soil": (
+        "AGRONOMY_AGENT_SK_DETAILED_SOIL_DB_PATH",
+        "sk_detailed_soil.sqlite3",
+        ("prairie-dss-v1",),
+    ),
+    "ab_detailed_soil": (
+        "AGRONOMY_AGENT_AB_DETAILED_SOIL_DB_PATH",
+        "ab_detailed_soil.sqlite3",
+        ("prairie-dss-v1",),
+    ),
+    "mb_detailed_soil": (
+        "AGRONOMY_AGENT_MB_DETAILED_SOIL_DB_PATH",
+        "mb_detailed_soil.sqlite3",
+        ("prairie-dss-v1",),
+    ),
+}
+_BUILTIN_LAYER_OBJECTS: dict[str, RegionLayer] = {}
+
+
+def get_managed_app_data_dir() -> Path | None:
+    """Return the active managed app-data root for spatial pack auto-discovery.
+
+    Under pytest, returns None unless an explicit app-data dir was configured via
+    set_managed_app_data_dir() or AGRONOMY_AGENT_APP_DATA_DIR so tests remain hermetic.
+    """
+    with _ACTIVE_APP_DATA_DIR_LOCK:
+        active = _ACTIVE_APP_DATA_DIR
+    if active is not None:
+        return active
+    env_value = os.getenv("AGRONOMY_AGENT_APP_DATA_DIR")
+    if env_value and env_value.strip():
+        return Path(env_value).expanduser().resolve()
+    if is_test_runtime():
+        return None
+    return platform_app_data_dir().expanduser().resolve()
+
+
+def set_managed_app_data_dir(app_data_dir: Path | None) -> None:
+    """Bind or clear the active managed app-data directory for in-process discovery."""
+    resolved = app_data_dir.expanduser().resolve() if app_data_dir is not None else None
+    with _ACTIVE_APP_DATA_DIR_LOCK:
+        global _ACTIVE_APP_DATA_DIR
+        _ACTIVE_APP_DATA_DIR = resolved
+
+
+def _managed_database_candidate(
+    *,
+    filename: str,
+    profile_ids: tuple[str, ...],
+    app_data_dir: Path | None = None,
+) -> Path | None:
+    root = app_data_dir if app_data_dir is not None else get_managed_app_data_dir()
+    if root is None or not profile_ids:
+        return None
+    packs_root = root / "spatial-packs"
+    for profile_id in profile_ids:
+        candidate = packs_root / profile_id / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _local_database_path(
+    *,
+    environment_variable: str,
+    filename: str,
+    profile_ids: tuple[str, ...] = (),
+    app_data_dir: Path | None = None,
+) -> str:
     explicit = os.getenv(environment_variable)
     if explicit:
         return explicit
     spatial_pack_root = os.getenv("AGRONOMY_AGENT_SPATIAL_PACK_ROOT")
+    managed = _managed_database_candidate(
+        filename=filename,
+        profile_ids=profile_ids,
+        app_data_dir=app_data_dir,
+    )
     if spatial_pack_root:
-        return str(Path(spatial_pack_root).expanduser() / filename)
+        override_path = Path(spatial_pack_root).expanduser() / filename
+        if override_path.is_file() or managed is None:
+            return str(override_path)
+    if managed is not None:
+        return str(managed)
     return str(repo_path(f"data/derived/geo_layers/{filename}"))
+
+
+def _effective_local_database(layer: RegionLayer) -> Path:
+    """Resolve the active SQLite path for a layer, preserving test-monkeypatched layers."""
+    if layer.id in _LOCAL_LAYER_SPECS and layer is _BUILTIN_LAYER_OBJECTS.get(layer.id):
+        env_var, filename, profile_ids = _LOCAL_LAYER_SPECS[layer.id]
+        return Path(
+            _local_database_path(
+                environment_variable=env_var,
+                filename=filename,
+                profile_ids=profile_ids,
+            )
+        )
+    return Path(str(layer.local_database or ""))
+
+
+def refresh_local_layers(*, app_data_dir: Path | None = None) -> dict[str, str]:
+    """Refresh built-in local layer database paths and invalidate caches in-process."""
+    if app_data_dir is not None:
+        set_managed_app_data_dir(app_data_dir)
+    updated: dict[str, str] = {}
+    for layer_id, (env_var, filename, profile_ids) in _LOCAL_LAYER_SPECS.items():
+        current = REGION_LAYERS.get(layer_id)
+        if current is None or current is not _BUILTIN_LAYER_OBJECTS.get(layer_id):
+            continue
+        resolved_path = _local_database_path(
+            environment_variable=env_var,
+            filename=filename,
+            profile_ids=profile_ids,
+            app_data_dir=app_data_dir,
+        )
+        refreshed = replace(current, local_database=resolved_path)
+        REGION_LAYERS[layer_id] = refreshed
+        _BUILTIN_LAYER_OBJECTS[layer_id] = refreshed
+        updated[layer_id] = resolved_path
+    _clear_offline_intersection_cache()
+    with _source_integrity._CACHE_LOCK:
+        _source_integrity._CACHE.clear()
+    return updated
 
 
 def _local_layer_installed(layer: RegionLayer) -> bool:
@@ -91,7 +228,7 @@ ADMINISTRATIVE_LAYER_IDS = frozenset({
 
 
 def _local_layer_readiness(layer: RegionLayer) -> dict[str, Any]:
-    database = Path(str(layer.local_database or ""))
+    database = _effective_local_database(layer)
     if layer.id in ADMINISTRATIVE_LAYER_IDS:
         return local_layer_integrity(database, layer_id=layer.id,
                                      registry_path=repo_path("data/manifests/administrative_geospatial_sources.json"))
@@ -190,6 +327,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_CA_STATCAN_2021_PR_DB_PATH",
             filename="ca_statcan_2021_provinces_territories.sqlite3",
+            profile_ids=("canada-context-boundaries-v1", "field-location-v1"),
         ),
         local_match_reason="Installed Statistics Canada 2021 cartographic-boundary intersection",
         boundary=(
@@ -212,6 +350,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_CA_STATCAN_2021_CAR_DB_PATH",
             filename="ca_statcan_2021_census_agricultural_regions.sqlite3",
+            profile_ids=("canada-context-boundaries-v1",),
         ),
         local_match_reason="Installed Statistics Canada 2021 Census Agricultural Region intersection",
         boundary=(
@@ -234,6 +373,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_CA_AAFC_ECOREGION_DB_PATH",
             filename="ca_aafc_terrestrial_ecoregions_v2_2.sqlite3",
+            profile_ids=("canada-context-boundaries-v1",),
         ),
         local_match_reason="Installed AAFC National Ecological Framework ecoregion intersection",
         boundary=(
@@ -256,6 +396,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_SK_DETAILED_SOIL_DB_PATH",
             filename="sk_detailed_soil.sqlite3",
+            profile_ids=("prairie-dss-v1",),
         ),
         local_match_reason="Installed OGL-Canada Saskatchewan DSS v3 intersection",
         boundary=(
@@ -280,6 +421,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_AB_DETAILED_SOIL_DB_PATH",
             filename="ab_detailed_soil.sqlite3",
+            profile_ids=("prairie-dss-v1",),
         ),
         local_match_reason="Bundled OGL-Canada Alberta DSS v3 intersection",
         boundary=(
@@ -303,6 +445,7 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         local_database=_local_database_path(
             environment_variable="AGRONOMY_AGENT_MB_DETAILED_SOIL_DB_PATH",
             filename="mb_detailed_soil.sqlite3",
+            profile_ids=("prairie-dss-v1",),
         ),
         local_match_reason="Bundled OGL-Canada Manitoba DSS v3 intersection",
         boundary=(
@@ -314,6 +457,10 @@ REGION_LAYERS: dict[str, RegionLayer] = {
         ),
     ),
 }
+
+_BUILTIN_LAYER_OBJECTS.update(
+    {layer_id: REGION_LAYERS[layer_id] for layer_id in _LOCAL_LAYER_SPECS if layer_id in REGION_LAYERS}
+)
 
 
 def layer_catalog(*, network_mode: str = "online") -> dict[str, Any]:
@@ -349,7 +496,7 @@ def layer_catalog(*, network_mode: str = "online") -> dict[str, Any]:
                     else "remote"
                 ),
                 "source_integrity": readiness.get(layer.id),
-                "local_asset": Path(str(layer.local_database or "")).name
+                "local_asset": _effective_local_database(layer).name
                 if layer.query_backend == "local_sqlite"
                 else None,
                 "boundary": layer.boundary,
@@ -612,7 +759,7 @@ def _offline_intersection_cache_key(
 ) -> str:
     layer_fingerprints: list[dict[str, Any]] = []
     for layer in layers:
-        database = Path(str(layer.local_database or ""))
+        database = _effective_local_database(layer)
         try:
             stat = database.stat()
             database_identity: dict[str, Any] = {
@@ -861,7 +1008,7 @@ def verified_local_candidates(layer: RegionLayer, bounds: tuple[float, float, fl
 def _local_candidate_rows(
     layer: RegionLayer, envelopes: Iterable[tuple[float, float, float, float]], *, limit: int | None,
 ) -> Iterator[tuple[Iterator[sqlite3.Row], bool, dict[str, Any]]]:
-    database = Path(str(layer.local_database or ""))
+    database = _effective_local_database(layer)
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     connection.row_factory = sqlite3.Row
     try:

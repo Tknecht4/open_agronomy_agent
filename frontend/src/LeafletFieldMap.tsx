@@ -1,10 +1,34 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './LeafletFieldMap.css'
 import { MapPresentationControls } from './MapPresentationControls'
-import { BASEMAPS, readMapPreferences, saveMapPreferences, safeSourceUrl, type MapLayerChoice, type BasemapStyle } from './mapPresentation'
-import { boundaryPoints, fieldGeometryGeoJson, estimatePolygonAcres, fieldGeometryIssue, polygonSelfIntersects, type FieldGeometry, type FieldPoint, type MapMode } from './fieldGeometry'
+import {
+  BASEMAPS,
+  curatedMapLayers,
+  mapPreferencesEqual,
+  readMapPreferences,
+  safeSourceUrl,
+  saveMapPreferences,
+  subscribeMapCatalogChanged,
+  subscribeMapPreferences,
+  type BasemapStyle,
+  type MapLayerChoice,
+  type MapPreferences,
+} from './mapPresentation'
+import {
+  boundaryPoints,
+  editableBoundaryRings,
+  estimateCompleteBoundaryAcres,
+  estimatePolygonAcres,
+  fieldGeometryGeoJson,
+  fieldGeometryIssue,
+  polygonSelfIntersects,
+  updateBoundaryRing,
+  type FieldGeometry,
+  type FieldPoint,
+  type MapMode,
+} from './fieldGeometry'
 
 type RegionalCandidate = {
   system: string
@@ -50,9 +74,37 @@ type LeafletFieldMapProps = {
   focusRequest?: number
   onFinishBoundary?: () => void
   onCancelDrawing?: () => void
+  hideCancelAction?: boolean
+  hideUndoRedoActions?: boolean
+  scrollWheelZoom?: boolean
+  onUndo?: () => void
+  onRedo?: () => void
+  canUndo?: boolean
+  canRedo?: boolean
+  onManageDataPacks?: () => void
   allowNetwork?: boolean
+  showContextLayers?: boolean
   onLayerSelectionChange?: (ids: string[]) => void
 }
+
+const MAX_INTERACTIVE_EDIT_VERTICES = 400
+const PANE_Z_INDEX = {
+  regionalPane: '320',
+  imageryPane: '350',
+  fieldsPane: '420',
+  editPane: '460',
+} as const
+
+const ensureMapPanes = (map: L.Map) => {
+  if (typeof map.createPane !== 'function') return
+  for (const [name, zIndex] of Object.entries(PANE_Z_INDEX)) {
+    const pane = map.getPane?.(name) || map.createPane(name)
+    if (pane) pane.style.zIndex = zIndex
+  }
+}
+
+const mapPaneOption = (map: L.Map | null, name: keyof typeof PANE_Z_INDEX) =>
+  map?.getPane?.(name) ? { pane: name } : {}
 
 const scenarioViews: Record<string, { center: [number, number]; zoom: number }> = {
   'central-alberta-barley': { center: [53.3, -113.6], zoom: 12 },
@@ -69,6 +121,17 @@ const toLatLng = (point: FieldPoint): L.LatLngTuple => [point.lat, point.lon]
 
 const pointLabel = (point: FieldPoint) => `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`
 
+const applyMarkerAccessibility = (marker: L.Marker, label: string) => {
+  const apply = () => {
+    const element = marker.getElement?.()
+    if (!element) return
+    element.setAttribute('aria-label', label)
+    element.setAttribute('role', 'button')
+  }
+  marker.on('add', apply)
+  apply()
+}
+
 export function LeafletFieldMap({
   mode,
   scenarioId,
@@ -81,36 +144,81 @@ export function LeafletFieldMap({
   fieldKey,
   onFinishBoundary,
   onCancelDrawing,
+  hideCancelAction = false,
+  hideUndoRedoActions = false,
+  scrollWheelZoom = true,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
+  onManageDataPacks,
   allowNetwork = true,
+  showContextLayers = true,
   onLayerSelectionChange,
   fieldCollection = noFields, collectionKey, collectionMaxZoom = 16, onSelectField, viewportKey, analyticalOverlay, focusRequest,
 }: LeafletFieldMapProps) {
   const [viewportFeatures, setViewportFeatures] = useState<GeoJsonFeatureCollection | null>(null)
   const [drawingFinished, setDrawingFinished] = useState(false)
   const [preferences, setPreferences] = useState(readMapPreferences)
+  const preferencesRef = useRef(preferences)
+  preferencesRef.current = preferences
   const [catalog, setCatalog] = useState<MapLayerChoice[]>([])
-  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>(showContextLayers ? 'loading' : 'ready')
   const [layerErrors, setLayerErrors] = useState<Record<string, string>>({})
   const [regionsLoading, setRegionsLoading] = useState(false)
   const [regionsZoomRequired, setRegionsZoomRequired] = useState(false)
   const [tileError, setTileError] = useState(false)
   const [retry, setRetry] = useState(0)
-  const activeLayers = useMemo(() => preferences.layers.filter(id => catalog.some(layer =>
-    layer.id === id && layer.available_in_current_mode && (allowNetwork || layer.source_mode === 'local_sqlite'))), [preferences.layers, catalog, allowNetwork])
+  const updatePreferences = useCallback((next: MapPreferences) => {
+    setPreferences(current => (mapPreferencesEqual(current, next) ? current : next))
+    saveMapPreferences(next)
+  }, [])
+  useEffect(() => subscribeMapPreferences(next => {
+    setPreferences(current => (mapPreferencesEqual(current, next) ? current : next))
+  }), [])
+  const curatedCatalog = useMemo(() => curatedMapLayers(catalog, allowNetwork), [catalog, allowNetwork])
+  const activeLayers = useMemo(() => {
+    if (!showContextLayers) return []
+    return preferences.layers.filter(id => curatedCatalog.some(layer =>
+      layer.id === id && layer.available_in_current_mode && (allowNetwork || layer.source_mode === 'local_sqlite')))
+  }, [showContextLayers, preferences.layers, curatedCatalog, allowNetwork])
   const activeLayerKey = activeLayers.join(',')
   const activeLayersRef = useRef(activeLayers)
   activeLayersRef.current = activeLayers
+  const previousActiveLayersRef = useRef<string[]>([])
   const loadRegionsRef = useRef<() => void>(() => {})
   const selectionCallbackRef = useRef(onLayerSelectionChange)
   selectionCallbackRef.current = onLayerSelectionChange
   const effectiveStyle = allowNetwork ? preferences.style : 'simple'
-  useEffect(() => { saveMapPreferences(preferences) }, [preferences])
   useEffect(() => {
     selectionCallbackRef.current?.(activeLayers)
-    setViewportFeatures(null)
-    loadRegionsRef.current()
+    const previous = previousActiveLayersRef.current
+    previousActiveLayersRef.current = activeLayers
+    if (!activeLayers.length) {
+      setViewportFeatures(null)
+      setLayerErrors({})
+      setRegionsLoading(false)
+      setRegionsZoomRequired(false)
+      loadRegionsRef.current()
+      return
+    }
+    const addedLayer = activeLayers.some(id => !previous.includes(id))
+    const activeSet = new Set(activeLayers)
+    setViewportFeatures(current => current ? {
+      type: 'FeatureCollection',
+      features: current.features.filter(feature => activeSet.has(String(feature.properties?.layer_id || ''))),
+    } : null)
+    setLayerErrors(current => Object.fromEntries(Object.entries(current).filter(([id]) => activeSet.has(id))))
+    if (addedLayer) {
+      loadRegionsRef.current()
+    }
   }, [activeLayerKey])
   useEffect(() => {
+    if (!showContextLayers) {
+      setCatalog([])
+      setCatalogStatus('ready')
+      return
+    }
     const controller = new AbortController()
     setCatalogStatus('loading')
     fetch('/api/geo/layers', { signal: controller.signal }).then(response => {
@@ -124,14 +232,22 @@ export function LeafletFieldMap({
       )
       setCatalog(layers)
       const knownIds = new Set(layers.map(layer => layer.id))
-      setPreferences(current => {
-        const selected = current.layers.filter(id => knownIds.has(id))
-        return selected.length === current.layers.length ? current : { ...current, layers: selected }
-      })
+      const current = preferencesRef.current
+      const selected = current.layers.filter(id => knownIds.has(id))
+      if (selected.length !== current.layers.length) {
+        updatePreferences({ ...current, layers: selected })
+      }
       setCatalogStatus('ready')
     }).catch(() => { if (!controller.signal.aborted) { setCatalog([]); setCatalogStatus('error') } })
     return () => controller.abort()
-  }, [allowNetwork, retry])
+  }, [allowNetwork, retry, showContextLayers])
+  useEffect(() => {
+    if (!showContextLayers) return
+    return subscribeMapCatalogChanged(() => {
+      setRetry(value => value + 1)
+      loadRegionsRef.current()
+    })
+  }, [showContextLayers])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const collectionLayerRef = useRef<L.LayerGroup | null>(null)
@@ -207,7 +323,9 @@ export function LeafletFieldMap({
     const map = L.map(containerRef.current, {
       zoomControl: false,
       attributionControl: true,
+      scrollWheelZoom,
     }).setView(view.center, view.zoom)
+    ensureMapPanes(map)
     L.control.zoom({ position: 'bottomright' }).addTo(map)
     L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map)
     // Constructing a tile layer does not fetch it; only the chosen online style is added.
@@ -259,6 +377,7 @@ export function LeafletFieldMap({
         setViewportFeatures(null)
         setLayerErrors({})
         setRegionsLoading(false)
+        setRegionsZoomRequired(false)
         return
       }
       setRegionsZoomRequired(false)
@@ -415,6 +534,7 @@ export function LeafletFieldMap({
         const selected = selectedCodes.has(code)
         const color = String(properties.fill || properties.stroke || '#65a9d4')
         const geoJsonLayer = L.geoJSON(feature as GeoJSON.Feature, {
+          ...mapPaneOption(map, 'regionalPane'),
           interactive: mode === 'inspect',
           style: {
             color,
@@ -462,8 +582,11 @@ export function LeafletFieldMap({
     }
   }, [preferences.opacity])
 
+  const finishBoundaryRef = useRef<() => void>(() => {})
+
   useEffect(() => {
     const layer = drawLayerRef.current
+    const map = mapRef.current
     if (!layer) {
       return
     }
@@ -471,68 +594,324 @@ export function LeafletFieldMap({
     if (geometry.kind === 'none') {
       return
     }
+    const fieldsPane = mapPaneOption(map, 'fieldsPane')
+    const editPane = mapPaneOption(map, 'editPane')
+    const strokeColor = effectiveStyle === 'satellite' ? '#ffe07a' : '#235447'
+    const fillColor = effectiveStyle === 'satellite' ? '#f1c84b' : '#6b9b73'
+
     if (geometry.kind === 'point') {
       const fieldTooltip = document.createElement('span')
       fieldTooltip.textContent = fieldLabel || 'Field point'
-      L.circleMarker(toLatLng(geometry.point), {
-        radius: 8,
-        color: '#fff7d0',
-        fillColor: '#cf402f',
-        fillOpacity: 1,
-        weight: 3,
-      })
-        .bindTooltip(fieldTooltip, { permanent: false })
-        .addTo(layer)
+      if (mode === 'point') {
+        const pinLabel = 'Field location pin'
+        const pinMarker = L.marker(toLatLng(geometry.point), {
+          ...editPane,
+          draggable: true,
+          title: pinLabel,
+          icon: L.divIcon({
+            className: 'field-vertex-icon is-first',
+            html: '<span aria-hidden="true"></span>',
+            iconSize: [20, 20],
+            iconAnchor: [10, 10],
+          }),
+        })
+        applyMarkerAccessibility(pinMarker, pinLabel)
+        pinMarker.bindTooltip(fieldTooltip, { permanent: false })
+        pinMarker.addTo(layer)
+        pinMarker.on('dragend', () => {
+          const nextLatLng = pinMarker.getLatLng()
+          const nextPoint = { lat: nextLatLng.lat, lon: nextLatLng.lng }
+          geometryRef.current = { kind: 'point', point: nextPoint }
+          onGeometryChangeRef.current({ kind: 'point', point: nextPoint })
+          onStatusChangeRef.current(`Point moved to ${pointLabel(nextPoint)}.`)
+        })
+      } else {
+        L.circleMarker(toLatLng(geometry.point), {
+          ...fieldsPane,
+          radius: 8,
+          color: '#fff7d0',
+          fillColor: '#cf402f',
+          fillOpacity: 1,
+          weight: 3,
+        })
+          .bindTooltip(fieldTooltip, { permanent: false })
+          .addTo(layer)
+      }
       return
     }
 
+    const rings = editableBoundaryRings(geometry)
+    const totalVertices = rings.reduce((sum, ring) => sum + ring.points.length, 0)
+    const canEditVertices = mode === 'edit' && totalVertices <= MAX_INTERACTIVE_EDIT_VERTICES
+    let polygonPreview: L.Polygon | null = null
+    let polylinePreview: L.Polyline | null = null
+    let geoJsonPreviewLayer: L.LayerGroup | null = null
+
     if (geometry.kind === 'geojson') {
-      L.geoJSON(geometry.geojson as GeoJSON.Geometry, { style: { color: '#ffe07a', weight: 3, fillOpacity: 0.18 } }).addTo(layer)
+      const hasHoles = rings.some(ring => ring.isHole)
+      const isMultipart = geometry.geojson.type === 'MultiPolygon'
+      const areaLabel = `${estimateCompleteBoundaryAcres(geometry.geojson).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · ${isMultipart ? 'multipart boundary' : hasHoles ? 'boundary with holes' : 'boundary estimate'}`
+      geoJsonPreviewLayer = L.layerGroup().addTo(layer)
+      const geoLayer = L.geoJSON(geometry.geojson as GeoJSON.Geometry, {
+        ...fieldsPane,
+        interactive: !canEditVertices,
+        style: { color: strokeColor, fillColor, weight: 3, fillOpacity: 0.24 },
+      })
+      if (!canEditVertices) geoLayer.bindTooltip(areaLabel, { sticky: true })
+      geoLayer.addTo(geoJsonPreviewLayer)
+    } else {
+      const latLngs = geometry.points.map(toLatLng)
+      if (latLngs.length > 1) {
+        polylinePreview = L.polyline(latLngs, {
+          ...fieldsPane,
+          interactive: false,
+          color: strokeColor,
+          opacity: 0.98,
+          weight: 3,
+        }).addTo(layer)
+      }
+      if (latLngs.length > 2) {
+        polygonPreview = L.polygon(latLngs, {
+          ...fieldsPane,
+          interactive: !canEditVertices,
+          color: strokeColor,
+          fillColor,
+          fillOpacity: 0.28,
+          weight: 3,
+        })
+        if (!canEditVertices) {
+          polygonPreview.bindTooltip(`${estimatePolygonAcres(geometry.points).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`, { sticky: true })
+        }
+        polygonPreview.addTo(layer)
+      }
+    }
+
+    if (mode === 'inspect') return
+
+    if (mode === 'boundary' && geometry.kind === 'polygon') {
+      geometry.points.forEach((point, index) => {
+        const isClosableFirst = index === 0 && geometry.points.length >= 3 && !drawingFinishedRef.current
+        const cornerLabel = isClosableFirst ? 'Boundary corner 1 (click to close boundary)' : `Boundary corner ${index + 1}`
+        const marker = L.marker(toLatLng(point), {
+          ...editPane,
+          draggable: false,
+          title: cornerLabel,
+          icon: L.divIcon({
+            className: isClosableFirst ? 'field-vertex-icon is-first' : 'field-vertex-icon',
+            html: '<span aria-hidden="true"></span>',
+            iconSize: [20, 20],
+            iconAnchor: [10, 10],
+          }),
+        })
+        applyMarkerAccessibility(marker, cornerLabel)
+        if (isClosableFirst) {
+          marker.bindTooltip('Click to close boundary', { direction: 'top' })
+          marker.on('click', (event?: L.LeafletMouseEvent) => {
+            if (event?.originalEvent) L.DomEvent.stopPropagation(event.originalEvent)
+            finishBoundaryRef.current()
+          })
+        }
+        marker.addTo(layer)
+      })
       return
     }
-    const latLngs = geometry.points.map(toLatLng)
-    if (latLngs.length > 1) {
-      L.polyline(latLngs, {
-        color: effectiveStyle === 'satellite' ? '#ffe07a' : '#235447',
-        opacity: 0.98,
-        weight: 3,
-      }).addTo(layer)
+
+    if (!canEditVertices) return
+
+    const updateLivePreview = (partIndex: number, ringIndex: number, nextPoints: FieldPoint[]) => {
+      if (geometry.kind === 'polygon') {
+        const nextLatLngs = nextPoints.map(toLatLng)
+        if (polygonPreview && typeof polygonPreview.setLatLngs === 'function') polygonPreview.setLatLngs(nextLatLngs)
+        if (polylinePreview && typeof polylinePreview.setLatLngs === 'function') polylinePreview.setLatLngs(nextLatLngs)
+      } else if (geoJsonPreviewLayer) {
+        const preview = updateBoundaryRing(geometry, partIndex, ringIndex, nextPoints)
+        if (preview.kind === 'geojson') {
+          geoJsonPreviewLayer.clearLayers()
+          L.geoJSON(preview.geojson as GeoJSON.Geometry, {
+            ...fieldsPane,
+            interactive: false,
+            style: { color: strokeColor, fillColor, weight: 3, fillOpacity: 0.24 },
+          }).addTo(geoJsonPreviewLayer)
+        }
+      }
     }
-    if (latLngs.length > 2) {
-      L.polygon(latLngs, {
-        color: effectiveStyle === 'satellite' ? '#ffe07a' : '#235447',
-        fillColor: effectiveStyle === 'satellite' ? '#f1c84b' : '#6b9b73',
-        fillOpacity: 0.28,
-        weight: 3,
-      })
-        .bindTooltip(`${estimatePolygonAcres(geometry.points).toLocaleString(undefined, { maximumFractionDigits: 1 })} ac · boundary estimate`, { sticky: true })
-        .addTo(layer)
-    }
-    if (mode === 'inspect') return
-    geometry.points.forEach((point, index) => {
-      const marker = L.marker(toLatLng(point), {
-        draggable: mode === 'edit',
-        icon: L.divIcon({
-          className: 'field-vertex-icon',
-          html: '<span></span>',
-          iconSize: [18, 18],
-          iconAnchor: [9, 9],
-        }),
-      }).addTo(layer)
-      marker.on('dragend', () => {
-        const nextLatLng = marker.getLatLng()
-        const points = geometry.points.map((candidate, candidateIndex) =>
-          candidateIndex === index ? { lat: nextLatLng.lat, lon: nextLatLng.lng } : candidate,
-        )
-        onGeometryChangeRef.current({ kind: 'polygon', points, acres: estimatePolygonAcres(points) })
-        onStatusChangeRef.current(
-          polygonSelfIntersects(points)
-            ? 'Boundary edges cross. Keep editing before intersecting or saving.'
-            : `Updated vertex ${index + 1}.`,
-        )
+
+    // 1. Render clickable edge hit-targets first so midpoint & corner handles stack above them.
+    rings.forEach(ring => {
+      if (ring.points.length < 3) return
+      ring.points.forEach((point, index) => {
+        const nextPoint = ring.points[(index + 1) % ring.points.length]
+        const edgeLine = L.polyline([toLatLng(point), toLatLng(nextPoint)], {
+          ...editPane,
+          color: 'transparent',
+          opacity: 0,
+          weight: 14,
+          interactive: true,
+          className: 'field-edge-hit-target',
+        })
+        edgeLine.on('click', (event: L.LeafletMouseEvent) => {
+          if (event.originalEvent) {
+            if (event.originalEvent.detail > 1) return
+            L.DomEvent.stopPropagation(event.originalEvent)
+          }
+          const clickedPoint: FieldPoint = { lat: event.latlng.lat, lon: event.latlng.lng }
+          const nextPoints = [
+            ...ring.points.slice(0, index + 1),
+            clickedPoint,
+            ...ring.points.slice(index + 1),
+          ]
+          const nextGeometry = updateBoundaryRing(geometry, ring.partIndex, ring.ringIndex, nextPoints)
+          geometryRef.current = nextGeometry
+          onGeometryChangeRef.current(nextGeometry)
+          onStatusChangeRef.current(
+            polygonSelfIntersects(nextPoints)
+              ? 'Boundary edges cross. Keep editing before intersecting or saving.'
+              : `Added corner ${index + 2} on edge. Drag to refine.`,
+          )
+        })
+        edgeLine.addTo(layer)
       })
     })
-  }, [fieldLabel, geometry, mode, effectiveStyle])
+
+    // 2. Render directly draggable midpoint handles next so corner handles stack above them.
+    rings.forEach(ring => {
+      if (ring.points.length < 3) return
+      ring.points.forEach((point, index) => {
+        const nextPoint = ring.points[(index + 1) % ring.points.length]
+        const midpoint: FieldPoint = {
+          lat: (point.lat + nextPoint.lat) / 2,
+          lon: (point.lon + nextPoint.lon) / 2,
+        }
+        const midpointLabel = `Add corner between corner ${index + 1} and corner ${((index + 1) % ring.points.length) + 1}`
+        const midMarker = L.marker(toLatLng(midpoint), {
+          ...editPane,
+          draggable: true,
+          title: midpointLabel,
+          icon: L.divIcon({
+            className: 'field-midpoint-icon',
+            html: '<span aria-hidden="true"></span>',
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          }),
+        })
+        applyMarkerAccessibility(midMarker, midpointLabel)
+        let draggedMidpoint = false
+        midMarker.bindTooltip('Drag or click to add corner', { direction: 'top' })
+        midMarker.on('dragstart', () => {
+          draggedMidpoint = true
+          if (typeof midMarker.closeTooltip === 'function') midMarker.closeTooltip()
+        })
+        midMarker.on('drag', () => {
+          const nextLatLng = midMarker.getLatLng()
+          const inserted: FieldPoint = { lat: nextLatLng.lat, lon: nextLatLng.lng }
+          const nextPoints = [
+            ...ring.points.slice(0, index + 1),
+            inserted,
+            ...ring.points.slice(index + 1),
+          ]
+          updateLivePreview(ring.partIndex, ring.ringIndex, nextPoints)
+        })
+        midMarker.on('dragend', () => {
+          const nextLatLng = midMarker.getLatLng()
+          const inserted: FieldPoint = { lat: nextLatLng.lat, lon: nextLatLng.lng }
+          const nextPoints = [
+            ...ring.points.slice(0, index + 1),
+            inserted,
+            ...ring.points.slice(index + 1),
+          ]
+          const nextGeometry = updateBoundaryRing(geometry, ring.partIndex, ring.ringIndex, nextPoints)
+          geometryRef.current = nextGeometry
+          onGeometryChangeRef.current(nextGeometry)
+          onStatusChangeRef.current(
+            polygonSelfIntersects(nextPoints)
+              ? 'Boundary edges cross. Keep editing before intersecting or saving.'
+              : `Added corner ${index + 2}.`,
+          )
+        })
+        midMarker.on('click', (event?: L.LeafletMouseEvent) => {
+          if (event?.originalEvent) L.DomEvent.stopPropagation(event.originalEvent)
+          if (draggedMidpoint) {
+            draggedMidpoint = false
+            return
+          }
+          const nextPoints = [
+            ...ring.points.slice(0, index + 1),
+            midpoint,
+            ...ring.points.slice(index + 1),
+          ]
+          const nextGeometry = updateBoundaryRing(geometry, ring.partIndex, ring.ringIndex, nextPoints)
+          geometryRef.current = nextGeometry
+          onGeometryChangeRef.current(nextGeometry)
+          onStatusChangeRef.current(`Added corner ${index + 2}. Drag to refine.`)
+        })
+        midMarker.addTo(layer)
+      })
+    })
+
+    // 3. Render corner vertex handles on top.
+    rings.forEach(ring => {
+      ring.points.forEach((point, index) => {
+        const vertexLabel = `${ring.isHole ? 'Hole corner' : 'Boundary corner'} ${index + 1} (drag to move, right-click or Shift-click to remove)`
+        const marker = L.marker(toLatLng(point), {
+          ...editPane,
+          draggable: true,
+          title: vertexLabel,
+          icon: L.divIcon({
+            className: ring.isHole ? 'field-vertex-icon is-hole' : 'field-vertex-icon',
+            html: '<span aria-hidden="true"></span>',
+            iconSize: [20, 20],
+            iconAnchor: [10, 10],
+          }),
+        })
+        applyMarkerAccessibility(marker, vertexLabel)
+        marker.addTo(layer)
+        marker.on('drag', () => {
+          const nextLatLng = marker.getLatLng()
+          const nextPoints = ring.points.map((candidate, candidateIndex) =>
+            candidateIndex === index ? { lat: nextLatLng.lat, lon: nextLatLng.lng } : candidate,
+          )
+          updateLivePreview(ring.partIndex, ring.ringIndex, nextPoints)
+        })
+        marker.on('dragend', () => {
+          const nextLatLng = marker.getLatLng()
+          const nextPoints = ring.points.map((candidate, candidateIndex) =>
+            candidateIndex === index ? { lat: nextLatLng.lat, lon: nextLatLng.lng } : candidate,
+          )
+          const nextGeometry = updateBoundaryRing(geometry, ring.partIndex, ring.ringIndex, nextPoints)
+          geometryRef.current = nextGeometry
+          onGeometryChangeRef.current(nextGeometry)
+          onStatusChangeRef.current(
+            polygonSelfIntersects(nextPoints)
+              ? 'Boundary edges cross. Keep editing before intersecting or saving.'
+              : `Updated vertex ${index + 1}.`,
+          )
+        })
+        const removeVertex = (event?: L.LeafletMouseEvent) => {
+          if (event?.originalEvent) {
+            event.originalEvent.preventDefault()
+            L.DomEvent.stopPropagation(event.originalEvent)
+          }
+          if (ring.points.length <= 3) {
+            onStatusChangeRef.current('A boundary ring needs at least three corners.')
+            return
+          }
+          const nextPoints = ring.points.filter((_, candidateIndex) => candidateIndex !== index)
+          const nextGeometry = updateBoundaryRing(geometry, ring.partIndex, ring.ringIndex, nextPoints)
+          geometryRef.current = nextGeometry
+          onGeometryChangeRef.current(nextGeometry)
+          onStatusChangeRef.current(
+            polygonSelfIntersects(nextPoints)
+              ? 'Removed corner, but boundary edges now cross. Adjust corners before saving.'
+              : `Removed vertex ${index + 1}. ${nextPoints.length} remain.`,
+          )
+        }
+        marker.on('contextmenu', removeVertex)
+        marker.on('click', (event?: L.LeafletMouseEvent) => {
+          if (event?.originalEvent?.shiftKey) removeVertex(event)
+        })
+      })
+    })
+  }, [fieldLabel, geometry, mode, effectiveStyle, drawingFinished])
 
   const fitAllFields = () => {
     const map = mapRef.current
@@ -545,28 +924,45 @@ export function LeafletFieldMap({
 
   useEffect(() => {
     const layer = collectionLayerRef.current
+    const map = mapRef.current
     if (!layer) return
     layer.clearLayers()
+    const fieldsPane = mapPaneOption(map, 'fieldsPane')
+    const unselectedColor = effectiveStyle === 'satellite' ? '#bbd7bd' : '#436d57'
+    const selectedColor = effectiveStyle === 'satellite' ? '#ffdf77' : '#235447'
     for (const field of fieldCollection) {
+      // Avoid double-rendering the active field (drawLayerRef owns it when located or editing).
+      if (field.id === fieldKey && (geometry.kind !== 'none' || mode !== 'inspect')) continue
       const value = fieldGeometryGeoJson(field.geometry)
       if (!value) continue
+      const labelTooltip = document.createElement('span')
+      labelTooltip.textContent = field.name
       L.geoJSON(value as GeoJSON.Geometry, {
-        style: { color: field.id === fieldKey ? '#ffdf77' : '#bbd7bd', weight: field.id === fieldKey ? 3 : 2, fillOpacity: field.id === fieldKey ? 0.22 : 0.07 },
-        pointToLayer: (_feature, point) => L.circleMarker(point, { radius: 7, color: '#ffdf77', fillOpacity: 0.8 }),
-      }).on('click', () => selectFieldRef.current?.(field.id)).addTo(layer)
+        ...fieldsPane,
+        style: { color: field.id === fieldKey ? selectedColor : unselectedColor, weight: field.id === fieldKey ? 3 : 2, fillOpacity: field.id === fieldKey ? 0.22 : 0.08 },
+        pointToLayer: (_feature, point) => L.circleMarker(point, { ...fieldsPane, radius: 7, color: field.id === fieldKey ? selectedColor : unselectedColor, fillOpacity: 0.8 }),
+      })
+        .bindTooltip(labelTooltip, { sticky: true })
+        .on('click', () => selectFieldRef.current?.(field.id))
+        .addTo(layer)
     }
-    if (geometryRef.current.kind !== 'none') {
+    if (geometryRef.current.kind !== 'none' || mode !== 'inspect') {
       collectionFitRef.current = null
     } else if (collectionKey && collectionFitRef.current !== collectionKey && fieldCollection.length) {
       collectionFitRef.current = collectionKey
       fitAllFields()
     }
-  }, [fieldCollection, fieldKey, collectionKey, collectionMaxZoom, geometry.kind])
+  }, [fieldCollection, fieldKey, collectionKey, collectionMaxZoom, geometry.kind, effectiveStyle, mode])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map || !analyticalOverlay) return
-    const layer = L.imageOverlay(analyticalOverlay.url, analyticalOverlay.bounds, { opacity: analyticalOverlay.opacity, interactive: false, zIndex: 350 }).addTo(map)
+    const layer = L.imageOverlay(analyticalOverlay.url, analyticalOverlay.bounds, {
+      ...mapPaneOption(map, 'imageryPane'),
+      opacity: analyticalOverlay.opacity,
+      interactive: false,
+      zIndex: 350,
+    }).addTo(map)
     return () => { layer.remove() }
   }, [analyticalOverlay])
 
@@ -626,6 +1022,7 @@ export function LeafletFieldMap({
     onStatusChange('Boundary complete. Review the shape, then save the field edits.')
     onFinishBoundary?.()
   }
+  finishBoundaryRef.current = finishBoundary
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const menu = event.target instanceof Element ? event.target.closest<HTMLDetailsElement>('details.map-presentation[open]') : null
@@ -633,36 +1030,66 @@ export function LeafletFieldMap({
       event.preventDefault(); event.stopPropagation(); menu.open = false; menu.querySelector<HTMLElement>('summary')?.focus(); return
     }
     if (menu) return
+    const isFormTarget = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
+    if (!isFormTarget && mode !== 'inspect' && (event.metaKey || event.ctrlKey)) {
+      const key = event.key.toLowerCase()
+      if (key === 'z' && !event.shiftKey && onUndo && canUndo) {
+        event.preventDefault()
+        onUndo()
+        return
+      }
+      if (((key === 'z' && event.shiftKey) || key === 'y') && onRedo && canRedo) {
+        event.preventDefault()
+        onRedo()
+        return
+      }
+    }
     if (event.key === 'Escape' && mode !== 'inspect' && onCancelDrawing) {
       event.preventDefault()
       onCancelDrawing()
-    } else if (event.key === 'Backspace' && mode === 'boundary' && !(event.target instanceof HTMLInputElement)) {
+    } else if (event.key === 'Backspace' && mode === 'boundary' && !isFormTarget) {
       event.preventDefault()
       undoLastVertex()
     }
   }
 
+  const editVertexCount = editableBoundaryRings(geometry).reduce((sum, ring) => sum + ring.points.length, 0)
+
   return (
     <div className={`leaflet-map-shell basemap-${effectiveStyle} ${mode !== 'inspect' ? 'is-editing' : ''}`} onKeyDown={handleKeyDown}>
       <div ref={containerRef} className="leaflet-map" tabIndex={0} role="application" aria-label={allowNetwork ? `Field map with ${BASEMAPS[effectiveStyle].label.toLowerCase()} style and regional overlays` : 'Offline field map with regional overlays'} />
-      <MapPresentationControls preferences={preferences} onChange={setPreferences} layers={catalog} allowNetwork={allowNetwork} catalogStatus={catalogStatus} layerErrors={layerErrors} visibleCounts={visibleCounts} loading={regionsLoading} zoomRequired={regionsZoomRequired} tileError={tileError} onRetry={() => { setRetry(value => value + 1); loadRegionsRef.current() }} />
+      <MapPresentationControls preferences={preferences} onChange={updatePreferences} layers={catalog} allowNetwork={allowNetwork} catalogStatus={catalogStatus} layerErrors={layerErrors} visibleCounts={visibleCounts} loading={regionsLoading} zoomRequired={regionsZoomRequired} tileError={tileError} showContextLayers={showContextLayers} onManageDataPacks={onManageDataPacks} onRetry={() => { setRetry(value => value + 1); loadRegionsRef.current() }} />
       {!allowNetwork ? <div className="leaflet-offline-label" title="Offline map: enter coordinates or import a boundary for precise placement.">Offline map</div> : null}
       {fieldCollection.length ? <button type="button" className="leaflet-fit-farm" onClick={fitAllFields}>Fit farm</button> : null}
       {geometry.kind !== 'none' ? <button type="button" className="leaflet-fit-field" onClick={fitField}>Fit field</button> : null}
       {mode === 'inspect' ? null : (
         <div className="leaflet-mode-hint">
           {mode === 'point'
-            ? 'Click the field location. This marks a point, not a boundary.'
+            ? geometry.kind === 'point'
+              ? 'Click the map or drag the pin to adjust the location.'
+              : 'Click the field location. This marks a point, not a boundary.'
             : mode === 'boundary'
-              ? drawingFinished ? 'Boundary complete. Review and save the field edits.' : 'Click around the field edge. Finish after at least three corners.'
-              : geometry.kind === 'geojson' ? 'Complete imported boundary. Replace the source file to change holes or multipart geometry.' : 'Drag boundary corners to correct the shape.'}
+              ? drawingFinished
+                ? 'Boundary complete. Review and save the field edits.'
+                : 'Click around the field edge. Click the first corner or Finish after at least three corners.'
+              : geometry.kind === 'point'
+                ? 'Legacy point location. Draw or import a polygon boundary to replace it.'
+                : editVertexCount > MAX_INTERACTIVE_EDIT_VERTICES
+                  ? 'Detailed imported boundary (>400 vertices). Edit coordinates with keyboard or import a replacement boundary.'
+                  : 'Drag corners to reshape · drag midpoints or click an edge to add · right-click or Shift-click a corner to delete.'}
           {mode === 'boundary' && !drawingFinished ? (
             <span className="leaflet-drawing-actions">
-              <button type="button" aria-label="Undo corner" onClick={undoLastVertex} disabled={geometry.kind !== 'polygon' || geometry.points.length === 0}>Undo</button>
+              {!hideUndoRedoActions ? <button type="button" aria-label="Undo corner" onClick={undoLastVertex} disabled={geometry.kind !== 'polygon' || geometry.points.length === 0}>Undo</button> : null}
               <button type="button" aria-label="Finish boundary" onClick={finishBoundary} disabled={geometry.kind !== 'polygon' || geometry.points.length < 3}>Finish</button>
             </span>
           ) : null}
-          {onCancelDrawing ? <button type="button" aria-label="Cancel drawing" onClick={onCancelDrawing}>Cancel</button> : null}
+          {!hideUndoRedoActions && mode === 'edit' && (onUndo || onRedo) ? (
+            <span className="leaflet-drawing-actions">
+              {onUndo ? <button type="button" aria-label="Undo boundary edit" onClick={onUndo} disabled={!canUndo}>Undo</button> : null}
+              {onRedo ? <button type="button" aria-label="Redo boundary edit" onClick={onRedo} disabled={!canRedo}>Redo</button> : null}
+            </span>
+          ) : null}
+          {onCancelDrawing && !hideCancelAction ? <button type="button" aria-label="Cancel drawing" onClick={onCancelDrawing}>Cancel</button> : null}
         </div>
       )}
     </div>

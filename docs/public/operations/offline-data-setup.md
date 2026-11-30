@@ -50,7 +50,9 @@ API after setting it.
 
 ## Prepare the optional Prairie DSS pack
 
-Choose an empty or dedicated state directory **outside** the Git checkout. The installer has no network side effect unless `--download` is present. Begin with a dry run:
+In the local browser cockpit, **Data management → Map data packs** (`#sources?tab=packs`, also reachable from **Map & layers**) can install, verify, and remove managed offline spatial packs (`prairie-dss-v1`, `field-location-v1`, and `canada-context-boundaries-v1`) directly in the local app-data folder (`AGRONOMY_AGENT_APP_DATA_DIR` / `--app-data-dir`). Explicit `AGRONOMY_AGENT_SPATIAL_PACK_ROOT` or `AGRONOMY_AGENT_FIELD_LOCATION_PACK_ROOT` overrides take precedence over managed packs when set.
+
+For CLI or scripted setup, choose an empty or dedicated state directory **outside** the Git checkout. The installer has no network side effect unless `--download` is present. Begin with a dry run:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/setup_offline_data.py \

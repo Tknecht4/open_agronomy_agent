@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-This package implements local retrieval, knowledge graphs, and capability adapters under the `agno` runtime name. The active implementation does not call the Agno SDK; its optional presence and version are reported as metadata only. `resolve_agent_runtime` currently accepts only `agno`. The adapters do not make every registered capability part of the live chat path; execution and evidence integration must be verified end to end.
+This package implements local retrieval, knowledge graphs, and capability adapters under the `agno` runtime name. The active implementation does not call the Agno SDK; its optional presence and version are reported as metadata only. Local runtime retrieval currently uses a pure-Python BM25 inverted index (`local_index.py`) plus deterministic token-coverage and topic-focus reranking (`knowledge_factory.py`), not dense vector embeddings or LLM-driven search. Fields such as `search_type: hybrid`, `embedder_profile`, `contents_table`, and `vector_table` in `configs/rag.yaml` are reserved profile/trace metadata rather than active vector-search wiring. `resolve_agent_runtime` currently accepts only `agno`. The adapters do not make every registered capability part of the live chat path; execution and evidence integration must be verified end to end.
 
 ## Entry points
 
@@ -26,6 +26,7 @@ Inputs are versioned RAG/model configuration plus admitted corpus, graph, and so
 
 - Runtime selection is explicit; removed runtimes do not revive through fallback.
 - Corpus policy is applied before indexing. Presence on disk is not admission.
+- `retriever_adapter.py::route_to_knowledge_filters` filters retrieval to `retrieval_policy` values `["standard", "context_only"]`, matching `agent.py::_filter_docs_by_retrieval_policy` (which rejects other policies as `unsupported_retrieval_policy`). Rows tagged `retrieval_policy: "decisive"` (such as `project_decisive-0001.jsonl`) therefore remain excluded at retrieval time unless both the adapter filter and downstream policy gate are updated together.
 - Graph output is vocabulary/relationship context, not field truth or action authority.
 - Model adapters receive bounded evidence and do not own corpus or safety policy.
 - Tool adapters expose an executor; they do not by themselves prove planner, verifier, renderer, and persistence parity.

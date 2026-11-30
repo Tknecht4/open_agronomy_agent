@@ -28,13 +28,17 @@ DEFAULT_RUNTIME_MANIFEST = ROOT / "container/runtime_manifest.json"
 DEFAULT_OUTPUT = ROOT / "outputs/field_offline_topology_readiness_latest.json"
 PRODUCTION_ENTRY = ROOT / "frontend/src/main.tsx"
 PRODUCTION_APP = ROOT / "frontend/src/OpenAgronomyApp.tsx"
+RUNTIME_SESSION_HOOK = ROOT / "frontend/src/hooks/useRuntimeSession.ts"
+TURN_SUBMISSION_HOOK = ROOT / "frontend/src/hooks/useTurnSubmission.ts"
+QUESTIONS_WORKSPACE = ROOT / "frontend/src/QuestionsWorkspace.tsx"
+RECORD_ENTRY_DIALOG = ROOT / "frontend/src/RecordEntryDialog.tsx"
 CAPABILITY = ROOT / "frontend/src/fieldRuntimeAvailability.ts"
 WORKFLOW_TEST = ROOT / "frontend/src/openAgronomyMapWorkflow.test.tsx"
 RUN_COCKPIT = ROOT / "scripts/run_cockpit.py"
 APPLE_LAUNCHER = ROOT / "container/apple.sh"
 FIELD_LAN_PREFLIGHT = ROOT / "scripts/validate_field_lan_launch.py"
 LOCAL_PAIRING = ROOT / "frontend/src/localPairing.ts"
-LOCAL_PAIRING_TEST = ROOT / "tests/test_local_field_pairing.py"
+LOCAL_PAIRING_TEST = ROOT / "tests/test_field_lan_pairing.py"
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -234,38 +238,48 @@ def build_report(
             "OpenAgronomyApp",
         ),
         "production_ui_uses_runtime_capability_gate": _contains(
-            root / PRODUCTION_APP.relative_to(ROOT),
+            root / RUNTIME_SESSION_HOOK.relative_to(ROOT),
             "fieldAnswerCapability",
+        )
+        and _contains(
+            root / TURN_SUBMISSION_HOOK.relative_to(ROOT),
+            "answerCapability.canGenerateAnswer",
+        )
+        and _contains(
+            root / QUESTIONS_WORKSPACE.relative_to(ROOT),
             "answerCapability.canGenerateAnswer",
         ),
         "production_ui_preserves_device_local_question_draft": _contains(
-            root / PRODUCTION_APP.relative_to(ROOT),
+            root / TURN_SUBMISSION_HOOK.relative_to(ROOT),
             "loadPhase6ChatDraft",
             "savePhase6ChatDraft",
             "clearPhase6ChatDraft",
         ),
-        "production_ui_preserves_device_local_field_notes": _contains(
-            root / PRODUCTION_APP.relative_to(ROOT),
-            "loadPhase6Scratchpad",
-            "savePhase6Scratchpad",
-            "clearPhase6Scratchpad",
+        "production_ui_preserves_device_local_record_draft": _contains(
+            root / RECORD_ENTRY_DIALOG.relative_to(ROOT),
+            "recordDraftKey",
+            "localStorage.setItem",
+            "hasUnconfirmedRecordDraft",
         ),
         "production_ui_preserves_unreadable_local_data": _contains(
             root / PRODUCTION_APP.relative_to(ROOT),
             "PHASE6_OFFLINE_STORAGE_REPAIRED_EVENT",
+        )
+        and _contains(
+            root / QUESTIONS_WORKSPACE.relative_to(ROOT),
             "offline-storage-recovery-notice",
             "downloadPhase6OfflineStorageRecovery",
         ),
         "disconnected_client_is_notes_only": _contains(
             root / CAPABILITY.relative_to(ROOT),
-            "Runtime unavailable · notes only",
-            "This device cannot generate an answer.",
+            "Server disconnected",
+            "local server is unreachable",
             "canGenerateAnswer: false",
         ),
         "disconnected_client_behavior_is_integration_tested": _contains(
             root / WORKFLOW_TEST.relative_to(ROOT),
-            "Runtime unavailable · notes only",
-            "This device cannot generate an answer",
+            "Server disconnected",
+            "local server is unreachable",
         ),
         "non_loopback_bind_refuses_anonymous_local_auth": _contains(
             root / RUN_COCKPIT.relative_to(ROOT),
@@ -303,8 +317,8 @@ def build_report(
         ),
         "paired_client_auth_is_integration_tested": _contains(
             root / LOCAL_PAIRING_TEST.relative_to(ROOT),
-            "test_single_use_pairing_unlocks_only_the_paired_browser_session",
-            "test_pairing_session_keeps_csrf_protection_for_unsafe_requests",
+            "test_field_lan_pairing_keeps_https_cookie_behavior",
+            "test_field_pairing_rejects_http_without_consuming_token",
         ),
         "production_pwa_gate_passes": _pwa_production_gate_passes(pwa_path),
         "prepared_runtime_egress_isolation_passes": _prepared_runtime_passes(

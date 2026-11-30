@@ -178,7 +178,7 @@ def _field_payload(journey: Journey) -> dict[str, Any]:
 
 
 def _ask(base_url: str, journey: Journey, *, timeout_seconds: int) -> dict[str, Any]:
-    saved = _request_json(base_url, "POST", "/api/demo/fields", _field_payload(journey))[
+    saved = _request_json(base_url, "POST", "/api/fields", _field_payload(journey))[
         "field"
     ]
     field_id = str(saved["field_context_id"])
@@ -265,7 +265,7 @@ def _history_journey(base_url: str, *, timeout_seconds: int) -> dict[str, Any]:
             ("scout", "compare", "record"),
         ),
     )
-    saved = _request_json(base_url, "POST", "/api/demo/fields", _field_payload(journey))[
+    saved = _request_json(base_url, "POST", "/api/fields", _field_payload(journey))[
         "field"
     ]
     field_id = str(saved["field_context_id"])
@@ -283,16 +283,14 @@ def _history_journey(base_url: str, *, timeout_seconds: int) -> dict[str, Any]:
             "provenance": {"capture_method": "conference_synthetic_rehearsal"},
         },
     )
-    events = [
-        _request_json(
-            base_url,
-            "POST",
-            f"/api/demo/fields/{field_id}/events",
-            payload,
-            timeout_seconds=timeout_seconds,
-        )
-        for payload in event_payloads
-    ]
+    events_resp = _request_json(
+        base_url,
+        "POST",
+        f"/api/fields/{field_id}/records",
+        {"operation_id": str(uuid.uuid4()), "events": list(event_payloads)},
+        timeout_seconds=timeout_seconds,
+    )
+    events = events_resp.get("events", [])
     conversation_key = f"field:{field_id}"
     session = _request_json(
         base_url,

@@ -70,12 +70,37 @@ def field_summary(store: Any, field: dict[str, Any], season: int | None) -> dict
         revisions = [dict(row) for row in cursor.execute("SELECT id, geometry_sha256, supersedes_id, created_at FROM field_geometry_revisions WHERE field_id=? ORDER BY created_at DESC", (field["id"],)).fetchall()]
     from agronomy_agent.server.services.field_location import mapped_location
     location = mapped_location(field, geometry_revision_id=result["geometry_revision_id"])
+    source_status = current_sources(store, field)
+    if latest_image is not None and source_status.get("imagery", {}).get("availability") == "not_requested":
+        support = latest_image.get("support") if isinstance(latest_image.get("support"), dict) else {}
+        support_status = str(support.get("status") or "").strip().lower()
+        availability = "partial" if support_status in {"partial", "limited", "degraded"} else "available"
+        freshness = "current" if latest_image.get("current_geometry") else "stale"
+        acquired = latest_image.get("acquired_at") or latest_image.get("completed_at")
+        provider = latest_image.get("provider_id") or "imagery"
+        date_label = acquired[:10] if isinstance(acquired, str) and len(acquired) >= 10 else str(provider)
+        source_status["imagery"] = {
+            "availability": availability,
+            "freshness": freshness,
+            "observed_at": acquired,
+            "fetched_at": latest_image.get("completed_at"),
+            "job_id": latest_image.get("job_id"),
+            "scene_id": latest_image.get("scene_id"),
+            "provider_id": provider,
+            "current_geometry": latest_image.get("current_geometry"),
+            "role": "scene_analysis",
+            "message": (
+                f"Retained imagery analysis ({date_label})."
+                if latest_image.get("current_geometry")
+                else f"Retained imagery analysis ({date_label}) is from an earlier boundary revision."
+            ),
+        }
     return {**result, "mapped_location": location, "latest_context_job": dict(latest_job) if latest_job else None, "latest_image": latest_image,
         "location_confirmation": entry.get("location_confirmation"), "seasons": seasons, "geometry_revisions": revisions,
         "confirmed_facts": {"country": field.get("country"), "province_state": field.get("province_state"),
             "crop": result["crop"], "season": season, "legacy_undated_crop": result["legacy_undated_crop"]},
         "public_context": {"regional": entry.get("geo_priors"), "lineage": entry.get("geo_context_lineage"),
             "role": "regional_prior", "freshness": "unassessed"},
-        "source_status": current_sources(store, field),
+        "source_status": source_status,
         "boundary_import": entry.get("boundary_import"),
         "boundary": "Grower records, mapped context and model output remain distinct. An undated crop is not a confirmed season."}

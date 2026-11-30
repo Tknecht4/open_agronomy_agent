@@ -40,6 +40,7 @@ export function RecordDetails({ event, season }: { event: SavedRecord; season: n
       <div><dt>Saved</dt><dd>{displayDate(event.recorded_at, true)}</dd></div>
       {measurement.metric ? <>
         <div><dt>Sample</dt><dd>{text(measurement.sample_id)}</dd></div>
+        <div><dt>Source</dt><dd>{measurementSource}</dd></div>
         <div><dt>Lab</dt><dd>{text(measurement.lab_name)}</dd></div>
         <div><dt>Lab method</dt><dd>{text(measurement.method)}</dd></div>
         <div><dt>Depth</dt><dd>{text(depth.top)}–{text(depth.bottom)} {text(depth.unit)}</dd></div>
@@ -49,8 +50,5 @@ export function RecordDetails({ event, season }: { event: SavedRecord; season: n
       {event.corrects_event_id ? <div><dt>History</dt><dd>Corrects an earlier entry. The original remains available.</dd></div> : null}
       {event.corrected_by ? <div><dt>Status</dt><dd>Replaced by a later correction</dd></div> : null}
     </dl>
-    {measurement.metric ? <p>{measurementSource}; values have not been independently verified.</p> : null}
-    {image.job_id ? <p>Satellite measurements describe processed pixels. They are not a field observation or a diagnosis.</p> : null}
-    <details><summary>Technical record</summary><pre>{JSON.stringify({ id: event.id, corrects_event_id: event.corrects_event_id, corrected_by: event.corrected_by, payload: event.payload, provenance: event.provenance }, null, 2)}</pre></details>
   </details>
 }

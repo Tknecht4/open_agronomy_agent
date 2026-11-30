@@ -152,9 +152,9 @@ def rehearse(raw: Path, prepared: Path, output: Path) -> dict:
     try:
         with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
             for ordinal, job in enumerate(jobs):
-                field = checked(client.post("/api/demo/fields", headers=OWNER, json={"name": job["label"], "field": {"crop": "bean" if "bean" in job["label"] and "soybean" not in job["label"] else "soybean" if "soybean" in job["label"] else "onion", "region": "Research source study unit; geometry unknown"}, "geometry": {"kind": "none"}}), 201)["field"]
+                field = checked(client.post("/api/fields", headers=OWNER, json={"name": job["label"], "field": {"crop": "bean" if "bean" in job["label"] and "soybean" not in job["label"] else "soybean" if "soybean" in job["label"] else "onion", "region": "Research source study unit; geometry unknown"}, "geometry": {"kind": "none"}}), 201)["field"]
                 field_id = field["field_context_id"]
-                path = f"/api/demo/fields/{field_id}/data"
+                path = f"/api/fields/{field_id}/data"
                 preview = checked(client.post(path+"/preview", headers=OWNER, json={"filename": job["filename"], "base64_content": base64.b64encode(job["content"]).decode()}), 201)
                 import_id = preview["import_id"]
                 if ordinal == 0:

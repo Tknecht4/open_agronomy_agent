@@ -35,6 +35,7 @@ CANADIAN_PROVINCES = {
 }
 CORPUS_AUDIT_IMPLEMENTATION_PATHS = (
     "src/agronomy_agent/corpus_governance.py",
+    "src/agronomy_agent/corpus_release.py",
     "src/agronomy_agent/high_consequence.py",
     "src/agronomy_agent/security_evidence.py",
 )
@@ -461,3 +462,123 @@ def audit_runtime_corpora(*, root: Path, rag_config_path: Path) -> dict[str, Any
         ),
         "quarantine_policy": "Quarantined corpora remain available for research provenance but cannot enter runtime context.",
     }
+
+
+def runtime_corpus_stat_fingerprint(*, root: Path, rag_config_path: Path) -> tuple[Any, ...]:
+    """Return a fast stat-based fingerprint covering every input to audit_runtime_corpora."""
+    root = root.resolve()
+    rag_config_path = rag_config_path.resolve()
+
+    def _stat_entry(path: Path) -> tuple[str, bool, int, int, int, int]:
+        try:
+            st = path.stat()
+            return (str(path), True, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        except OSError:
+            return (str(path), False, 0, 0, 0, 0)
+
+    config = yaml.safe_load(rag_config_path.read_text(encoding="utf-8")) or {}
+    retrieval = config.get("retrieval") if isinstance(config.get("retrieval"), dict) else {}
+    artifact_root_value = retrieval.get("artifact_root")
+    artifact_root = (
+        (rag_config_path.parent / str(artifact_root_value)).resolve()
+        if artifact_root_value
+        else root
+    )
+    entries: list[tuple[str, bool, int, int, int, int]] = [_stat_entry(rag_config_path)]
+    policy_manifest_rel = retrieval.get("corpus_policy_manifest")
+    if policy_manifest_rel:
+        entries.append(_stat_entry((artifact_root / str(policy_manifest_rel)).resolve()))
+    entries.append(_stat_entry((root / PROVINCIAL_ADMISSION_QUEUE_PATH).resolve()))
+    for impl_rel in CORPUS_AUDIT_IMPLEMENTATION_PATHS:
+        entries.append(_stat_entry((root / impl_rel).resolve()))
+
+    configured_paths = [str(value) for value in retrieval.get("corpus_paths") or []]
+    on_demand_paths: list[str] = []
+    for release in retrieval.get("on_demand_corpus_releases") or []:
+        if not isinstance(release, dict):
+            continue
+        manifest_relative = str(release.get("manifest_path") or "")
+        manifest_path = (artifact_root / manifest_relative).resolve()
+        entries.append(_stat_entry(manifest_path))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for shard in manifest.get("shards") or []:
+            if isinstance(shard, dict) and shard.get("path"):
+                on_demand_paths.append((Path(manifest_relative).parent / str(shard["path"])).as_posix())
+    for relative in dict.fromkeys([*configured_paths, *on_demand_paths]):
+        entries.append(_stat_entry((artifact_root / relative).resolve()))
+    return (str(root), str(rag_config_path), tuple(entries))
+
+
+def runtime_corpus_bundle_sha256(*, root: Path, rag_config_path: Path) -> str | None:
+    """Compute a content-verified SHA-256 over config, policy, queue, code, and corpus files.
+
+    Returns None if any non-quarantined corpus file is missing or fails its policy SHA-256.
+    """
+    root = root.resolve()
+    rag_config_path = rag_config_path.resolve()
+    try:
+        config = yaml.safe_load(rag_config_path.read_text(encoding="utf-8")) or {}
+        retrieval = config.get("retrieval") if isinstance(config.get("retrieval"), dict) else {}
+        artifact_root_value = retrieval.get("artifact_root")
+        artifact_root = (
+            (rag_config_path.parent / str(artifact_root_value)).resolve()
+            if artifact_root_value
+            else root
+        )
+        configured_paths = [str(value) for value in retrieval.get("corpus_paths") or []]
+        on_demand_paths: list[str] = []
+        manifest_hashes: list[tuple[str, str]] = []
+        for release in retrieval.get("on_demand_corpus_releases") or []:
+            if not isinstance(release, dict):
+                return None
+            manifest_relative = str(release.get("manifest_path") or "")
+            manifest_path = artifact_root / manifest_relative
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("release_id") != str(release.get("release_id") or ""):
+                return None
+            manifest_hashes.append((manifest_relative, sha256_path(manifest_path)))
+            for shard in manifest.get("shards") or []:
+                if not isinstance(shard, dict) or not shard.get("path"):
+                    return None
+                on_demand_paths.append((Path(manifest_relative).parent / str(shard["path"])).as_posix())
+        configured_paths = list(dict.fromkeys([*configured_paths, *on_demand_paths]))
+        policy = load_corpus_policy(artifact_root, retrieval.get("corpus_policy_manifest"))
+        by_path = {str(item["path"]): item for item in policy.get("corpora", [])}
+        if set(by_path) - set(configured_paths):
+            return None
+        corpus_entries: list[dict[str, Any]] = []
+        for relative in configured_paths:
+            item = by_path.get(relative)
+            if item is None:
+                return None
+            path = artifact_root / relative
+            if not path.is_file():
+                if item.get("runtime_eligibility") != "quarantined":
+                    return None
+                corpus_entries.append({"path": relative, "sha256": None, "eligibility": item["runtime_eligibility"]})
+                continue
+            actual_sha = sha256_path(path)
+            if actual_sha != str(item.get("sha256") or ""):
+                return None
+            corpus_entries.append({"path": relative, "sha256": actual_sha, "eligibility": item["runtime_eligibility"]})
+        queue_path = root / PROVINCIAL_ADMISSION_QUEUE_PATH
+        queue_sha = sha256_path(queue_path) if queue_path.is_file() else None
+        payload = {
+            "rag_config_sha256": sha256_path(rag_config_path),
+            "policy_manifest": retrieval.get("corpus_policy_manifest"),
+            "policy_sha256": (
+                sha256_path(artifact_root / str(retrieval["corpus_policy_manifest"]))
+                if retrieval.get("corpus_policy_manifest")
+                else None
+            ),
+            "queue_sha256": queue_sha,
+            "on_demand_manifests": manifest_hashes,
+            "implementation": build_implementation_binding(CORPUS_AUDIT_IMPLEMENTATION_PATHS),
+            "corpora": corpus_entries,
+        }
+    except (OSError, ValueError, KeyError, json.JSONDecodeError):
+        return None
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
