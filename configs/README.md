@@ -32,7 +32,7 @@ actual answers nor authorizes model execution or source/case admission.
 `rag_governed_runtime_v1.yaml` and `rag_final_mvp.yaml` remain public solely as
 frozen RC1/RC2 identity inputs. They are nonselectable and may reference legacy
 payloads intentionally absent from the public package. `benchmark_models/`,
-`frozen/`, numbered candidates, feasibility profiles, and old interface
+numbered candidates, feasibility profiles, and old interface
 versions are evaluation or historical artifacts. Do not switch production
 behavior because a newer-looking filename exists.
 
