@@ -80,8 +80,34 @@ class VisibleTextParser(html.parser.HTMLParser):
         self._main_depth = 0
         self._in_heading_level: int | None = None
         self._heading_buf: list[str] = []
+        self._cell_depth = 0
+        self._cell_buf: list[str] = []
+        self._row_cells: list[str] = []
+        self._in_tr = False
         self.parts: list[str] = []
-        self.events: list[tuple[str, Any]] = []  # ("heading", (level, text)) | ("text", str) | ("break", None)
+        self.events: list[tuple[str, Any]] = []  # ("heading", (level, text)) | ("text", str) | ("break", None) | ("row_break", None)
+
+    def _flush_cell(self) -> None:
+        if not self._cell_buf:
+            return
+        cell_text = " ".join(" ".join(self._cell_buf).split()).strip(" ;")
+        cell_text = re.sub(r"\s*;\s*(?:;\s*)*", "; ", cell_text).strip(" ;")
+        self._cell_buf = []
+        if cell_text:
+            self._row_cells.append(cell_text)
+
+    def _flush_row(self) -> None:
+        self._flush_cell()
+        if not self._row_cells:
+            return
+        row_line = " | ".join(self._row_cells)
+        self._row_cells = []
+        self.parts.append("\n")
+        self.parts.append(row_line)
+        self.parts.append("\n")
+        self.events.append(("row_break", None))
+        self.events.append(("text", row_line))
+        self.events.append(("row_break", None))
 
     def _is_chrome_or_hidden(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if tag in _HTML_SKIP_TAGS:
@@ -120,12 +146,29 @@ class VisibleTextParser(html.parser.HTMLParser):
                 self._skip_depth = 1
             return
         if tag in {"h1", "h2", "h3", "h4"}:
+            self._flush_row()
+            self._cell_depth = 0
+            self._in_tr = False
             self._in_heading_level = int(tag[1])
             self._heading_buf = []
             self.parts.append("\n\n")
             self.events.append(("break", None))
-        elif tag in {"p", "br", "li", "tr", "section", "article", "div", "table", "ul", "ol"}:
-            self.parts.append("\n\n" if tag in {"p", "section", "article"} else "\n")
+        elif tag == "tr":
+            self._flush_row()
+            self._in_tr = True
+            self._cell_depth = 0
+        elif tag in {"td", "th"}:
+            if self._cell_depth > 0:
+                self._flush_cell()
+            self._cell_depth = 1
+            self._in_tr = True
+        elif self._cell_depth > 0:
+            if tag in {"p", "br", "li", "div"} and self._cell_buf:
+                self._cell_buf.append(";")
+        elif tag in {"p", "br", "li", "section", "article", "div", "table", "ul", "ol"}:
+            if tag == "table":
+                self._flush_row()
+            self.parts.append("\n\n" if tag in {"p", "section", "article", "table"} else "\n")
             self.events.append(("break", None))
 
     def handle_endtag(self, tag: str) -> None:
@@ -144,7 +187,23 @@ class VisibleTextParser(html.parser.HTMLParser):
                 self._heading_buf = []
                 self.parts.append("\n\n")
                 self.events.append(("break", None))
-            elif tag in {"p", "li", "tr", "section", "article", "table"}:
+            elif tag in {"td", "th"}:
+                self._flush_cell()
+                self._cell_depth = 0
+            elif tag == "tr":
+                self._flush_row()
+                self._in_tr = False
+                self._cell_depth = 0
+            elif tag == "table":
+                self._flush_row()
+                self._in_tr = False
+                self._cell_depth = 0
+                self.parts.append("\n\n")
+                self.events.append(("break", None))
+            elif self._cell_depth > 0:
+                if tag in {"p", "li", "div"} and self._cell_buf:
+                    self._cell_buf.append(";")
+            elif tag in {"p", "li", "section", "article"}:
                 self.parts.append("\n\n" if tag in {"p", "section", "article"} else "\n")
                 self.events.append(("break", None))
         if self._restrict_to_main and self._in_main and tag not in {"br", "img", "hr", "input", "meta", "link"}:
@@ -162,10 +221,14 @@ class VisibleTextParser(html.parser.HTMLParser):
             self._heading_buf.append(text + " ")
             self.parts.append(text)
             return
+        if self._cell_depth > 0:
+            self._cell_buf.append(text)
+            return
         self.parts.append(text)
         self.events.append(("text", text))
 
     def text(self) -> str:
+        self._flush_row()
         raw = " ".join(self.parts)
         raw = re.sub(r"\s*\n\s*", "\n", raw)
         raw = re.sub(r"[ \t]{2,}", " ", raw)
@@ -173,6 +236,7 @@ class VisibleTextParser(html.parser.HTMLParser):
         return raw.strip()
 
     def sections(self) -> list[tuple[list[str], str]]:
+        self._flush_row()
         stack: list[tuple[int, str]] = []
         sections: list[tuple[list[str], list[str]]] = []
         current_heading: list[str] = []
@@ -181,7 +245,7 @@ class VisibleTextParser(html.parser.HTMLParser):
         def _flush() -> None:
             nonlocal current_parts
             raw = " ".join(current_parts)
-            raw = re.sub(r"\s*\n\s*", "\n", raw)
+            raw = re.sub(r"[ \t]*\n[ \t]*", "\n", raw)
             raw = re.sub(r"[ \t]{2,}", " ", raw)
             raw = re.sub(r"\n{3,}", "\n\n", raw).strip()
             if raw:
@@ -199,6 +263,9 @@ class VisibleTextParser(html.parser.HTMLParser):
             elif kind == "break":
                 if current_parts and current_parts[-1] != "\n\n":
                     current_parts.append("\n\n")
+            elif kind == "row_break":
+                if current_parts and current_parts[-1] not in {"\n", "\n\n"}:
+                    current_parts.append("\n")
             elif kind == "text":
                 current_parts.append(payload)
         _flush()
@@ -522,6 +589,26 @@ def extract_html_sections(path: Path) -> list[tuple[list[str], str]]:
     return sections
 
 
+_ASCII_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_PUA_CHAR_MAP = str.maketrans(
+    {
+        "\uf0b0": "°",
+        "\uf0e5": "↓",
+        "\uf020": " ",
+        "\uf0b7": "• ",
+        "\uf0a7": "• ",
+        "\uf0d8": "• ",
+        "\uf076": "• ",
+        "\uf0fc": "• ",
+        "\uf0fe": "• ",
+        "\uf0fd": "• ",
+        "\uf0a8": "• ",
+        "\uf071": "• ",
+        "\uf06e": "• ",
+        "\uf0a0": "• ",
+    }
+)
+_REMAINING_PUA_RE = re.compile(r"[\uf000-\uf8ff]")
 _INLINE_HYPHEN_FRAGMENT_RE = re.compile(
     r"\b([a-z]{3,})-[ \t]+("
     r"ization|isation|izing|ising|ized|ised|izer|iser|ation|ition|ution|"
@@ -532,6 +619,14 @@ _INLINE_HYPHEN_FRAGMENT_RE = re.compile(
     r"rus|gen|ide|ate|ite|ose|ase|oid|ium|ent|ant|ive|ous|ary|ory"
     r")\b"
 )
+_SUSPENDED_HYPHEN_FOLLOWERS = frozenset(
+    {
+        "and", "or", "to", "nor", "vs", "versus", "but",
+        "is", "are", "was", "were", "be", "the", "a", "an",
+        "of", "in", "on", "at", "by", "for", "from", "with", "into", "as",
+    }
+)
+_HYPHEN_SPACE_COMPOUND_RE = re.compile(r"\b([A-Za-z]{2,})-[ \t]+([a-z]{2,})\b")
 _DROP_CAP_TAB_RE = re.compile(r"(?<![A-Za-z])([A-Z])(?:\n[ \t]*\t+|\t+)([a-z]{2,})")
 _DROP_CAP_NEWLINE_RE = re.compile(r"(?m)^([A-Z])\n([a-z]{2,})")
 _DROP_CAP_KNOWN_SPACE_RE = re.compile(
@@ -567,7 +662,8 @@ _KNOWN_DROP_CAP_JOINS = {
 }
 _BOILERPLATE_LINE_PATTERNS = (
     re.compile(r"^ISO\s+19131\b", re.IGNORECASE),
-    re.compile(r"^Data\s+Product\s+Specification\b", re.IGNORECASE),
+    re.compile(r"^Data\s+Product\s+Specifications?\s*(?:\(ISO\s*19131\))?$", re.IGNORECASE),
+    re.compile(r"^Unclassified\s*/\s*Non\s+classifi[eé]$", re.IGNORECASE),
     re.compile(r"^Page\s+\d+\s+of\s+\d+$", re.IGNORECASE),
     re.compile(r"^\d+\s+of\s+\d+$", re.IGNORECASE),
     re.compile(r"^Agri-Facts$", re.IGNORECASE),
@@ -576,8 +672,19 @@ _BOILERPLATE_LINE_PATTERNS = (
     re.compile(r"^Classification:\s*Public$", re.IGNORECASE),
     re.compile(r"^Contact the Ag-Info Centre,\s*toll-free in Alberta\b", re.IGNORECASE),
     re.compile(r"^Agriculture and Agri-Food Canada$", re.IGNORECASE),
+    re.compile(r"^(?:[•\-\*]|\uf0b7)?\s*Email\s+us\s+at\s+\S+@\S+", re.IGNORECASE),
+    re.compile(r"^(?:[•\-\*]|\uf0b7)?\s*Follow\s+us\s+on\s+(?:Twitter|X|Facebook|YouTube|Instagram)\b", re.IGNORECASE),
+    re.compile(r"^(?:[•\-\*]|\uf0b7)?\s*Go\s+to\s+(?:www\.)?manitoba\.ca/agriculture\b", re.IGNORECASE),
+    re.compile(r"^(?:[•\-\*]|\uf0b7)?\s*(?:Online|Email|Phone)\s+(?:www\.manitoba\.ca/agriculture|crops@gov\.mb\.ca|1-844-769-6224)\b", re.IGNORECASE),
     re.compile(r"^\d{1,3}$"),
 )
+_CONTACT_HEADER_RE = re.compile(r"^Contact\s+us$", re.IGNORECASE)
+_CONTACT_FOOTER_SIGNAL_RE = re.compile(
+    r"(?:manitoba\.ca/agriculture|crops@gov\.mb\.ca|@MBGovAg|Follow\s+us\s+on\s+|"
+    r"Email\s+us\s+at\s+|1-844-769-6224|310-FARM|For\s+more\s+information,\s*contact\s+the\s+department)",
+    re.IGNORECASE,
+)
+_LONE_BULLET_LINE_RE = re.compile(r"^[•\-\*\uf0b7\uf0a7\uf0d8\uf076\uf0fc]$")
 
 
 def _repair_drop_cap_match(match: re.Match[str]) -> str:
@@ -591,17 +698,32 @@ def _repair_drop_cap_match(match: re.Match[str]) -> str:
     return lead + tail
 
 
+def _repair_hyphen_space_compound(match: re.Match[str]) -> str:
+    left, right = match.group(1), match.group(2)
+    if right.lower() in _SUSPENDED_HYPHEN_FOLLOWERS:
+        return match.group(0)
+    return f"{left}-{right}"
+
+
 def clean_text(text: str) -> str:
-    text = text.replace("\x00", " ")
+    text = _ASCII_CTRL_RE.sub(" ", text)
     text = text.replace("\u00ad", "")
     text = text.replace("\ufeff", "")
+    text = text.translate(_PUA_CHAR_MAP)
+    text = _REMAINING_PUA_RE.sub(" ", text)
+    # Rejoin lone bullet markers sitting on their own line before the bullet body.
+    text = re.sub(r"(?m)^[ \t]*•[ \t]*\n[ \t]*(?=\S)", "• ", text)
     # Only rejoin line-end hyphenation. Suspended compounds such as
     # "macro- and mesopores" must keep their hyphens and word boundaries.
     text = re.sub(r"([a-z])-[ \t]*\n[ \t]*([a-z])", r"\1\2", text)
     text = _INLINE_HYPHEN_FRAGMENT_RE.sub(r"\1\2", text)
+    text = _HYPHEN_SPACE_COMPOUND_RE.sub(_repair_hyphen_space_compound, text)
     text = _DROP_CAP_TAB_RE.sub(_repair_drop_cap_match, text)
     text = _DROP_CAP_NEWLINE_RE.sub(_repair_drop_cap_match, text)
     text = _DROP_CAP_KNOWN_SPACE_RE.sub(r"\1\2\3", text)
+    text = re.sub(r"•[ \t]{2,}", "• ", text)
+    # Remove decorative PDF dot-separator runs (e.g. "• • • • •").
+    text = re.sub(r"(?:(?<=\s)|^)(?:[»•][ \t]*){3,}(?=\s|$)", " ", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
@@ -626,14 +748,30 @@ def strip_repeated_headers_footers(pages: list[str]) -> list[str]:
     for page in pages:
         kept: list[str] = []
         raw_lines = page.splitlines()
-        for idx, line in enumerate(raw_lines):
-            stripped = re.sub(r"\s+", " ", line).strip()
+        norm_lines = [re.sub(r"\s+", " ", line).strip() for line in raw_lines]
+        skip_indices: set[int] = set()
+        for idx, stripped in enumerate(norm_lines):
             if not stripped:
-                kept.append("")
                 continue
             if any(pat.search(stripped) for pat in _BOILERPLATE_LINE_PATTERNS):
+                skip_indices.add(idx)
+                # Drop a lone bullet immediately preceding a stripped contact/social line.
+                if idx > 0 and _LONE_BULLET_LINE_RE.match(norm_lines[idx - 1]):
+                    skip_indices.add(idx - 1)
                 continue
+            if _CONTACT_HEADER_RE.match(stripped):
+                window = " ".join(norm_lines[idx + 1 : idx + 10])
+                if _CONTACT_FOOTER_SIGNAL_RE.search(window):
+                    skip_indices.add(idx)
+                    continue
             if stripped in repeated_edges and (idx < 4 or idx >= len(raw_lines) - 4):
+                skip_indices.add(idx)
+                continue
+        for idx, line in enumerate(raw_lines):
+            if idx in skip_indices:
+                continue
+            if not norm_lines[idx]:
+                kept.append("")
                 continue
             kept.append(line.rstrip())
         cleaned_pages.append("\n".join(kept).strip())
@@ -668,14 +806,100 @@ def extract_section_heading(text: str, *, fallback: str = "") -> str:
     return fallback
 
 
+_ABBREV_END_RE = re.compile(
+    r"(?:\b(?:Fig|Figs|No|Nos|Dr|Mr|Mrs|Ms|St|vs|approx|Dept|Gov|Inc|Ltd|pp|p|vol|ed|"
+    r"Jan|Feb|Mar|Apr|Aug|Sep|Sept|Oct|Nov|Dec|Can|Agric|Sci|Univ|Prov|Ave|Rd)|"
+    r"\b(?:e\.g|i\.e|et al))\.$",
+    re.IGNORECASE,
+)
+_SENTENCE_END_PUNCT_RE = re.compile(r'[.!?][)"\'”’]?$')
+_CLEAN_CHUNK_END_RE = re.compile(r'[.!?:)\]"”’]$')
+_NON_HEADING_END_WORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by",
+        "can", "could", "did", "do", "does", "for", "from", "had", "has", "have",
+        "if", "in", "into", "is", "may", "might", "must", "nor", "not", "of",
+        "on", "or", "shall", "should", "so", "than", "that", "the", "their",
+        "these", "this", "those", "to", "was", "were", "which", "who", "will",
+        "with", "would",
+    }
+)
+_CLAUSE_VERBS = frozenset(
+    {
+        "is", "are", "was", "were", "has", "have", "had", "can", "could",
+        "may", "might", "will", "would", "should", "must", "cannot", "does", "did",
+    }
+)
+
+
 def _split_sentences(paragraph: str) -> list[str]:
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[])", paragraph) if s.strip()]
-    return sentences if len(sentences) > 1 else [paragraph]
+    if "\n" in paragraph:
+        units: list[str] = []
+        for raw_line in paragraph.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if len(line.split()) > 45:
+                units.extend(_split_sentences(line))
+            else:
+                units.append(line)
+        return units or [paragraph]
+
+    # Split on sentence-ending punctuation or inline bullet markers while
+    # avoiding false breaks after common abbreviations (Fig., Dr., e.g.).
+    raw_parts = re.split(
+        r'(?:(?<=[.!?])|(?<=[.!?][)"\'”’]))\s+(?=[A-Z0-9(\[•"\'“‘])|\s+(?=•\s)',
+        paragraph,
+    )
+    merged: list[str] = []
+    for part in raw_parts:
+        s = part.strip()
+        if not s:
+            continue
+        if merged and _ABBREV_END_RE.search(merged[-1]):
+            merged[-1] = f"{merged[-1]} {s}"
+        else:
+            merged.append(s)
+    return merged if len(merged) > 1 else [paragraph]
+
+
+def _is_reflow_heading(line: str, *, prev_line: str | None, next_line: str | None) -> bool:
+    if not (4 <= len(line) <= 80):
+        return False
+    if line.endswith((".", ",", ";", "-", "–", "—")):
+        return False
+    if re.match(r"^(?:[-•*]|\d+[.)])\s+", line):
+        return False
+    words = line.split()
+    if not (1 <= len(words) <= 9):
+        return False
+    numbered_heading = bool(re.match(r"^\d+(?:\.\d+)*\.?\s+[A-Z]", line))
+    if not (line[0].isupper() or numbered_heading):
+        return False
+    if words[-1].lower().rstrip(":") in _NON_HEADING_END_WORDS:
+        return False
+    # If the previous line in the current paragraph did not end a sentence,
+    # this line is almost certainly a continuation of the wrapped sentence.
+    if prev_line and not _CLEAN_CHUNK_END_RE.search(prev_line):
+        return False
+    # If the next non-empty line starts lowercase or with a parenthetical
+    # continuation, this line is the start of a wrapped sentence, not a heading.
+    if next_line and not re.match(r"^(?:[-•*]|\d+[.)]|\[page \d+\])", next_line, re.IGNORECASE):
+        if next_line[0].islower() or next_line[0] == "(":
+            return False
+    if len(words) >= 3 and not line.isupper() and not numbered_heading:
+        lowered = [w.lower().strip(".,:;()\"'") for w in words]
+        if any(w in _CLAUSE_VERBS for w in lowered):
+            return False
+        cap_count = sum(1 for w in words if w and w[0].isupper())
+        if len(words) > 5 and cap_count < max(2, (len(words) + 1) // 2):
+            return False
+    return True
 
 
 def _reflow_pdf_paragraphs(text: str) -> str:
     """Collapse hard line wraps inside prose paragraphs while keeping paragraph/heading breaks."""
-    lines = text.splitlines()
+    raw_lines = [line.strip() for line in text.splitlines()]
     blocks: list[list[str]] = []
     buf: list[str] = []
 
@@ -684,8 +908,13 @@ def _reflow_pdf_paragraphs(text: str) -> str:
             blocks.append(list(buf))
             buf.clear()
 
-    for line in lines:
-        s = line.strip()
+    def _next_nonempty(start_idx: int) -> str | None:
+        for j in range(start_idx + 1, len(raw_lines)):
+            if raw_lines[j]:
+                return raw_lines[j]
+        return None
+
+    for idx, s in enumerate(raw_lines):
         if not s:
             _flush()
             continue
@@ -693,14 +922,10 @@ def _reflow_pdf_paragraphs(text: str) -> str:
             _flush()
             blocks.append([s])
             continue
-        is_bullet = bool(re.match(r"^(?:[-•*]|\d+[.)])\s+", s))
-        is_heading = (
-            4 <= len(s) <= 80
-            and not s.endswith((".", ",", ";"))
-            and s[0].isupper()
-            and len(s.split()) <= 10
-            and not is_bullet
-        )
+        is_bullet = bool(re.match(r"^(?:[-•*]|\d+[.)])\s+", s))
+        prev_line = buf[-1] if buf else None
+        next_line = _next_nonempty(idx)
+        is_heading = not is_bullet and _is_reflow_heading(s, prev_line=prev_line, next_line=next_line)
         if is_heading and buf:
             _flush()
             blocks.append([s])
@@ -711,7 +936,12 @@ def _reflow_pdf_paragraphs(text: str) -> str:
         if is_heading:
             _flush()
     _flush()
-    return "\n\n".join(" ".join(block) for block in blocks if block)
+    joined_blocks = [
+        _HYPHEN_SPACE_COMPOUND_RE.sub(_repair_hyphen_space_compound, " ".join(block))
+        for block in blocks
+        if block
+    ]
+    return "\n\n".join(joined_blocks)
 
 
 def apply_source_ingest_policy(text: str, source: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -837,6 +1067,40 @@ def chunk_risk(source: dict[str, Any], chunk: str) -> tuple[list[str], str]:
     return sorted(set(tags)), policy
 
 
+def _is_short_heading_unit(unit: str) -> bool:
+    s = unit.strip()
+    if not (3 <= len(s) <= 85):
+        return False
+    if _CLEAN_CHUNK_END_RE.search(s) or s.endswith((",", ";")):
+        return False
+    if re.match(r"^(?:[-•*]|\d+[.)]\s|\[page \d+\])", s, re.IGNORECASE):
+        return False
+    words = s.split()
+    if not (1 <= len(words) <= 10):
+        return False
+    if words[-1].lower() in _NON_HEADING_END_WORDS:
+        return False
+    return bool(s[0].isupper() or re.match(r"^\d+(?:\.\d+)*\.?\s+[A-Z]", s))
+
+
+def _split_oversized_unit(unit: str, *, max_words: int, hard_max_words: int, overlap_words: int, min_words: int) -> list[str]:
+    """Break a single oversized unpunctuated block on clause/line boundaries before word fallback."""
+    for sep_re in (r"\n+", r"(?<=;)\s+", r"\s+(?=•\s)"):
+        parts = [p.strip() for p in re.split(sep_re, unit) if p.strip()]
+        if len(parts) > 1 and max(len(p.split()) for p in parts) <= hard_max_words:
+            return parts
+    words = unit.split()
+    step = max(1, max_words - overlap_words)
+    pieces: list[str] = []
+    for i in range(0, len(words), step):
+        piece = words[i : i + max_words]
+        if len(piece) >= min_words or not pieces:
+            pieces.append(" ".join(piece).strip())
+        elif pieces:
+            pieces[-1] = f"{pieces[-1]} {' '.join(piece)}".strip()
+    return pieces
+
+
 def _overlap_sentences(units: list[str], overlap_words: int) -> list[str]:
     if overlap_words <= 0 or not units:
         return []
@@ -844,16 +1108,22 @@ def _overlap_sentences(units: list[str], overlap_words: int) -> list[str]:
     word_count = 0
     for unit in reversed(units):
         words = unit.split()
-        if kept and word_count + len(words) > overlap_words + 15:
+        if kept and word_count + len(words) > overlap_words + 20:
             break
         kept.append(unit)
         word_count += len(words)
         if word_count >= overlap_words:
             break
     kept.reverse()
-    if word_count > overlap_words + 20:
-        tail = " ".join(units).split()[-overlap_words:]
-        return [" ".join(tail)] if tail else []
+    # Avoid starting overlap with a lowercase continuation fragment when a
+    # later complete sentence is already in the overlap buffer.
+    while len(kept) > 1 and kept[0] and kept[0][0].islower():
+        word_count -= len(kept[0].split())
+        kept.pop(0)
+    # Never slice a single long sentence in half for overlap; if even one unit
+    # is way larger than the overlap budget, start the next chunk cleanly.
+    if word_count > overlap_words + 35:
+        return []
     return kept
 
 
@@ -863,46 +1133,92 @@ def chunk_text(text: str, max_words: int, overlap_words: int, *, min_words: int 
     if not 0 <= overlap_words < max_words:
         raise ValueError("overlap_words must be nonnegative and smaller than max_words")
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    soft_min_words = max(min_words, int(max_words * 0.65))
+    hard_max_words = max_words + min(30, max(10, max_words // 8))
+
     chunks: list[str] = []
     current: list[str] = []
     current_words = 0
+    overlap_prefix_len = 0
+    same_page_chunk_count = 0
+
+    def _emit_current(*, carry_overlap: bool) -> None:
+        nonlocal current, current_words, overlap_prefix_len, same_page_chunk_count
+        if not current:
+            return
+        # If the final units are dangling short headings after complete sentences,
+        # carry them to the next chunk instead of stranding them at chunk end.
+        carried_headings: list[str] = []
+        if carry_overlap:
+            while len(current) > 1 and _is_short_heading_unit(current[-1]):
+                candidate_body = current[:-1]
+                if sum(len(u.split()) for u in candidate_body) >= min_words and _CLEAN_CHUNK_END_RE.search(candidate_body[-1]):
+                    carried_headings.insert(0, current.pop())
+                else:
+                    break
+        body = " ".join(current).strip()
+        body_words = len(body.split())
+        if body_words >= min_words:
+            chunks.append(body)
+            same_page_chunk_count += 1
+        elif same_page_chunk_count > 0 and chunks:
+            new_units = current[overlap_prefix_len:]
+            new_text = " ".join(new_units).strip()
+            if new_text and len(chunks[-1].split()) + len(new_text.split()) <= hard_max_words + 25:
+                chunks[-1] = f"{chunks[-1]} {new_text}".strip()
+        if carry_overlap:
+            overlap = _overlap_sentences(current, overlap_words)
+            overlap_prefix_len = len(overlap)
+            current = [*overlap, *carried_headings]
+            current_words = sum(len(u.split()) for u in current)
+        else:
+            current = []
+            current_words = 0
+            overlap_prefix_len = 0
+
     for paragraph in paragraphs:
         # PDF page markers are hard provenance boundaries. Carrying overlap
         # across them can attach a threshold or organism from the previous page
         # to the next page's crop heading.
-        if re.match(r"^\[page \d+\]", paragraph, re.IGNORECASE) and current:
-            chunks.append(" ".join(current).strip())
-            current, current_words = [], 0
-        words = paragraph.split()
-        if len(words) > max_words:
-            # Split long paragraphs on sentence boundaries first.
-            for sentence in _split_sentences(paragraph):
-                s_words = sentence.split()
-                if len(s_words) > max_words:
-                    if current:
-                        chunks.append(" ".join(current).strip())
-                        current, current_words = [], 0
-                    step = max_words - overlap_words
-                    for i in range(0, len(s_words), step):
-                        piece = s_words[i : i + max_words]
-                        if len(piece) >= min_words:
-                            chunks.append(" ".join(piece).strip())
+        if re.match(r"^\[page \d+\]", paragraph, re.IGNORECASE):
+            if current:
+                _emit_current(carry_overlap=False)
+            same_page_chunk_count = 0
+
+        if _is_short_heading_unit(paragraph) and current and current_words >= soft_min_words and _CLEAN_CHUNK_END_RE.search(current[-1]):
+            _emit_current(carry_overlap=True)
+
+        units = _split_sentences(paragraph)
+        for unit in units:
+            u_words = len(unit.split())
+            if u_words > hard_max_words:
+                sub_units = _split_oversized_unit(
+                    unit,
+                    max_words=max_words,
+                    hard_max_words=hard_max_words,
+                    overlap_words=overlap_words,
+                    min_words=min_words,
+                )
+                for sub in sub_units:
+                    sub_words = len(sub.split())
+                    if current and current_words + sub_words > max_words:
+                        _emit_current(carry_overlap=True)
+                    current.append(sub)
+                    current_words += sub_words
+                continue
+            if current and current_words + u_words > max_words:
+                if current_words >= soft_min_words:
+                    _emit_current(carry_overlap=True)
+                elif current_words + u_words <= hard_max_words:
+                    current.append(unit)
+                    current_words += u_words
                     continue
-                if current_words + len(s_words) > max_words and current:
-                    chunks.append(" ".join(current).strip())
-                    current = _overlap_sentences(current, overlap_words)
-                    current_words = sum(len(u.split()) for u in current)
-                current.append(sentence)
-                current_words += len(s_words)
-            continue
-        if current_words + len(words) > max_words and current:
-            chunks.append(" ".join(current).strip())
-            current = _overlap_sentences(current, overlap_words)
-            current_words = sum(len(u.split()) for u in current)
-        current.append(paragraph)
-        current_words += len(words)
+                else:
+                    _emit_current(carry_overlap=True)
+            current.append(unit)
+            current_words += u_words
     if current:
-        chunks.append(" ".join(current).strip())
+        _emit_current(carry_overlap=False)
     return [chunk for chunk in chunks if len(chunk.split()) >= min_words]
 
 
@@ -924,8 +1240,22 @@ def chunk_text_with_spans(
     cursor = 0
     total_len = len(cleaned)
     for chunk in chunks:
-        anchor = chunk[:48].strip()
-        pos = cleaned.find(anchor, max(0, cursor - 250))
+        pos = -1
+        for anchor_len in (48, 32, 20):
+            anchor = chunk[:anchor_len].strip()
+            if not anchor:
+                continue
+            pos = cleaned.find(anchor, max(0, cursor - 350))
+            if pos >= 0:
+                break
+        if pos < 0:
+            # Anchor may span a paragraph newline collapsed to a space; match via first 5 tokens.
+            first_tokens = chunk.split()[:5]
+            if first_tokens:
+                pattern = r"\s+".join(re.escape(tok) for tok in first_tokens)
+                match = re.search(pattern, cleaned[max(0, cursor - 350) :])
+                if match:
+                    pos = max(0, cursor - 350) + match.start()
         if pos < 0:
             pos = cursor if cursor < total_len else 0
         end = min(total_len, pos + max(1, len(chunk)))

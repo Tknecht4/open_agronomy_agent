@@ -150,7 +150,7 @@
         139,
         140
       ],
-      "chunk_count": 191,
+      "chunk_count": 193,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -166,7 +166,7 @@
         3,
         4
       ],
-      "chunk_count": 11,
+      "chunk_count": 12,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -182,7 +182,7 @@
         3,
         4
       ],
-      "chunk_count": 6,
+      "chunk_count": 7,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -229,7 +229,7 @@
         2,
         3
       ],
-      "chunk_count": 6,
+      "chunk_count": 8,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -290,7 +290,7 @@
         14,
         15
       ],
-      "chunk_count": 18,
+      "chunk_count": 22,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -307,7 +307,7 @@
         5,
         6
       ],
-      "chunk_count": 17,
+      "chunk_count": 18,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -329,7 +329,7 @@
         10,
         11
       ],
-      "chunk_count": 30,
+      "chunk_count": 31,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -441,7 +441,7 @@
         277,
         278
       ],
-      "chunk_count": 199,
+      "chunk_count": 203,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -480,7 +480,7 @@
         11,
         12
       ],
-      "chunk_count": 31,
+      "chunk_count": 36,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -534,7 +534,7 @@
         26,
         27
       ],
-      "chunk_count": 32,
+      "chunk_count": 33,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -550,7 +550,7 @@
         3,
         4
       ],
-      "chunk_count": 9,
+      "chunk_count": 12,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -585,7 +585,7 @@
         7,
         8
       ],
-      "chunk_count": 23,
+      "chunk_count": 25,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -613,7 +613,7 @@
         5,
         6
       ],
-      "chunk_count": 12,
+      "chunk_count": 13,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -627,7 +627,7 @@
         1,
         2
       ],
-      "chunk_count": 5,
+      "chunk_count": 7,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -650,7 +650,7 @@
         32,
         33
       ],
-      "chunk_count": 17,
+      "chunk_count": 19,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -694,7 +694,7 @@
         21,
         22
       ],
-      "chunk_count": 17,
+      "chunk_count": 21,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -730,7 +730,7 @@
         24,
         25
       ],
-      "chunk_count": 39,
+      "chunk_count": 40,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -747,7 +747,7 @@
         21,
         22
       ],
-      "chunk_count": 6,
+      "chunk_count": 8,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -773,7 +773,7 @@
         72,
         73
       ],
-      "chunk_count": 21,
+      "chunk_count": 28,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -837,7 +837,7 @@
         5,
         6
       ],
-      "chunk_count": 15,
+      "chunk_count": 16,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -892,7 +892,7 @@
       "source_url": "https://www.gov.mb.ca/agriculture/crops/crop-management/spring-wheat.html",
       "license": "OpenMB Information and Data Use Licence",
       "sections": 10,
-      "chunk_count": 13,
+      "chunk_count": 12,
       "extraction_method": "html_main_section_v2"
     },
     {
@@ -934,7 +934,7 @@
         7,
         8
       ],
-      "chunk_count": 16,
+      "chunk_count": 18,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -976,7 +976,7 @@
         7,
         8
       ],
-      "chunk_count": 20,
+      "chunk_count": 21,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -989,7 +989,7 @@
       "selected_pages": [
         1
       ],
-      "chunk_count": 4,
+      "chunk_count": 3,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -1025,7 +1025,7 @@
         1,
         2
       ],
-      "chunk_count": 2,
+      "chunk_count": 3,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -1061,7 +1061,7 @@
         9,
         10
       ],
-      "chunk_count": 16,
+      "chunk_count": 17,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -1074,10 +1074,9 @@
       "selected_pages": [
         1,
         2,
-        3,
-        4
+        3
       ],
-      "chunk_count": 6,
+      "chunk_count": 5,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -1193,7 +1192,7 @@
         73,
         74
       ],
-      "chunk_count": 121,
+      "chunk_count": 125,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {
@@ -1236,7 +1235,7 @@
         5,
         6
       ],
-      "chunk_count": 16,
+      "chunk_count": 15,
       "extraction_method": "pymupdf_sentence_aware_v2"
     },
     {

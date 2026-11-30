@@ -107,8 +107,12 @@ def test_short_passage_minimum_preserves_pdf_page_boundaries():
 def test_clean_text_preserves_suspended_compounds_and_rejoins_line_breaks():
     ingestor = _load_ingestor()
     assert ingestor.clean_text("macro- and meso-organisms") == "macro- and meso-organisms"
+    assert ingestor.clean_text("fruit- and nut-producing") == "fruit- and nut-producing"
+    assert ingestor.clean_text("three- to five-year") == "three- to five-year"
     assert ingestor.clean_text("water-\n soluble") == "watersoluble"
     assert ingestor.clean_text("water-\n\nsoluble") == "water-\n\nsoluble"
+    assert ingestor.clean_text("mycotoxin- contaminated site- years") == "mycotoxin-contaminated site-years"
+    assert ingestor.clean_text("\x18 Nitrogen \uf0b7 split (\uf0b0C)") == "Nitrogen • split (°C)"
 
 
 def _manifest(path: Path, source: dict) -> Path:

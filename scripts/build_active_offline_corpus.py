@@ -750,6 +750,16 @@ def _resolve_raw_artifact(
     return None
 
 
+_PROJECT_BOUNDARY_DOMAINS: dict[str, list[str]] = {
+    "boundary_product_label_required": ["crop_protection", "farmer_knowledge", "field_data", "operations"],
+    "boundary_label_versioning": ["crop_protection", "farmer_knowledge", "field_data", "operations"],
+    "boundary_fertility_rate_required_data": ["farmer_knowledge", "field_data", "nutrient_management", "soil_health"],
+    "boundary_soil_test_method_units": ["farmer_knowledge", "field_data", "nutrient_management", "soil_health"],
+    "boundary_field_data_prescription": ["farm_management", "farmer_knowledge", "field_data", "nutrient_management", "operations"],
+    "boundary_regulated_advice_record": ["crop_protection", "farm_management", "farmer_knowledge", "field_data", "nutrient_management", "operations"],
+}
+
+
 def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source_kind: str) -> list[dict[str, Any]]:
     raw_sha = _sha256(path)
     source_url = f"https://github.com/Tknecht4/open_agronomy_agent/blob/main/{path.relative_to(ROOT).as_posix()}"
@@ -761,11 +771,26 @@ def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source
         text = str(source.get("text") or "").strip()
         if not text:
             continue
+        doc_id = str(source.get("doc_id") or f"{source_kind}:{index + 1}")
         source_id = str(source.get("source_id") or source_kind)
+        explicit_meta: dict[str, Any] = {}
+        if source_kind == "project_boundary":
+            explicit_meta = {
+                "source_type": str(source.get("source_type") or "boundary"),
+                "knowledge_bucket": str(source.get("knowledge_bucket") or "farmer_knowledge"),
+                "knowledge_domains": list(
+                    source.get("knowledge_domains")
+                    or _PROJECT_BOUNDARY_DOMAINS.get(
+                        doc_id,
+                        ["crop_protection", "farmer_knowledge", "field_data", "nutrient_management"],
+                    )
+                ),
+            }
         records.append(
             {
                 **source,
-                "doc_id": str(source.get("doc_id") or f"{source_kind}:{index + 1}"),
+                **explicit_meta,
+                "doc_id": doc_id,
                 "text": text,
                 "source_id": source_id,
                 "authority_tier": evidence_tier,
@@ -780,7 +805,7 @@ def _project_records(path: Path, *, evidence_tier: str, eligibility: str, source
                     "raw_sha256": raw_sha,
                     "source_url": source_url,
                     "extraction_method": "checked_in_jsonl_record_v1",
-                    "json_document_id": str(source.get("doc_id") or f"{source_kind}:{index + 1}"),
+                    "json_document_id": doc_id,
                     "chunk_index": index,
                     "chunk_text_sha256": sha256_text(text),
                 },

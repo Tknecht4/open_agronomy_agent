@@ -6,7 +6,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "context_only",
-      "sha256": "c18936a41ae08196c456939fb6e903007a7eaed8330a65f61706f6c8b5de9d20",
+      "sha256": "28b270ec0ca8f54868b13bf4f8814108439bab34c1e0df77a5b0630669da5290",
       "shard_policy_role": [
         "context_only"
       ],
@@ -20,7 +20,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "decisive",
-      "sha256": "714bcd2a0c53fb97d37fc503ebfe751599d573297d70fb0b432e2c5831bf5131",
+      "sha256": "acfefa5290f1662687ddf867e049e0384dcf3b45a738f31a45f940008f1406bd",
       "shard_policy_role": [
         "requires_live_authority"
       ],
@@ -34,7 +34,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "project_authored",
       "runtime_eligibility": "context_only",
-      "sha256": "cb11969c34f88319732e41fbb4af2449052e32ccb109fb0db6e5473609a360ab",
+      "sha256": "94b42c5fe9c4c293e388529cbba5304005a69a13f644a05dded925bf44ae5ae4",
       "shard_policy_role": [
         "context_only"
       ],
@@ -48,7 +48,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "project_authored",
       "runtime_eligibility": "decisive",
-      "sha256": "6e31c3cbd1523963ec1007fe0c9b79499dd9f89f18e4977b9abffd9f1745f713",
+      "sha256": "bfada4698f5961f68d7f6d0bdb36e9d57b4adf69c56f30261f97d82163ff3e3a",
       "shard_policy_role": [
         "decisive"
       ],

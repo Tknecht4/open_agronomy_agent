@@ -27,7 +27,7 @@ def test_project_refresh_preserves_every_external_byte_and_source_receipt(tmp_pa
     before = json.loads((PREVIOUS / "store_manifest.json").read_text())
     output = tmp_path / "refreshed"
     result = builder.refresh_project_context(previous=PREVIOUS, output=output)
-    assert result["row_count"] == before["row_count"] == 1252
+    assert result["row_count"] == before["row_count"] == 1304
     for item in before["shards"]:
         if not Path(item["path"]).name.startswith("project_context-"):
             assert (output / item["path"]).read_bytes() == (PREVIOUS / item["path"]).read_bytes()

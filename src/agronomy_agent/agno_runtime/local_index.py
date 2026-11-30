@@ -1483,16 +1483,28 @@ class LexicalRetriever:
             eligible &= jurisdiction_matches if strict_jurisdictions else self._empty_jurisdiction_indices | jurisdiction_matches
         if allowed_role_set:
             eligible &= self._empty_allowed_role_indices | _union_index_values(self._allowed_role_index, allowed_role_set)
+        boundary_or_decisive = (
+            self._source_type_index.get("boundary", frozenset())
+            | self._retrieval_policy_index.get("decisive", frozenset())
+        )
         if knowledge_domain_set:
-            eligible &= self._empty_knowledge_domain_indices | _union_index_values(self._knowledge_domain_index, knowledge_domain_set)
+            eligible &= (
+                self._empty_knowledge_domain_indices
+                | boundary_or_decisive
+                | _union_index_values(self._knowledge_domain_index, knowledge_domain_set)
+            )
         if knowledge_bucket:
             accepted_buckets = KNOWLEDGE_BUCKET_ALIASES.get(
                 knowledge_bucket.strip().lower(),
                 (knowledge_bucket.strip().lower(),),
             )
-            eligible &= self._empty_knowledge_bucket_indices | _union_index_values(
-                self._knowledge_bucket_index,
-                accepted_buckets,
+            eligible &= (
+                self._empty_knowledge_bucket_indices
+                | boundary_or_decisive
+                | _union_index_values(
+                    self._knowledge_bucket_index,
+                    accepted_buckets,
+                )
             )
         if route_namespace_set and len(eligible) >= NAMESPACE_PREFILTER_MIN_ELIGIBLE_DOCS:
             namespace_matches = _union_index_values(self._namespace_index, route_namespace_set)

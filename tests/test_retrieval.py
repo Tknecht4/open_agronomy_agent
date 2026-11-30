@@ -1226,3 +1226,40 @@ def test_reviewed_public_source_recognizes_canadian_official_domains_and_rejects
     )
     assert [doc.doc_id for doc in ranked] == ["ca", "seed"]
     assert ranked[0].score > ranked[1].score
+
+
+def test_boundary_and_decisive_docs_are_never_dropped_by_bucket_or_domain_mismatch() -> None:
+    retriever = LexicalRetriever(
+        [
+            {
+                "doc_id": "boundary_doc",
+                "title": "Field-data prescription boundary",
+                "text": "Regional soil maps do not replace validated field boundaries and ground truth.",
+                "source_type": "boundary",
+                "retrieval_policy": "decisive",
+                "knowledge_bucket": "farmer_knowledge",
+                "knowledge_domains": ["farmer_knowledge", "field_data"],
+                "namespaces": ["field_data_boundary", "regional_environment"],
+            },
+            {
+                "doc_id": "regional_doc",
+                "title": "Soil Landscapes of Canada specification",
+                "text": "Regional soil maps describe landscape polygons across Canada.",
+                "source_type": "regional_environment_profile",
+                "retrieval_policy": "context_only",
+                "knowledge_bucket": "regional_environment_context",
+                "knowledge_domains": ["regional_environment_context", "soil_water"],
+                "namespaces": ["regional_environment"],
+            },
+        ]
+    )
+
+    hits = retriever.search(
+        "Regional soil maps validated field boundaries",
+        top_k=5,
+        knowledge_bucket="regional_environment_context",
+        knowledge_domains=("regional_environment_context",),
+        source_types=("regional_environment_profile", "applied_guidance", "ontology", "boundary"),
+    )
+
+    assert {hit.doc_id for hit in hits} == {"boundary_doc", "regional_doc"}

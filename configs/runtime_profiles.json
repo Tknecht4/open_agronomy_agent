@@ -14,12 +14,12 @@
       "runtime_corpus_audit_required": true,
       "runtime_policy": {
         "path": "data/manifests/runtime_corpus_policy.json",
-        "sha256": "d17a06f4960fbf2298d471970e296c27c7bcffb1353d1ad068fc7331d403ab02"
+        "sha256": "15ef939de1e85cc91cf7033eda088d177774039ce2473959a793c7967e4bd8aa"
       },
       "knowledge_release": {
         "store_id": "offline-agronomy",
         "manifest_path": "data/derived/rag/offline_agronomy/active/store_manifest.json",
-        "manifest_sha256": "d20959c19e4c33af28329cd9298a53117f8d43ae2c0fdb03bbb7494240e33deb"
+        "manifest_sha256": "1b15b5f588eb4a6ed34dde99537efc09097390159dade025ff4fa56e12e4c799"
       }
     }
   ],

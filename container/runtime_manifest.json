@@ -1,8 +1,8 @@
 {
   "schema_version": "open_agronomy_agent.edge_runtime_manifest.v1",
-  "generated_at": "2026-11-30T04:48:45+00:00",
+  "generated_at": "2026-11-30T05:46:48+00:00",
   "status": "pass",
-  "contract_sha256": "41192f97478af644d8864423a798030645a4e01142b6eecf472b4006a07d9405",
+  "contract_sha256": "6f1ee20b453b620ec3a695cf4eeea5ba21bb40aee85ea9b7dbf8d3bf7e721172",
   "image_contract": {
     "containerfile": "Containerfile",
     "application_port": 8080,
@@ -32,26 +32,26 @@
     {
       "path": "data/derived/rag/offline_agronomy/active/shards/canadian_context-0001.jsonl",
       "role": "runtime_knowledge",
-      "bytes": 4710222,
-      "sha256": "c18936a41ae08196c456939fb6e903007a7eaed8330a65f61706f6c8b5de9d20"
+      "bytes": 4932662,
+      "sha256": "28b270ec0ca8f54868b13bf4f8814108439bab34c1e0df77a5b0630669da5290"
     },
     {
       "path": "data/derived/rag/offline_agronomy/active/shards/canadian_live-0001.jsonl",
       "role": "runtime_knowledge",
-      "bytes": 277858,
-      "sha256": "714bcd2a0c53fb97d37fc503ebfe751599d573297d70fb0b432e2c5831bf5131"
+      "bytes": 259198,
+      "sha256": "acfefa5290f1662687ddf867e049e0384dcf3b45a738f31a45f940008f1406bd"
     },
     {
       "path": "data/derived/rag/offline_agronomy/active/shards/project_context-0001.jsonl",
       "role": "runtime_knowledge",
-      "bytes": 64839,
-      "sha256": "cb11969c34f88319732e41fbb4af2449052e32ccb109fb0db6e5473609a360ab"
+      "bytes": 70322,
+      "sha256": "94b42c5fe9c4c293e388529cbba5304005a69a13f644a05dded925bf44ae5ae4"
     },
     {
       "path": "data/derived/rag/offline_agronomy/active/shards/project_decisive-0001.jsonl",
       "role": "runtime_knowledge",
-      "bytes": 10389,
-      "sha256": "6e31c3cbd1523963ec1007fe0c9b79499dd9f89f18e4977b9abffd9f1745f713"
+      "bytes": 11349,
+      "sha256": "bfada4698f5961f68d7f6d0bdb36e9d57b4adf69c56f30261f97d82163ff3e3a"
     },
     {
       "path": "data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl",
@@ -402,14 +402,14 @@
       "sha256": "715d556f867415445d0b83e6ddea6bbe3b3f3e61587aae96dd504f66d90d5984"
     }
   ],
-  "runtime_knowledge_bytes": 870878277,
+  "runtime_knowledge_bytes": 871088500,
   "runtime_policies": [],
   "runtime_assets": [
     {
       "path": "src/agronomy_agent",
       "file_count": 212,
-      "bytes": 5715592,
-      "sha256": "ebaf27cbeeda99e1b40dfd1a6d18a0731571c861d424b3426eb21a761461a236"
+      "bytes": 5715958,
+      "sha256": "a3b708fe2b3d41d3d9befd8d5d6e8eddc6927e731a3cbd71d4f823e75ec1f138"
     },
     {
       "path": "frontend/src",
@@ -432,20 +432,20 @@
     {
       "path": "scripts",
       "file_count": 139,
-      "bytes": 1909790,
-      "sha256": "9f37bc5f5c1c9d6859ac8cfb3fbd5761a94031d415b43e670258537dc548537d"
+      "bytes": 1924893,
+      "sha256": "e6186156aea1c5969f267354abbc95b25cca9dc24465137201a976fe0f079c8f"
     },
     {
       "path": "configs",
       "file_count": 97,
       "bytes": 403859,
-      "sha256": "e64fb0c6b06c7dbfae2b646f0b2b0c944207d9c53ca54eb830cbae38ba4a5709"
+      "sha256": "c88a932b7415e392b3fd63949fe0cdd9d8cbe0e73d8f83442e789870ffeac7e3"
     },
     {
       "path": "data/manifests",
       "file_count": 42,
       "bytes": 19780048,
-      "sha256": "3724b5cd52d6ec77c6a3662ce6e500518e7811c94ae4c0b2559ece51fa4027a7"
+      "sha256": "d794b8244e08ba26489fab6eb53617cc69ffc1b8773cfc4fe549c0fd4aaba696"
     },
     {
       "path": "data/eval",
@@ -499,7 +499,7 @@
       "path": "configs/runtime_profiles.json",
       "role": "runtime_control",
       "bytes": 1778,
-      "sha256": "44cc67ed0ceec5063b1ef5019eecbe022eb0c155a9b6866863551762130427f1"
+      "sha256": "ccb9e281cc10e6821a4ab4dff70ae6b7dec039e3937961aa559281bee5123baa"
     },
     {
       "path": "LICENSE",
@@ -715,13 +715,13 @@
       "path": "data/manifests/runtime_corpus_policy.json",
       "role": "runtime_control",
       "bytes": 44763,
-      "sha256": "d17a06f4960fbf2298d471970e296c27c7bcffb1353d1ad068fc7331d403ab02"
+      "sha256": "15ef939de1e85cc91cf7033eda088d177774039ce2473959a793c7967e4bd8aa"
     },
     {
       "path": "data/derived/rag/offline_agronomy/active/store_manifest.json",
       "role": "runtime_control",
       "bytes": 2048,
-      "sha256": "d20959c19e4c33af28329cd9298a53117f8d43ae2c0fdb03bbb7494240e33deb"
+      "sha256": "1b15b5f588eb4a6ed34dde99537efc09097390159dade025ff4fa56e12e4c799"
     }
   ]
 }

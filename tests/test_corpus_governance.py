@@ -423,3 +423,36 @@ def test_overhauled_active_canadian_corpus_buckets_policy_and_provenance() -> No
         if path.is_file() and path.suffix.lower() in {".pdf", ".html", ".htm", ".xlsx"}
     ]
     assert binaries == []
+
+
+def test_active_startup_shards_have_zero_ctrl_or_pua_chars_and_complete_seed_metadata() -> None:
+    import re
+
+    active = ROOT / "data/derived/rag/offline_agronomy/active"
+    ctrl_re = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+    pua_re = re.compile(r"[\uf000-\uf8ff]")
+    startup_shards = (
+        active / "shards/canadian_context-0001.jsonl",
+        active / "shards/canadian_live-0001.jsonl",
+        active / "shards/project_context-0001.jsonl",
+        active / "shards/project_decisive-0001.jsonl",
+        ROOT / "data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl",
+    )
+    for shard_path in startup_shards:
+        rows = [
+            json.loads(line)
+            for line in shard_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert rows, shard_path
+        for row in rows:
+            text = str(row.get("text") or "")
+            assert not ctrl_re.search(text), f"control char in {row.get('doc_id')}"
+            assert not pua_re.search(text), f"PUA char in {row.get('doc_id')}"
+            if shard_path.name in {"project_context-0001.jsonl", "project_decisive-0001.jsonl"}:
+                assert row.get("knowledge_bucket") in {"farmer_knowledge", "regional_environment_context"}, row["doc_id"]
+                assert str(row.get("source_type") or "").strip(), row["doc_id"]
+                assert isinstance(row.get("knowledge_domains"), list) and row["knowledge_domains"], row["doc_id"]
+            if shard_path.name == "project_decisive-0001.jsonl":
+                assert row["source_type"] == "boundary", row["doc_id"]
+                assert row["retrieval_policy"] == "decisive", row["doc_id"]
