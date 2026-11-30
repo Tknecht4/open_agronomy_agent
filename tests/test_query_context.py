@@ -1461,3 +1461,158 @@ def test_salinity_sodicity_doc_is_not_dropped_as_primary_topic_mismatch() -> Non
         )
         assert [doc.doc_id for doc in fit.docs] == ["ca_salinity_sodicity"], intent
         assert fit.dropped == (), intent
+
+
+def test_canada_wide_query_keeps_prairie_provincial_guides_and_rejects_us_nrcs() -> None:
+    signals = analyze_query_context(
+        "White salt crust on slough margins in Western Canada — why is it forming and what grasses tolerate it?"
+    )
+    assert signals.country == "canada"
+    assert signals.target_jurisdictions == ()
+
+    alberta_doc = _doc(
+        "ab_saline_seep",
+        "Dryland saline seeps in Alberta",
+        "Saline seeps form at groundwater discharge margins; plant salt-tolerant perennial grasses.",
+        jurisdictions=("Alberta",),
+        retrieval_policy="context_only",
+    )
+    manitoba_doc = _doc(
+        "mb_salinity",
+        "Manitoba soil salinity management",
+        "Measure root-zone EC and establish salt-tolerant forage grasses on saline margins.",
+        jurisdictions=("Manitoba",),
+        retrieval_policy="context_only",
+    )
+    us_nrcs_doc = _doc(
+        "us_nrcs_salinity",
+        "USDA NRCS soil salinity technical note",
+        "USDA NRCS guidance for western US irrigated salinity.",
+        source="USDA NRCS",
+        jurisdictions=("United States",),
+        retrieval_policy="context_only",
+    )
+
+    fit = filter_docs_for_query([alberta_doc, manitoba_doc, us_nrcs_doc], signals, primary_intent="soil_water")
+    assert [doc.doc_id for doc in fit.docs] == ["ab_saline_seep", "mb_salinity"]
+    assert fit.dropped == ({"doc_id": "us_nrcs_salinity", "reason": "jurisdiction_mismatch"},)
+
+
+def test_project_context_and_decisive_neutral_docs_survive_on_canadian_queries() -> None:
+    signals = analyze_query_context(
+        "How do I interpret a soil test to distinguish salinity vs sodicity on my Saskatchewan field?"
+    )
+    project_context_doc = _doc(
+        "salinity_sodicity_irrigation",
+        "Salinity and sodicity evaluation",
+        "Use soil electrical conductivity (ECe) and SAR to separate salinity from sodicity.",
+        tags=("salinity", "sodicity"),
+        jurisdictions=("not_jurisdiction_specific",),
+        retrieval_policy="context_only",
+    )
+    project_decisive_doc = _doc(
+        "boundary_soil_test_method_units",
+        "Soil test method and units boundary",
+        "Verify extraction method and units before interpreting a soil test.",
+        source_type="boundary",
+        jurisdictions=("not_jurisdiction_specific",),
+        retrieval_policy="decisive",
+    )
+
+    fit = filter_docs_for_query(
+        [project_context_doc, project_decisive_doc],
+        signals,
+        primary_intent="fertility_diagnostic",
+    )
+    assert [doc.doc_id for doc in fit.docs] == [
+        "salinity_sodicity_irrigation",
+        "boundary_soil_test_method_units",
+    ]
+    assert fit.dropped == ()
+
+
+def test_vra_and_ppm_conversion_docs_avoid_false_topic_mismatch_drops() -> None:
+    vra_signals = analyze_query_context(
+        "Variable-rate fertilizer prescription audit trail, yield map calibration, and check strips"
+    )
+    vra_docs = [
+        _doc(
+            "variable_rate_workflow",
+            "Variable-rate prescription workflow",
+            "Use calibrated yield maps, soil zones, and check strips for variable-rate prescriptions.",
+            tags=("precision", "variable rate"),
+        ),
+        _doc(
+            "field_records_precision_ag",
+            "Precision agriculture records and audit trail",
+            "Maintain calibrated yield maps, as-applied files, and prescription audit trails.",
+            source_type="boundary",
+            tags=("precision", "audit trail"),
+        ),
+    ]
+    vra_fit = filter_docs_for_query(vra_docs, vra_signals, primary_intent="fertility_diagnostic")
+    assert [doc.doc_id for doc in vra_fit.docs] == ["variable_rate_workflow", "field_records_precision_ag"]
+    assert vra_fit.dropped == ()
+
+    ppm_signals = analyze_query_context(
+        "Soil test ppm to lb/ac conversion formula for a 0 to 6 inch and 0 to 12 inch sample"
+    )
+    ppm_doc = _doc(
+        "ab_nutrient_management_planning_guide_2008:page-102:chunk-3",
+        "ab_nutrient_management_planning_guide_2008 — page 102, excerpt 3",
+        "A soil analysis report indicates 10 ppm N in a 0 to 6 inch soil sample, corresponding to 20 lb/ac.",
+    )
+    # Also test a title without nutrient/fertility keywords so the lexical_topic_mismatch guard itself is exercised.
+    generic_title_ppm_doc = _doc(
+        "lab_report_conversion",
+        "Laboratory report excerpt 3",
+        "Convert soil test ppm to lb/ac by multiplying by 2 for a 0 to 6 inch sample.",
+    )
+    ppm_fit = filter_docs_for_query(
+        [ppm_doc, generic_title_ppm_doc],
+        ppm_signals,
+        primary_intent="fertility_diagnostic",
+    )
+    assert [doc.doc_id for doc in ppm_fit.docs] == [
+        "ab_nutrient_management_planning_guide_2008:page-102:chunk-3",
+        "lab_report_conversion",
+    ]
+    assert ppm_fit.dropped == ()
+
+
+def test_graph_filter_keeps_typed_causal_soilwise_and_prairie_dss_bridge_nodes() -> None:
+    signals = analyze_query_context("What fertility adjustments fit this mapped Manitoba canola field?")
+    result = filter_graph_hits_for_query(
+        [
+            SimpleNamespace(
+                node_id="soil_ph",
+                name="soil pH",
+                kind="soil health concept",
+                evidence="Measure of soil acidity or alkalinity (pH) controlling nutrient availability.",
+                neighbors=("affects: phosphorus availability",),
+                namespaces=("soil_health",),
+            ),
+            SimpleNamespace(
+                node_id="soil_salinity",
+                name="soil salinity",
+                kind="soil health concept",
+                evidence="soil salinity",
+                neighbors=("causes: osmotic stress", "measured_by: electrical conductivity"),
+                namespaces=("soil_water", "soil_health"),
+            ),
+            SimpleNamespace(
+                node_id="bare_stub",
+                name="soil drainage",
+                kind="soil health concept",
+                evidence="soil drainage. External vocabulary links: c_1234",
+                neighbors=("broader: soil attributes",),
+                namespaces=("soil_water",),
+            ),
+        ],
+        signals,
+        route_namespaces=("fertility",),
+        field_terms=("soil pH", "soil salinity", "soil drainage"),
+    )
+
+    assert [hit.node_id for hit in result.docs] == ["soil_ph", "soil_salinity"]
+    assert result.dropped == ({"doc_id": "bare_stub", "reason": "non_substantive_graph_evidence"},)

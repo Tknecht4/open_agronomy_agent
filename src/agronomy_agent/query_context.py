@@ -230,7 +230,7 @@ def analyze_query_context(question: str, field_context: dict[str, Any] | None = 
         or re.search(r"\bUnited States\b", text, re.IGNORECASE)
     ):
         country = "united states"
-    if country is None and re.search(r"\bcanada\b", lower):
+    if country is None and re.search(r"\b(?:canada|canadian|prairie provinces?)\b", lower):
         country = "canada"
     if country is None and re.search(
         r"\b(?:aafc|aac|agriculture and agri-food canada|agriculture et agroalimentaire canada|"
@@ -479,6 +479,95 @@ def extract_topic_entities(text: str) -> tuple[str, ...]:
     return _topic_families(text)
 
 
+_SUBSTANTIVE_GRAPH_RELATIONS = frozenset(
+    {
+        "causes",
+        "affects",
+        "influences",
+        "negatively_regulates",
+        "positively_regulates",
+        "sequesters",
+        "indicates",
+        "measured_by",
+        "managed_by",
+        "mitigates",
+        "reduces",
+        "increases",
+        "has_component",
+        "is_used_in",
+        "requires",
+        "part_of",
+        "has_equilibrium_with",
+        "contributes_to",
+        "inhibits",
+        "promotes",
+        "diagnoses",
+        "controls",
+        "symptom_of",
+        "host_of",
+        "affects_crop",
+        "measured_in",
+    }
+)
+_SHORT_AGRO_TERMS = frozenset(
+    {
+        "ph",
+        "ec",
+        "sar",
+        "esp",
+        "cec",
+        "ppm",
+        "tkw",
+        "fhb",
+        "idc",
+        "vra",
+        "phi",
+        "rei",
+        "pmra",
+        "om",
+        "lb/ac",
+        "kg/ha",
+        "ds/m",
+        "soil",
+        "test",
+        "inch",
+        "lime",
+        "urea",
+        "salt",
+        "clay",
+        "sand",
+        "silt",
+        "loam",
+        "root",
+        "leaf",
+        "seed",
+        "pest",
+        "rust",
+        "mold",
+        "gall",
+        "rot",
+        "sodic",
+        "saline",
+        "split",
+        "band",
+        "rate",
+    }
+)
+_GRAPH_SHORT_TERM_RE = re.compile(
+    r"\b(?:ph|ec|sar|esp|cec|ppm|tkw|fhb|idc|vra|phi|rei|pmra|om|lb/ac|kg/ha|ds/m)\b",
+    re.IGNORECASE,
+)
+
+
+def _graph_meaningful_terms(text: str) -> tuple[str, ...]:
+    base = list(_meaningful_terms(text))
+    for match in _GRAPH_SHORT_TERM_RE.findall(str(text or "")):
+        token = match.lower()
+        if token not in base:
+            base.append(token)
+    return tuple(base)
+
+
 def filter_graph_hits_for_query(
     hits: Iterable[Any],
     signals: QueryContextSignals,
@@ -490,13 +579,17 @@ def filter_graph_hits_for_query(
     """Keep graph vocabulary only when it fits the question obligation.
 
     Imported ontology labels are not decision evidence.  Generic SoilWise nodes
-    therefore require direct lexical/namespace fit and a substantive
-    description rather than a restatement of the node name.
+    therefore require direct lexical/namespace fit (or an explicit DSS field
+    bridge match) and either a substantive definition or typed causal/semantic
+    relations rather than a bare restatement of the node name.
     """
 
     kept: list[Any] = []
     dropped: list[dict[str, str]] = []
-    obligation_tokens = set(_meaningful_terms(" ".join(str(value) for value in required_terms)))
+    obligation_tokens = set(_graph_meaningful_terms(" ".join(str(value) for value in required_terms)))
+    field_term_strings = [str(value).strip().lower() for value in field_terms if str(value).strip()]
+    field_term_tokens = set(_graph_meaningful_terms(" ".join(field_term_strings)))
+    query_graph_tokens = set(_graph_meaningful_terms(signals.query_text)) | set(signals.query_terms)
     route_namespace_set = {
         str(value).strip().lower() for value in route_namespaces if str(value).strip()
     }
@@ -508,13 +601,10 @@ def filter_graph_hits_for_query(
         "product": "product",
     }
     for hit in hits:
-        haystack = " ".join(
-            [
-                str(getattr(hit, "name", "")),
-                str(getattr(hit, "evidence", "")),
-                " ".join(str(item) for item in getattr(hit, "neighbors", ()) or ()),
-            ]
-        ).lower()
+        name = str(getattr(hit, "name", ""))
+        evidence = str(getattr(hit, "evidence", ""))
+        neighbors = tuple(str(item) for item in (getattr(hit, "neighbors", ()) or ()) if str(item).strip())
+        haystack = " ".join([name, evidence, " ".join(neighbors)]).lower()
         hit_crops = set(_extract_crops(haystack))
         reason = None
         if signals.crops and hit_crops and hit_crops.isdisjoint(signals.crops):
@@ -525,24 +615,33 @@ def filter_graph_hits_for_query(
                 reason = "topic_mismatch"
         kind = str(getattr(hit, "kind", "")).strip().lower()
         if reason is None and kind == "soil health concept":
-            name = str(getattr(hit, "name", ""))
-            evidence = str(getattr(hit, "evidence", ""))
-            hit_terms = set(_meaningful_terms(f"{name} {evidence}"))
-            direct_terms = (
-                set(signals.query_terms)
-                | obligation_tokens
-                | set(_meaningful_terms(" ".join(str(value) for value in field_terms)))
+            hit_terms = set(_graph_meaningful_terms(f"{name} {evidence}"))
+            name_lower = name.strip().lower()
+            matched_field_bridge = bool(
+                field_term_strings
+                and (
+                    name_lower in field_term_strings
+                    or any(term in name_lower or name_lower in term for term in field_term_strings if len(term) >= 4)
+                    or bool(hit_terms & field_term_tokens)
+                )
             )
+            direct_terms = query_graph_tokens | obligation_tokens | field_term_tokens
             namespaces = {
                 str(value).strip().lower()
                 for value in getattr(hit, "namespaces", ()) or ()
                 if str(value).strip()
             }
-            if not (hit_terms & direct_terms) or (
-                route_namespace_set and namespaces and not route_namespace_set.intersection(namespaces)
-            ):
+            namespace_mismatch = bool(
+                route_namespace_set
+                and namespaces
+                and not route_namespace_set.intersection(namespaces)
+                and not matched_field_bridge
+            )
+            if not (hit_terms & direct_terms) and not matched_field_bridge:
                 reason = "generic_graph_obligation_mismatch"
-            elif not _graph_evidence_is_substantive(name, evidence):
+            elif namespace_mismatch:
+                reason = "generic_graph_obligation_mismatch"
+            elif not _graph_evidence_is_substantive(name, evidence, neighbors=neighbors):
                 reason = "non_substantive_graph_evidence"
         if reason:
             dropped.append({"doc_id": str(getattr(hit, "node_id", "")), "reason": reason})
@@ -551,18 +650,35 @@ def filter_graph_hits_for_query(
     return EvidenceFitResult(docs=tuple(kept), dropped=tuple(dropped))
 
 
-def _graph_evidence_is_substantive(name: str, evidence: str) -> bool:
-    normalized_name = " ".join(_meaningful_terms(name))
+def _graph_evidence_is_substantive(
+    name: str,
+    evidence: str,
+    neighbors: Iterable[str] = (),
+) -> bool:
+    name_terms = set(_graph_meaningful_terms(name))
     normalized_evidence = re.sub(
         r"(?:aliases?|external vocabulary links?):.*$",
         "",
         str(evidence),
         flags=re.IGNORECASE,
     )
-    evidence_terms = list(_meaningful_terms(normalized_evidence))
-    name_terms = set(_meaningful_terms(normalized_name))
+    evidence_terms = list(_graph_meaningful_terms(normalized_evidence))
     additional = [term for term in evidence_terms if term not in name_terms]
-    return len(additional) >= 3
+    if len(additional) >= 3:
+        return True
+    # Typed causal/semantic relations (e.g. FAO Agrontology, OBO RO, curated
+    # symptom/management edges) provide real relational context even when a
+    # concept's prose definition is concise.
+    for raw_neighbor in neighbors:
+        relation, sep, target = str(raw_neighbor).partition(":")
+        if not sep:
+            continue
+        rel_norm = relation.strip().lower().replace(" ", "_").replace("-", "_")
+        if rel_norm in _SUBSTANTIVE_GRAPH_RELATIONS:
+            target_terms = [term for term in _graph_meaningful_terms(target) if term not in name_terms]
+            if target_terms:
+                return True
+    return False
 
 
 def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_intent: str | None = None) -> str | None:
@@ -731,8 +847,19 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
             return "regional_context_not_requested"
 
     if source_type in {"applied_guidance", "boundary", "regional_environment_profile"}:
-        doc_countries, doc_subdivisions = _normalize_jurisdiction_scope(
-            getattr(doc, "jurisdictions", ()) or ()
+        raw_doc_jurisdictions = tuple(getattr(doc, "jurisdictions", ()) or ())
+        doc_countries, doc_subdivisions = _normalize_jurisdiction_scope(raw_doc_jurisdictions)
+        raw_doc_jurisdiction_set = {
+            str(value).strip().casefold()
+            for value in raw_doc_jurisdictions
+            if str(value).strip()
+        }
+        corpus_path_lower = str(getattr(doc, "corpus_path", "") or "").lower()
+        explicitly_jurisdiction_neutral = bool(
+            raw_doc_jurisdiction_set & {"not_jurisdiction_specific", "global", "general", "universal"}
+            or "project_context" in corpus_path_lower
+            or "project_decisive" in corpus_path_lower
+            or "foundations" in corpus_path_lower
         )
         query_jurisdictions = _applicable_query_jurisdictions(signals)
         query_countries, query_subdivisions = _normalize_jurisdiction_scope(query_jurisdictions)
@@ -743,6 +870,7 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
             and signals.country == "canada"
             and not doc_countries
             and not doc_subdivisions
+            and not explicitly_jurisdiction_neutral
         ):
             return "jurisdiction_unscoped"
         if (
@@ -783,8 +911,32 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
             and getattr(doc, "applicability_boundary", "")
             and doc_countries.intersection(query_countries)
         )
-        if (doc_subdivisions and query_countries and not query_subdivisions
-                and not country_only_canola_harvest_transfer and not named_study_reference):
+        has_unrecognized_subdivision = bool(
+            query_jurisdictions
+            and not query_subdivisions
+            and any(_normalize_explicit_country(value) is None for value in query_jurisdictions)
+        )
+        doc_policy = str(getattr(doc, "retrieval_policy", "standard") or "standard").strip().lower()
+        doc_transfer_scope = str(getattr(doc, "transfer_scope", "") or "").strip().lower()
+        canada_wide_provincial_context = bool(
+            signals.country == "canada"
+            and not query_subdivisions
+            and not has_unrecognized_subdivision
+            and "canada" in doc_countries
+            and doc_transfer_scope != "general_explanation_or_named_study_only"
+            and (
+                doc_policy == "context_only"
+                or str(primary_intent or "").lower() not in {"fertility_rate", "product_label"}
+            )
+        )
+        if (
+            doc_subdivisions
+            and query_countries
+            and not query_subdivisions
+            and not country_only_canola_harvest_transfer
+            and not named_study_reference
+            and not canada_wide_provincial_context
+        ):
             return "jurisdiction_too_specific"
 
     title_crops = set(_extract_crops(title_tags))
@@ -815,9 +967,9 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
     ):
         return "primary_crop_mismatch"
 
-    doc_topics = set(_topic_families(title_tags))
+    doc_topics = set(_topic_families(title_tags.replace("_", " ")))
     title = str(getattr(doc, "title", "")).lower()
-    title_topics = set(_topic_families(title))
+    title_topics = set(_topic_families(title.replace("_", " ")))
     if source_type == "regional_environment_profile":
         doc_topics.add("regional")
         title_topics.add("regional")
@@ -906,20 +1058,40 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
     if title_pests and title_pests.isdisjoint(signals.pest_entities):
         return "pest_entity_mismatch"
     if not title_topics and source_type != "boundary":
-        title_terms = set(_meaningful_terms(title))
+        title_terms = set(_graph_meaningful_terms(title.replace("_", " ")))
         # A publication title is metadata, not an exhaustive description of
         # every passage. Require corroborating content overlap before relaxing
         # a title-only mismatch; jurisdiction and domain gates still apply.
-        relevance_terms = set(signals.query_terms) | set(_meaningful_terms(explanation_focus_query(signals.query_text)))
-        content_overlap = set(_meaningful_terms(str(getattr(doc, "text", "")))) & relevance_terms
+        relevance_terms = (
+            set(signals.query_terms)
+            | set(_graph_meaningful_terms(signals.query_text))
+            | set(_graph_meaningful_terms(explanation_focus_query(signals.query_text)))
+        )
+        doc_text_raw = str(getattr(doc, "text", ""))
+        content_overlap = set(_graph_meaningful_terms(doc_text_raw)) & relevance_terms
         literal_acronyms = {term.lower() for term in re.findall(r"\b[A-Z]{2,8}s?\b", signals.query_text)}
         acronym_match = bool(content_overlap & literal_acronyms)
-        content_overlap = {term for term in content_overlap if len(term) >= 5 and term not in {
-            "about", "their", "there", "these", "those", "which", "would", "could", "should",
-            "first", "second", "number", "values", "value", "reports", "report",
-            "different", "compare", "comparison", "available", "following", "using",
-        }}
-        if title_terms and title_terms.isdisjoint(relevance_terms) and len(content_overlap) < 2 and not acronym_match:
+        unit_match = bool(
+            set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(signals.query_text))
+            & set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(doc_text_raw))
+        )
+        content_overlap = {
+            term
+            for term in content_overlap
+            if (len(term) >= 5 or term in _SHORT_AGRO_TERMS)
+            and term not in {
+                "about", "their", "there", "these", "those", "which", "would", "could", "should",
+                "first", "second", "number", "values", "value", "reports", "report",
+                "different", "compare", "comparison", "available", "following", "using",
+            }
+        }
+        if (
+            title_terms
+            and title_terms.isdisjoint(relevance_terms)
+            and len(content_overlap) < 2
+            and not acronym_match
+            and not unit_match
+        ):
             return "lexical_topic_mismatch"
 
     us_federal = any(
@@ -990,10 +1162,10 @@ def _topic_families(text: str) -> tuple[str, ...]:
     patterns: tuple[tuple[str, str], ...] = (
         ("seed_treatment", r"\b(seed[- ]treatment|treated[- ]seed|seed-applied)\b|\b(?:insecticide|fungicide)[- ]treated\s+seed\b"),
         ("cover_crop", r"\bcover[- ]crops?\b"),
-        ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sulfur|lime|aglime|calcium|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
-        ("soil_water", r"\b(drainage|compaction|irrigat(?:e|ed|ing|ion)|infiltration|salin(?:e|ity)|sodic(?:ity)?|water table|erosion|runoff|leaching|soil water|soil moisture|rainfall|heavy rain|wet soil|seed[- ]zone|seedbed|trafficability|sidewall smearing|water[- ]quality|riparian|buffer)\b"),
-        ("disease", r"\b(disease|pathogen|fungicide|leaf spot|root rot|mold|fungus|rust|blight|nematodes?|nematicide|plant diagnosis|photo diagnosis|diagnostic sample)\b"),
-        ("insect", r"\b(aphids?|insects?|pests?|caterpillars?|moths?|trap captures?|fruit injury|defoliat\w*|leaf[- ]feed\w*|rootworms?|silk clipping|insecticide|beneficial|natural enemies|economic threshold|ipm|pest management|integrated pest)\b"),
+        ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sul(?:f|ph)ur|boron|zinc|lime|aglime|calcium|urea|nodulat\w*|inocul\w*|top[- ]?dress\w*|side[- ]?dress\w*|ppm|lb/ac|kg/ha|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|fertiliser|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
+        ("soil_water", r"\b(drainage|compaction|irrigat(?:e|ed|ing|ion)|infiltration|salin(?:e|ity)|sodic(?:ity)?|solonetzic|saline seep|salt crust|alkali|gypsum|water table|erosion|runoff|leaching|soil water|soil moisture|rainfall|heavy rain|wet soil|seed[- ]zone|seedbed|trafficability|sidewall smearing|water[- ]quality|riparian|buffer)\b"),
+        ("disease", r"\b(disease|pathogen|fungicide|leaf spot|root rot|mold|mould|fungus|rust|blight|clubroot|blackleg|sclerotinia|fusarium|ascochyta|anthracnose|chlorosis|galls?|cankers?|lesions?|spores?|mildew|scab|smut|ergot|wilt|nematodes?|nematicide|plant diagnosis|photo diagnosis|diagnostic sample)\b"),
+        ("insect", r"\b(aphids?|insects?|pests?|caterpillars?|moths?|flea beetles?|beetles?|midge|armyworms?|grasshoppers?|cutworms?|wireworms?|trap captures?|fruit injury|defoliat\w*|leaf[- ]feed\w*|rootworms?|silk clipping|insecticide|beneficial|natural enemies|economic threshold|ipm|pest management|integrated pest)\b"),
         ("weed", r"\b(weeds?|waterhemp|pigweed|ryegrass|volunteer canola|burndown|glyphosate|herbicide|preemergence|residual activation|control failure|resistance management|mode of action|site of action)\b"),
         ("product", r"\b(sprays?|spraying|drift|pesticide|herbicide|glyphosate|fungicide|insecticide|label|tank mix|application window|application record)\b"),
         ("precision", r"\b(variable-rate|variable rate|prescription|yield map|precision|check strip|trial design)\b"),
@@ -1018,9 +1190,19 @@ def _primary_topic_families(primary_intent: str | None, signals: QueryContextSig
     intent = str(primary_intent or "").lower()
     salinity_query = bool(_SALINITY_SODICITY_QUERY_PATTERN.search(signals.query_text))
     if intent == "product_label" and "fertility" in signals.topics and "product" not in signals.topics:
-        return {"fertility", "soil_water"} if salinity_query else {"fertility"}
+        families = {"fertility"}
+        if salinity_query:
+            families.add("soil_water")
+        if "precision" in signals.topics:
+            families.update(set(signals.topics) & {"precision", "economics"})
+        return families
     if intent.startswith("fertility"):
-        return {"fertility", "soil_water"} if salinity_query else {"fertility"}
+        families = {"fertility"}
+        if salinity_query:
+            families.add("soil_water")
+        if "precision" in signals.topics:
+            families.update(set(signals.topics) & {"precision", "economics"})
+        return families
     if intent == "soil_water":
         return {"soil_water", "cover_crop", "regional"}
     if intent == "plant_health":

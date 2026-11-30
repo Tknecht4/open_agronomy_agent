@@ -890,3 +890,93 @@ def test_unknown_or_questioned_model_input_relation_is_not_affirmative_source_ev
 def test_proposition_scope_keeps_unknown_separate_from_denial(prefix, suffix, status):
     from agronomy_agent.request_scope import proposition_assertion_status
     assert proposition_assertion_status(prefix, suffix) == status
+
+
+@pytest.mark.parametrize(
+    "official_source",
+    (
+        "https://agriculture.canada.ca/en/agricultural-production/soil-health",
+        "https://www.agr.gc.ca/eng/agriculture-and-climate/",
+        "https://open.alberta.ca/dataset/dryland-saline-seeps",
+        "https://www.gov.ab.ca/agriculture/crops",
+        "https://www.gov.mb.ca/agriculture/crops/soil-fertility/",
+        "https://www.gov.sk.ca/agriculture/crops",
+        "https://www.ontario.ca/page/field-crops",
+    ),
+)
+def test_rerank_grants_authority_bonus_to_canadian_official_domains_and_rejects_spoofs(official_source: str) -> None:
+    from agronomy_agent.evidence_handshake import _has_official_authority_source
+
+    assert _has_official_authority_source(official_source) is True
+    assert _has_official_authority_source("https://evil-alberta.ca.example.com/guide") is False
+    assert _has_official_authority_source("https://example.com/open.alberta.ca/path") is False
+
+    official_doc = RetrievedDoc(
+        doc_id="official",
+        title="Dryland soil salinity management",
+        text="Measure soil EC and establish salt-tolerant forage grasses on saline margins.",
+        source=official_source,
+        score=1.0,
+        tags=("salinity", "forage"),
+        namespaces=("soil_water",),
+        source_type="applied_guidance",
+        allowed_roles=("farmer",),
+        jurisdictions=("Alberta",),
+    )
+    generic_doc = RetrievedDoc(
+        doc_id="generic",
+        title="Dryland soil salinity management",
+        text="Measure soil EC and establish salt-tolerant forage grasses on saline margins.",
+        source="https://blog.example.org/salinity-notes",
+        score=1.0,
+        tags=("salinity", "forage"),
+        namespaces=("soil_water",),
+        source_type="applied_guidance",
+        allowed_roles=("farmer",),
+        jurisdictions=("Alberta",),
+    )
+
+    ranked = rerank_evidence_docs(
+        "How do I manage dryland soil salinity in Western Canada?",
+        (generic_doc, official_doc),
+        topics=("soil_water",),
+        route_namespaces=("soil_water",),
+        jurisdictions=("canada",),
+    )
+    assert [doc.doc_id for doc in ranked] == ["official", "generic"]
+    assert ranked[0].score > ranked[1].score
+
+
+def test_rerank_does_not_penalize_canadian_provincial_guide_on_canada_wide_query() -> None:
+    alberta_doc = RetrievedDoc(
+        doc_id="ab",
+        title="Dryland saline seeps",
+        text="Dryland saline seeps in Western Canada form at groundwater discharge zones.",
+        source="https://open.alberta.ca/dataset/saline-seeps",
+        score=1.0,
+        tags=("salinity",),
+        namespaces=("soil_water",),
+        source_type="applied_guidance",
+        allowed_roles=("farmer",),
+        jurisdictions=("Alberta",),
+    )
+    us_doc = RetrievedDoc(
+        doc_id="us",
+        title="Dryland saline seeps",
+        text="Dryland saline seeps in Western Canada form at groundwater discharge zones.",
+        source="https://extension.example.edu/saline-seeps",
+        score=1.0,
+        tags=("salinity",),
+        namespaces=("soil_water",),
+        source_type="applied_guidance",
+        allowed_roles=("farmer",),
+        jurisdictions=("United States",),
+    )
+
+    ranked = rerank_evidence_docs(
+        "How do dryland saline seeps form in Western Canada?",
+        (us_doc, alberta_doc),
+        jurisdictions=("canada",),
+    )
+    assert ranked[0].doc_id == "ab"
+    assert ranked[0].score > ranked[1].score + 1.0

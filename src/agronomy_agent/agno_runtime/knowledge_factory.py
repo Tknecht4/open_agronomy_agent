@@ -89,6 +89,12 @@ class KnowledgeSearchResult:
     knowledge: dict[str, Any]
 
 
+KG_EXPANSION_MIN_WEIGHT = 0.25
+KG_EXPANSION_MAX_WEIGHT = 0.45
+KG_EXPANSION_DEFAULT_WEIGHT = 0.35
+KG_EXPANSION_MAX_TERMS = 8
+
+
 class LocalAgnoKnowledge:
     """Dependency-free Agno Knowledge stand-in for CI and rollback evidence.
 
@@ -97,14 +103,37 @@ class LocalAgnoKnowledge:
     live PgVector service.
     """
 
-    def __init__(self, docs: Iterable[dict[str, Any]] | LexicalRetriever, config: AgnoKnowledgeConfig) -> None:
+    def __init__(
+        self,
+        docs: Iterable[dict[str, Any]] | LexicalRetriever,
+        config: AgnoKnowledgeConfig,
+        *,
+        graph: Any = None,
+    ) -> None:
         self.config = config
         self.retriever = docs if isinstance(docs, LexicalRetriever) else LexicalRetriever(docs)
+        self.graph = graph
 
-    def search(self, query: str, *, filters: dict[str, Any] | None = None, top_k: int | None = None) -> KnowledgeSearchResult:
+    def search(
+        self,
+        query: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        top_k: int | None = None,
+        graph: Any = None,
+        field_terms: Iterable[str] = (),
+    ) -> KnowledgeSearchResult:
         filters = dict(filters or {})
         start = time.perf_counter()
         resolved_top_k = top_k or self.config.top_k
+        active_graph = graph if graph is not None else self.graph
+        resolved_field_terms = tuple(field_terms or _list_filter(filters.get("field_terms")))
+        kg_term_weights, kg_expansion_terms, kg_matched_nodes = _expand_query_with_graph(
+            active_graph,
+            query,
+            field_terms=resolved_field_terms,
+            max_terms=KG_EXPANSION_MAX_TERMS,
+        )
         agentic_search_enabled = _should_use_agentic_search(query, filters, config=self.config)
         agentic_pruned_after_primary = False
         if agentic_search_enabled:
@@ -112,21 +141,24 @@ class LocalAgnoKnowledge:
                 query,
                 filters=filters,
                 top_k=resolved_top_k,
+                kg_term_weights=kg_term_weights,
             )
         else:
             subquery_count = 1
             candidate_k = max(resolved_top_k, self.config.min_agentic_candidates) if self.config.reranker else resolved_top_k
-            docs = self.retriever.search(
-                query,
-                top_k=candidate_k,
-                allowed_roles=_list_filter(filters.get("audience")),
-                knowledge_domains=_list_filter(filters.get("knowledge_domains")),
-                knowledge_bucket=_str_filter(filters.get("knowledge_bucket")),
-                namespaces=_list_filter(filters.get("namespaces")),
-                query_expansion=_list_filter(filters.get("query_expansion")),
-                source_types=_list_filter(filters.get("source_type")),
-                retrieval_policies=_list_filter(filters.get("retrieval_policy")),
-            )
+            search_kwargs: dict[str, Any] = {
+                "top_k": candidate_k,
+                "allowed_roles": _list_filter(filters.get("audience")),
+                "knowledge_domains": _list_filter(filters.get("knowledge_domains")),
+                "knowledge_bucket": _str_filter(filters.get("knowledge_bucket")),
+                "namespaces": _list_filter(filters.get("namespaces")),
+                "query_expansion": _list_filter(filters.get("query_expansion")),
+                "source_types": _list_filter(filters.get("source_type")),
+                "retrieval_policies": _list_filter(filters.get("retrieval_policy")),
+            }
+            if kg_term_weights:
+                search_kwargs["query_expansion_weights"] = kg_term_weights
+            docs = self.retriever.search(query, **search_kwargs)
             index_stats = [_search_stats_record(self.retriever)]
         docs = _apply_metadata_filters(docs, filters)
         if not agentic_pruned_after_primary and (agentic_search_enabled or self.config.reranker):
@@ -152,6 +184,9 @@ class LocalAgnoKnowledge:
                 "agentic_candidate_k": candidate_k,
                 "agentic_candidate_multiplier": self.config.agentic_candidate_multiplier,
                 "min_agentic_candidates": self.config.min_agentic_candidates,
+                "kg_expansion_applied": bool(kg_term_weights),
+                "kg_expansion_terms": list(kg_expansion_terms),
+                "kg_matched_nodes": list(kg_matched_nodes),
                 "index_search_count": len(index_stats),
                 "index_scoring_strategies": sorted(
                     {
@@ -174,7 +209,14 @@ class LocalAgnoKnowledge:
             },
         )
 
-    def _agentic_search(self, query: str, *, filters: dict[str, Any], top_k: int) -> tuple[list[RetrievedDoc], int, int, bool, list[dict[str, Any]]]:
+    def _agentic_search(
+        self,
+        query: str,
+        *,
+        filters: dict[str, Any],
+        top_k: int,
+        kg_term_weights: dict[str, float] | None = None,
+    ) -> tuple[list[RetrievedDoc], int, int, bool, list[dict[str, Any]]]:
         candidate_k = max(top_k * self.config.agentic_candidate_multiplier, self.config.min_agentic_candidates)
         common = {
             "allowed_roles": _list_filter(filters.get("audience")),
@@ -192,7 +234,14 @@ class LocalAgnoKnowledge:
         route_namespaces = set(common["namespaces"])
         for subquery_index, (subquery, expansion) in enumerate(subqueries):
             executed_subqueries += 1
-            subquery_docs = self.retriever.search(subquery, top_k=candidate_k, query_expansion=expansion, **common)
+            subquery_kwargs: dict[str, Any] = {
+                "top_k": candidate_k,
+                "query_expansion": expansion,
+                **common,
+            }
+            if subquery_index == 0 and kg_term_weights:
+                subquery_kwargs["query_expansion_weights"] = kg_term_weights
+            subquery_docs = self.retriever.search(subquery, **subquery_kwargs)
             index_stats.append(_search_stats_record(self.retriever))
             for doc in subquery_docs:
                 existing = merged.get(doc.doc_id)
@@ -209,8 +258,75 @@ class LocalAgnoKnowledge:
         return list(merged.values()), executed_subqueries, candidate_k, False, index_stats
 
 
-def build_knowledge(config: dict[str, Any] | None, docs: Iterable[dict[str, Any]] | LexicalRetriever) -> LocalAgnoKnowledge:
-    return LocalAgnoKnowledge(docs, AgnoKnowledgeConfig.from_config(config))
+def build_knowledge(
+    config: dict[str, Any] | None,
+    docs: Iterable[dict[str, Any]] | LexicalRetriever,
+    *,
+    graph: Any = None,
+) -> LocalAgnoKnowledge:
+    return LocalAgnoKnowledge(docs, AgnoKnowledgeConfig.from_config(config), graph=graph)
+
+
+def _expand_query_with_graph(
+    graph: Any,
+    query: str,
+    *,
+    field_terms: tuple[str, ...] = (),
+    max_terms: int = KG_EXPANSION_MAX_TERMS,
+) -> tuple[dict[str, float], tuple[str, ...], tuple[str, ...]]:
+    """Duck-typed KG query expansion adapter with strict weight capping."""
+
+    if graph is None:
+        return {}, (), ()
+    expand_fn = getattr(graph, "expand_query", None)
+    if not callable(expand_fn):
+        return {}, (), ()
+    try:
+        expansion = expand_fn(query, field_terms=field_terms, max_terms=max_terms)
+    except TypeError:
+        expansion = expand_fn(query)
+    if expansion is None:
+        return {}, (), ()
+
+    if isinstance(expansion, dict):
+        raw_terms = expansion.get("expansion_terms") or ()
+        raw_weights = expansion.get("term_weights") or {}
+        raw_nodes = expansion.get("matched_nodes") or ()
+    else:
+        raw_terms = getattr(expansion, "expansion_terms", ()) or ()
+        raw_weights = getattr(expansion, "term_weights", {}) or {}
+        raw_nodes = getattr(expansion, "matched_nodes", ()) or ()
+
+    weighted: dict[str, float] = {}
+    ordered_terms: list[str] = []
+    for raw_term in raw_terms:
+        term = str(raw_term).strip()
+        if not term or term in weighted:
+            continue
+        raw_w = raw_weights.get(term, raw_weights.get(term.lower(), KG_EXPANSION_DEFAULT_WEIGHT))
+        try:
+            weight = float(raw_w)
+        except (TypeError, ValueError):
+            weight = KG_EXPANSION_DEFAULT_WEIGHT
+        weighted[term] = max(KG_EXPANSION_MIN_WEIGHT, min(KG_EXPANSION_MAX_WEIGHT, weight))
+        ordered_terms.append(term)
+        if len(ordered_terms) >= max_terms:
+            break
+    if not weighted and isinstance(raw_weights, dict):
+        for raw_term, raw_w in raw_weights.items():
+            term = str(raw_term).strip()
+            if not term or term in weighted:
+                continue
+            try:
+                weight = float(raw_w)
+            except (TypeError, ValueError):
+                weight = KG_EXPANSION_DEFAULT_WEIGHT
+            weighted[term] = max(KG_EXPANSION_MIN_WEIGHT, min(KG_EXPANSION_MAX_WEIGHT, weight))
+            ordered_terms.append(term)
+            if len(ordered_terms) >= max_terms:
+                break
+    matched_nodes = tuple(str(node).strip() for node in raw_nodes if str(node).strip())
+    return weighted, tuple(ordered_terms), matched_nodes
 
 
 def _search_stats_record(retriever: LexicalRetriever) -> dict[str, Any]:
