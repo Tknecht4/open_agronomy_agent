@@ -26,10 +26,17 @@ licence. Previously excluded sources stay excluded. See
 [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 The active clone-contained document corpus is
-`data/derived/rag/offline_agronomy/active/`. It contains 3,086 source-exact
-rows in policy-segregated shards. Its store manifest, source receipt,
-duplicate-cluster receipt, quality ledger, and shard hashes form one immutable
-release unit.
+`data/derived/rag/offline_agronomy/active/`. It contains **1,304 source-exact
+rows** in policy-segregated shards (`1,306` startup chunks total including the
+2 admitted rows in `ask_science/v1/`), built from **59 admitted raw Canadian
+sources** (including 39 newly ingested verified `OGLA`, `OpenMB`, and
+`OGL-Canada` publications plus 27 clean `OGL-Ontario` crop table rows) alongside
+project safety/context rows. The legacy 1,783-stub SoilWise text shard was
+retired so SoilWise operates cleanly as a governed knowledge graph
+(`1,784` nodes / `3,915` typed edges, 87.3% connected) alongside the expanded
+Canadian seed graph (`98` nodes / `186` edges), both wired upstream into BM25F
+query expansion. The store manifest, source receipt, duplicate-cluster receipt,
+quality ledger, and shard hashes form one immutable release unit.
 
 The current project context is generated from
 `data/seed/agronomy_rag_corpus_v2.jsonl`. The original
@@ -39,10 +46,10 @@ from risk-based preventive disease planning; it adds no external evidence or
 decisive authority. Both full builds and project-only refreshes use the v2 seed.
 
 Canadian PDF records are reconstructed from raw page text with exact spans;
-Ontario workbook records retain structured table coordinates. Seed, boundary,
-and SoilWise records preserve exact source-record locators. Source receipts bind
-raw/source-record hashes, rights, jurisdiction, extraction methods, and use
-limits.
+Ontario workbook records retain structured table coordinates. Seed and boundary
+records preserve exact source-record locators, and governed knowledge graphs
+carry checksum-bound manifests. Source receipts bind raw/source-record hashes,
+rights, jurisdiction, extraction methods, and use limits.
 
 The former `curated_canada/v1` through `v4` development stores are no longer
 current payload directories. Their milestones survive in compact profile

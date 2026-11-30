@@ -1,6 +1,6 @@
 # Use the field workspace
 
-The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved boundary or pin. Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, and **Questions** keeps general or single-field conversations. **Data management** is in the side navigation, and per-turn sources open inline through **Sources & checks** on each answer. A loaded page does not establish model or provider readiness.
+The workspace opens in **Farms**. Expand a farm or **Unassigned fields**, then select a field to zoom the map to its saved polygon boundary (or legacy saved point). Choose **Open field** to replace the farm list with the field details and keep the same map on the right. **Back to farms** restores the selected field and your filters. **Records** shows dated activity, **Questions** keeps general or single-field conversations with risk-tiered live token streaming, **Data management** holds offline Spatial Data Packs and private references, and **Privacy** provides full `.zip` workspace backup and restore. Per-turn evidence opens inline through **Sources & checks** on each answer (there is no separate Evidence sidebar tab). A loaded page does not establish model or provider readiness.
 
 ## Farms, seasons and field summaries
 
@@ -8,7 +8,7 @@ Create a farm with a name and expand it to add a field or import reviewed bounda
 
 New field setup saves a crop against the season shown in the form. A field's current-season crop is confirmed separately from older undated crop entries. Select the season and use **Confirm crop & season**. Unknown crop stays unknown. Fields without locations remain available for records and questions. Points do not count toward boundary acreage. Combined area excludes overlaps and identifies fields with unknown area.
 
-The overview reads retained summaries. **Refresh sources** explicitly requests bounded weather, mapped soil, historical crop cover and imagery discovery. Connected requests send the saved location/boundary to the relevant public services; offline mode keeps external calls blocked. Each result retains its source, dates, coverage and freshness. Failed checks remain distinct from no matches, with prior successful results labeled separately. Country-specific checks require a confirmed jurisdiction. When the administrative pack is installed, the backend looks up country, province or state, and municipality or county from the saved boundary or point. Open **Sources & boundary details** for the map sources. If the field crosses a boundary, the app shows the levels it can resolve. The [field services setup](local-browser-setup.md#field-location-and-imagery) installs the pack.
+The overview reads retained summaries. **Refresh sources** explicitly requests bounded weather, mapped soil, historical crop cover and imagery discovery. Connected requests send the saved location/boundary to the relevant public services; offline mode keeps external calls blocked. Each result retains its source, dates, coverage and freshness. Failed checks remain distinct from no matches, with prior successful results labeled separately. Country-specific checks require a confirmed jurisdiction. When the `field-location-v1` Spatial Data Pack is installed (via **Data management → Map data packs**), the backend resolves country, province or state, and municipality or county locally from the saved polygon so you can confirm the field's administrative location offline in one click. Open **Sources & boundary details** for the map sources. If the field crosses a boundary, the app shows the levels it can resolve. See [offline data setup](offline-data-setup.md) or [field services setup](local-browser-setup.md#field-location-and-imagery) to install the pack.
 
 **Soil & terrain** shows the retained mapped-soil check and its source details. Use
 **Refresh mapped soil** to check that source on its own.
@@ -25,9 +25,9 @@ Field and season changes use revision checks. A conflicting edit asks for a relo
 
 ## Boundary intake and editing
 
-**Import fields** previews multiple GeoJSON, zipped shapefile or GeoPackage features. Review labels, source attributes, CRS and selected geometries before saving. Duplicate boundaries are identified; a retried save reuses its original result. Holes and multipart boundaries are retained. Imported crop attributes do not become confirmed crop seasons.
+New fields require a polygon boundary—drawn on the map, entered as coordinates, or imported from `.geojson`, `.json`, `.zip`, or `.gpkg` (pin-only creation is retired; legacy saved points remain readable for records and questions without inventing boundaries or acreage). **Import fields** previews multiple GeoJSON, zipped shapefile or GeoPackage features. Review labels, source attributes, CRS and selected geometries before saving. Duplicate boundaries are identified; a retried save reuses its original result. Holes and multipart boundaries are retained. Imported crop attributes do not become confirmed crop seasons.
 
-The map has a keyboard coordinate editor for points and named vertices. Multipart edits select a part and outer ring or hole; other components remain intact. Undo/redo operates on the draft. Save validates geometry and retains the earlier revision; Cancel restores the previous boundary. A wide map explains that detailed regional layers require zooming in instead of repeating invalid requests.
+The inline polygon boundary editor (**Edit boundary**) lets you drag corners directly on the map or edit named vertices with the keyboard. Multipart edits select a part and outer ring or hole; other components remain intact. Undo/redo operates on the draft. Save validates geometry and retains the earlier revision; Cancel restores the previous boundary. A wide map explains that detailed regional layers require zooming in instead of repeating invalid requests.
 
 ## Imagery and records
 
@@ -59,9 +59,9 @@ The demo shortens pauses between steps for viewing; its timing is not a measure 
 
 ## Ask a question
 
-Open **Questions** and type a general question. A field is optional: the app must not invent a crop, location, soil test, or measurement to make a general question look field-specific. If the local runtime is unavailable, the text remains a device-local draft; sending it later requires a working API. A saved answer can show source cards, tool use, missing inputs, and a trace through **Sources & checks**. These records show what the system did, not that its answer is correct.
+Open **Questions** and type a general question. A field is optional: the app must not invent a crop, location, soil test, or measurement to make a general question look field-specific. Turns use risk-tiered live SSE token streaming: `low` and `medium` risk turns stream tokens live as the local model generates them, while `high` and `regulated` turns hold output until answer verification finishes. If the local runtime is unavailable, the text remains a device-local draft; sending it later requires a working API. A saved answer shows source cards, tool use, missing inputs, and a trace inline through **Sources & checks**. These records show what the system did, not that its answer is correct.
 
-On the connected local runtime, **Model settings** offers verified downloads for Gemma 4 E2B and E4B. Use the download button next to the model, then select it when its status is **Ready on this device**.
+On the connected local runtime, **Model settings** offers verified GGUF downloads for Gemma 4 E2B and Gemma 4 E4B (served by the backend-managed localhost `llama-server` sidecar), as well as any user drop-in `.gguf` files placed in the app-data `models/` folder or an external OpenAI-compatible server configured via `AGRONOMY_LLM_BASE_URL` (such as Ollama or LM Studio). Use the download button next to a catalog model, then select it when its status is **Ready on this device**.
 
 After restarting the local API, use **Retry local runtime**. Recovery reloads
 saved fields, conversations, and model settings before enabling questions, while
@@ -222,7 +222,7 @@ Esri imagery credits follow the [provider's current service metadata](https://se
 2. Draw a polygon boundary, enter boundary coordinates, or import a polygon from `.geojson`, `.json`, `.zip`, or `.gpkg`. For files with multiple features, choose the intended field. The map checks supplied geometry before save.
 3. Review the supplied details and any imported provenance note, then save. A polygon-derived acreage is an estimate. Legacy saved points and data-only fields remain usable for records and questions without inventing boundaries or acreage.
 
-Select a field in **Farms** and choose **Open field** to access its **Overview**, **Imagery**, **Soil & terrain**, **Records**, and **Data tables**. Use **Edit field** to change saved details or geometry and to open the detailed map context. Field-event sync and recovery are available with the records. A browser draft is not a synchronized record until the API confirms it.
+Select a field in **Farms** and choose **Open field** to access its **Overview**, **Imagery**, **Soil & terrain**, **Records**, and **Data tables**. Use **Edit field** to change saved details or edit the polygon boundary inline and open the detailed map context. A browser draft is not a persisted record until the API confirms it.
 
 **Add record** opens a field-scoped entry form; **Correct** beside an existing
 record preselects it for an append-only correction. The original remains in the
@@ -242,14 +242,9 @@ draft only after its response matches the submitted records. If an earlier app
 version accepted later edits, confirmation keeps them for a new explicit save.
 A definite first validation rejection permits editing; an uncertain save remains
 locked for recovery. Storage failures or another window’s changed draft block
-dispatch or clearing instead of replacing that stored version.
-
-The separate field-event sync panel also offers **Add soil test**, **Resume
-unsaved record** and **Retry saved record**. Its scoped recovery captures the
-original request and requires persistent storage and Web Locks. Keep this
-device’s unconfirmed requests private. Moving record files to a different server
-does not transfer server-side retry receipts. Neither form’s local draft is a
-synchronized record until the API confirms it.
+dispatch or clearing instead of replacing that stored version. Keep this device’s
+unconfirmed requests private; browser-local drafts are not persisted records
+until the API confirms them.
 
 The timeline shows concise summaries. Open **Record details** for capture and
 measurement metadata, or expand an answer for its full text and provenance.
@@ -265,9 +260,14 @@ Boundary import is a separate field-geometry path. An imported field file does n
 
 To add material to the shared runtime corpus, start from a publisher/source receipt with exact bytes or URL, date, rights, jurisdiction, and hashes. Use the relevant deterministic ingestion/build script, validate row-level lineage, update the runtime policy and active profile only after review, and run corpus/retrieval and leakage gates. See [knowledge and data governance](../knowledge-and-data.md), [source admission](canada-offline-source-admission.md), and [customizing the harness](../developer/customizing-the-harness.md). Evaluation cases and answers never enter retrieval or training.
 
-## Offline, exports, and limits
+## Offline, backups, and limits
 
-The model, admitted corpus, graph, calculations, and local history can run without public-provider access once provisioned. Weather, current product metadata, regulations, and other live adapters depend on network/provider/credential availability and should show an unavailable state when blocked. Optional Prairie Detailed Soil Survey layers require the [separate verified pack](offline-data-setup.md); a missing pack is reported as `not_installed`.
+The local GGUF model, admitted BM25F + KG corpus, calculations, and SQLite field history run without internet access once provisioned. Weather, current product metadata, regulations, and other live adapters depend on network/provider/credential availability and report an unavailable state when blocked. Optional Prairie Detailed Soil Survey and offline administrative location layers install from **Data management → Map data packs** into app-managed Spatial Data Packs (see [offline data setup](offline-data-setup.md)); a missing pack is reported as `not_installed`.
+
+To back up or move your local workspace, open **Privacy → Workspace backup & restore**:
+
+- **Download backup (.zip)** (`POST /api/workspace/backup`) packages a verified, crash-safe snapshot of your local SQLite database and workspace artifacts into a single `.zip` archive.
+- **Restore from backup (.zip)** (`POST /api/workspace/restore`) validates archive integrity and artifact hashes before staging a restore, then asks you to confirm **Replace workspace & restore** before swapping your local workspace state.
 
 Use **Sources & checks** on any answer to inspect retrieved sources, tool checks, lineage, and trace boundaries. Receipts verify application-level linkage, not independent correctness or current regulatory authority. Confirm current labels and regulations and seek qualified local review before high-consequence decisions.
 
@@ -279,11 +279,11 @@ This is an actual local browser capture using synthetic demonstration entries. N
 
 ### Recover an interrupted record save
 
-Reopen the field in the original signed-in account and use **Retry saved record**. It retries the saved request identity and confirms the original event, including after another tab has already confirmed it. Starting a new record is a distinct save, even when its text matches an earlier record.
+Reopen the field in the original signed-in account and reopen **Add record** or the same **Correct** form (or select **Resume record save** beside a replaced original), then choose **Retry saved request**. It retries the saved request identity and confirms the original event, including after another tab has already confirmed it. Starting a new record is a distinct save, even when its text matches an earlier record.
 
-A first attempt rejected by validation offers **Resolve rejected request**. Resolution releases that request's local slot; correct and review the form before starting a new save. A request whose receipt was lost remains uncertain and must be recovered or reviewed against the timeline. Changing accounts will not replay another account's pending request. Older unscoped requests remain preserved for manual review in their original account.
+A first attempt rejected by validation permits editing before starting a new save; an uncertain save remains locked until confirmed or resolved against the timeline. Changing accounts will not replay another account's pending request. Older unscoped requests remain preserved for manual review in their original account.
 
-Use a supported secure browser with persistent storage and Web Locks. If safe storage is unavailable, saves are blocked before dispatch. Retain a full workspace backup: moving only field records between devices does not move retry receipts. Browser-local data is readable to someone with access to the browser profile.
+Use a supported secure browser with persistent storage and Web Locks. If safe storage is unavailable, saves are blocked before dispatch. Retain a full `.zip` workspace backup from **Privacy**: moving only field records between devices does not move browser-local retry receipts. Browser-local data is readable to someone with access to the browser profile.
 
 ### Seed establishment calculations
 

@@ -115,17 +115,24 @@ sources remain excluded from public distribution, runtime retrieval, and trainin
 
 ## Runtime dependencies and model
 
-Runtime dependencies retain the licences recorded in their package
-metadata, including Agno (Apache-2.0), cryptography (Apache-2.0 or BSD-3-Clause),
-React (MIT), and Leaflet (BSD-2-Clause). The installed frontend metadata also
-includes `caniuse-lite` data under CC BY 4.0. Distribution should retain the
-licence files supplied by packaged dependencies. Dependencies are not relicensed
-under PolyForm. Compiled app redistribution requires its own dependency review.
+Runtime dependencies retain the licences recorded in their package metadata,
+including **`llama.cpp` (`llama-server`)** (MIT License,
+<https://github.com/ggml-org/llama.cpp>), Agno (Apache-2.0), cryptography
+(Apache-2.0 or BSD-3-Clause), React (MIT), and Leaflet (BSD-2-Clause). The
+installed frontend metadata also includes `caniuse-lite` data under CC BY 4.0.
+Distribution should retain the licence files supplied by packaged dependencies
+and prebuilt binaries. Dependencies are not relicensed under PolyForm. Compiled
+app redistribution requires its own dependency review.
 
-Model weights are not redistributed in this repository or portable archive.
-The user downloads the pinned `mlx-community/gemma-4-e2b-it-4bit` revision
-separately and remains responsible for its model licence and acceptable-use
-terms.
+Model weights and prebuilt `llama-server` binaries are not redistributed in
+this repository or portable archive. The user downloads the pinned
+`ggml-org/llama.cpp` release binary and verified GGUF weights (such as Gemma 4
+E2B / E4B QAT GGUF, optional `--mmproj` vision projectors, or user drop-in
+`.gguf` files) separately into the platform app-data directory—or connects to an
+external OpenAI-compatible server via `AGRONOMY_LLM_BASE_URL`—and remains
+responsible for each model's licence and acceptable-use terms. Historical
+pre-migration MLX benchmark records retain their original
+`mlx-community/gemma-4-*` model references.
 
 ## Project software licence
 

@@ -4,11 +4,11 @@ Offline mode is an explicit operating condition, not an assumption that every on
 
 ## Available without internet
 
-- downloaded MLX model weights;
-- policy-admitted RAG and knowledge-graph artifacts;
+- downloaded GGUF model weights (and optional `--mmproj` vision projector) served by the backend-managed local `llama-server` sidecar (or an already-running local OpenAI-compatible server via `AGRONOMY_LLM_BASE_URL`);
+- policy-admitted BM25F corpus (`1,306` startup chunks across 59 admitted sources) and governed knowledge graphs (SoilWise + Canadian seed);
 - deterministic routing, evidence packaging and calculation;
-- field/session history and answer traces;
-- a separately installed and verified external geospatial pack when the operator selects one;
+- local SQLite field/session history, answer traces, and `.zip` workspace backup/restore;
+- app-managed offline Spatial Data Packs (`prairie-dss-v1`, `field-location-v1`, `canada-context-boundaries-v1`) installed from the UI or CLI;
 - governed static snapshots whose provider, date and resolution remain visible.
 
 ## Blocked or limited offline
@@ -21,11 +21,11 @@ Offline mode is an explicit operating condition, not an assumption that every on
 
 An unavailable external adapter returns `blocked_offline` before a network request. The answer must state the missing live evidence and avoid manufacturing a current value.
 
-## Prairie spatial pack
+## Spatial Data Packs
 
-The clone contains the source/profile contract and installer, not large generated SQLite/RTree databases. The first supported local profile, `prairie-dss-v1`, contains only AAFC Detailed Soil Survey layers for Alberta, Saskatchewan, and Manitoba. It deliberately does not require erosion, national grids, or other incomplete layers.
+The clone contains the source/profile contracts and installer, not large generated SQLite/RTree databases. Supported app-managed profiles include `prairie-dss-v1` (AAFC Detailed Soil Survey layers for Alberta, Saskatchewan, and Manitoba), `field-location-v1` (one-click offline administrative location confirmation for Canadian provinces/municipalities, Alberta municipal districts, and U.S. states/counties), and `canada-context-boundaries-v1`.
 
-Use the explicit [compact offline data setup](operations/offline-data-setup.md) procedure to download pinned source bytes once into a user-managed state directory, derive the flat pack, and export `AGRONOMY_AGENT_SPATIAL_PACK_ROOT`. No application startup, readiness check, or RAG validation initiates that download. The installer validates hashes, lineage, SQLite/RTree integrity, and fixed application-path intersections before it promotes the pack.
+Install, verify, and remove packs directly from **Data management → Map data packs** in the workspace UI into the platform app-data directory (`~/Library/Application Support/Open Agronomy/spatial-packs/` on macOS, `%LOCALAPPDATA%\Open Agronomy\spatial-packs\` on Windows, or `~/.local/share/open-agronomy/spatial-packs/` on Linux), or follow the CLI procedure in [compact offline data setup](operations/offline-data-setup.md). No application startup, readiness check, or RAG validation initiates a download automatically. The installer validates hashes, lineage, SQLite/RTree integrity, and fixed application-path intersections before promoting a pack.
 
 Passing those gates validates packaging and application-path operation. It does not prove that a mapped component occurs at a point or convert historical survey attributes into current field truth.
 
