@@ -359,6 +359,7 @@
     "tests/test_field_map_analysis.py",
     "tests/test_knowledge_graph_contracts.py",
     "tests/test_knowledge_update_governance.py",
+    "tests/test_local_index_bm25f.py",
     "tests/test_manitoba_disease_semantic_companion.py",
     "tests/test_manitoba_insect_semantic_companion.py",
     "tests/test_manitoba_rotation_semantic_companion.py",

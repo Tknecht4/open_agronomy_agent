@@ -1057,7 +1057,11 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
     title_pests = set(_pest_entities(title))
     if title_pests and title_pests.isdisjoint(signals.pest_entities):
         return "pest_entity_mismatch"
-    if not title_topics and source_type != "boundary":
+    has_agronomic_focus = bool(signals.topics or signals.crops or signals.pest_entities)
+    if (
+        not title_topics
+        or (not has_agronomic_focus and not signals.regional_terms and not signals.jurisdictions)
+    ) and source_type != "boundary":
         title_terms = set(_graph_meaningful_terms(title.replace("_", " ")))
         # A publication title is metadata, not an exhaustive description of
         # every passage. Require corroborating content overlap before relaxing
@@ -1072,13 +1076,18 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
         literal_acronyms = {term.lower() for term in re.findall(r"\b[A-Z]{2,8}s?\b", signals.query_text)}
         acronym_match = bool(content_overlap & literal_acronyms)
         unit_match = bool(
-            set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(signals.query_text))
-            & set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(doc_text_raw))
+            has_agronomic_focus
+            and (
+                set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(signals.query_text))
+                & set(m.lower() for m in _GRAPH_SHORT_TERM_RE.findall(doc_text_raw))
+            )
         )
+        pure_unit_terms = frozenset({"lb/ac", "kg/ha", "ds/m", "ppm"})
         content_overlap = {
             term
             for term in content_overlap
             if (len(term) >= 5 or term in _SHORT_AGRO_TERMS)
+            and (has_agronomic_focus or term not in pure_unit_terms)
             and term not in {
                 "about", "their", "there", "these", "those", "which", "would", "could", "should",
                 "first", "second", "number", "values", "value", "reports", "report",
@@ -1162,7 +1171,7 @@ def _topic_families(text: str) -> tuple[str, ...]:
     patterns: tuple[tuple[str, str], ...] = (
         ("seed_treatment", r"\b(seed[- ]treatment|treated[- ]seed|seed-applied)\b|\b(?:insecticide|fungicide)[- ]treated\s+seed\b"),
         ("cover_crop", r"\bcover[- ]crops?\b"),
-        ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sul(?:f|ph)ur|boron|zinc|lime|aglime|calcium|urea|nodulat\w*|inocul\w*|top[- ]?dress\w*|side[- ]?dress\w*|ppm|lb/ac|kg/ha|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|fertiliser|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
+        ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sul(?:f|ph)ur|boron|zinc|lime|aglime|calcium|urea|nodulat\w*|inocul\w*|top[- ]?dress\w*|side[- ]?dress\w*|ppm|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|fertiliser|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
         ("soil_water", r"\b(drainage|compaction|irrigat(?:e|ed|ing|ion)|infiltration|salin(?:e|ity)|sodic(?:ity)?|solonetzic|saline seep|salt crust|alkali|gypsum|water table|erosion|runoff|leaching|soil water|soil moisture|rainfall|heavy rain|wet soil|seed[- ]zone|seedbed|trafficability|sidewall smearing|water[- ]quality|riparian|buffer)\b"),
         ("disease", r"\b(disease|pathogen|fungicide|leaf spot|root rot|mold|mould|fungus|rust|blight|clubroot|blackleg|sclerotinia|fusarium|ascochyta|anthracnose|chlorosis|galls?|cankers?|lesions?|spores?|mildew|scab|smut|ergot|wilt|nematodes?|nematicide|plant diagnosis|photo diagnosis|diagnostic sample)\b"),
         ("insect", r"\b(aphids?|insects?|pests?|caterpillars?|moths?|flea beetles?|beetles?|midge|armyworms?|grasshoppers?|cutworms?|wireworms?|trap captures?|fruit injury|defoliat\w*|leaf[- ]feed\w*|rootworms?|silk clipping|insecticide|beneficial|natural enemies|economic threshold|ipm|pest management|integrated pest)\b"),

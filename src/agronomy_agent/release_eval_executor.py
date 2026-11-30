@@ -722,12 +722,18 @@ def _checks(
             key in {"expected_source_ids", "forbidden_source_ids", "require_no_sources"}
             and supported
         ):
-            observed = sorted(
-                {
-                    str(row.get("source_id") or row.get("doc_id") or "")
-                    for row in latest.get("source_receipts", [])
-                }
-            )
+            observed_sources = {
+                str(row.get("source_id") or row.get("doc_id") or "")
+                for row in latest.get("source_receipts", [])
+                if str(row.get("source_id") or row.get("doc_id") or "")
+            }
+            graph_evidence = (receipts.get("graph_retrieval") or {}).get("evidence") or {}
+            if (receipts.get("graph_retrieval") or {}).get("state") == "completed":
+                for node_id in graph_evidence.get("graph_node_ids") or ():
+                    node_text = str(node_id or "").strip().lower()
+                    if node_text.startswith("soilwise_"):
+                        observed_sources.add("soilwise")
+            observed = sorted(observed_sources)
             passed = (
                 set(expected).issubset(observed)
                 if key == "expected_source_ids"

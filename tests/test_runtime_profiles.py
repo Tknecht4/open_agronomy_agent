@@ -97,8 +97,8 @@ def test_active_runtime_loads_source_exact_corpus_and_both_governed_graphs() -> 
 
     assert len(resources.retriever.docs) == 1227
     assert source_counts["W2948372212"] == source_counts["W3184228112"] == 1
-    assert len(resources.graph.nodes) == 1794
-    assert len(resources.graph.edges) == 1458
+    assert len(resources.graph.nodes) == 1882
+    assert len(resources.graph.edges) == 4101
     assert source_counts["ab_nutrient_management_planning_guide_2008"] > 0
     assert source_counts["mb_soil_fertility_guide"] > 0
     assert source_counts["mb_flea_beetles_canola_mustard"] > 0

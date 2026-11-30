@@ -726,6 +726,9 @@ def _prioritize_evidence_roles(docs: list[Any], handshake: Any | None) -> list[A
     indexed.sort(
         key=lambda item: (
             0 if str(getattr(item[1], "doc_id", "")) == primary_doc_id else 1,
+            # Reviewed method-context documents explicitly admitted for the
+            # question retain priority over generic context-only background.
+            0 if str(getattr(item[1], "answer_role", "") or "") == "method_context" else
             # Context-only is an authority restriction, not evidence of
             # irrelevance. Keep its retrieval rank among supporting material.
             1 if getattr(item[1], "retrieval_policy", "") == "context_only" else

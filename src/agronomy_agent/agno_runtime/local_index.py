@@ -1291,7 +1291,7 @@ class LexicalRetriever:
                 # An explicitly named official guide should outrank a project
                 # synthesis with incidental lexical overlap. This changes
                 # ranking only; later corpus policy still decides authority.
-                score *= 1.25
+                score *= 1.70
             normalized = score * score_normalizer
             if normalized >= min_score:
                 scored.append((normalized, idx))

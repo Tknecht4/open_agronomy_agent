@@ -1345,15 +1345,19 @@ def _normalize_retrieval_policies(policies: Any) -> tuple[str, ...]:
     return tuple(normalized)
 
 
-def _knowledge_search_supports_graph(search_fn: Any) -> bool:
+def _knowledge_search_supports_param(search_fn: Any, param_name: str) -> bool:
     try:
         sig = inspect.signature(search_fn)
     except (TypeError, ValueError):
         return False
-    return "graph" in sig.parameters or any(
+    return param_name in sig.parameters or any(
         param.kind == inspect.Parameter.VAR_KEYWORD
         for param in sig.parameters.values()
     )
+
+
+def _knowledge_search_supports_graph(search_fn: Any) -> bool:
+    return _knowledge_search_supports_param(search_fn, "graph")
 
 
 def _search_agno(
@@ -1367,6 +1371,7 @@ def _search_agno(
     region: str | None = None,
     crop: str | None = None,
     graph_retrieval_enabled: bool = True,
+    field_terms: tuple[str, ...] = (),
 ) -> tuple[Any, str, dict[str, Any]]:
     knowledge = _load_agno_knowledge(resources)
     filters = route_to_knowledge_filters(route, region=region, crop=crop)
@@ -1379,6 +1384,8 @@ def _search_agno(
     top_k = int(agno_retrieval_cfg.get("top_k", retrieval_cfg.get("top_k", 5)))
     active_graph = resources.graph if graph_retrieval_enabled else None
     pass_graph = active_graph is not None and _knowledge_search_supports_graph(knowledge.search)
+    normalized_field_terms = tuple(str(term).strip() for term in field_terms if str(term).strip())
+    pass_field_terms = bool(pass_graph and normalized_field_terms and _knowledge_search_supports_param(knowledge.search, "field_terms"))
     normalized_question = question.strip().lower()
     agno_key = (
         "agno_search",
@@ -1388,12 +1395,16 @@ def _search_agno(
         normalized_question,
         knowledge_filter_cache_key(filters),
         bool(pass_graph),
+        normalized_field_terms if pass_field_terms else (),
     )
 
     def _run_search() -> Any:
+        search_kwargs: dict[str, Any] = {"filters": filters, "top_k": top_k}
         if pass_graph:
-            return knowledge.search(question, filters=filters, top_k=top_k, graph=active_graph)
-        return knowledge.search(question, filters=filters, top_k=top_k)
+            search_kwargs["graph"] = active_graph
+        if pass_field_terms:
+            search_kwargs["field_terms"] = normalized_field_terms
+        return knowledge.search(question, **search_kwargs)
 
     agno_span = (
         profiler.span(
@@ -1824,6 +1835,7 @@ def build_context(
             region=query_signals.primary_region,
             crop=query_signals.primary_crop,
             graph_retrieval_enabled=graph_retrieval_enabled,
+            field_terms=field_graph_terms,
         )
     else:
         if profiler:

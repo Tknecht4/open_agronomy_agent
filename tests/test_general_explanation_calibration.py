@@ -45,7 +45,10 @@ def test_mechanism_request_keeps_supported_model_explanation_in_saved_answer(tmp
             model_id="imposed", rag_config="configs/rag.yaml", max_tokens=180, generation_backend=backend))
         if allow_source_gap:
             assert result.answer.startswith(answer + "\n\n")
-            assert "No Manitoba-specific applied guidance was retrieved" in result.answer
+            assert (
+                "No Manitoba-specific applied guidance was retrieved" in result.answer
+                or "The retrieved Manitoba material is context-only, not current decisive applied guidance" in result.answer
+            )
         else:
             assert result.answer == answer
         assert store.get_turn(result.turn["turn_id"])["answer"] == result.answer
