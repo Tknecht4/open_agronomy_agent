@@ -55,6 +55,13 @@ export const readSseStream = async (
   }
 }
 
+const positiveFiniteNumber = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  }
+  return undefined
+}
+
 export const streamProgressFromPayload = (
   payload: Record<string, unknown>,
   kind: StreamProgressStep['kind'],
@@ -68,6 +75,8 @@ export const streamProgressFromPayload = (
   status: typeof payload.stage_status === 'string' ? payload.stage_status : undefined,
   category: typeof payload.category === 'string' ? payload.category : undefined,
   durationMs: typeof payload.duration_ms === 'number' ? payload.duration_ms : undefined,
+  tokensGenerated: positiveFiniteNumber(payload.tokens_generated, payload.token_count, payload.tokens),
+  tokensPerSecond: positiveFiniteNumber(payload.tokens_per_second, payload.tok_per_sec, payload.tps),
 })
 
 export const formatElapsed = (elapsedMs: number): string => {

@@ -234,22 +234,36 @@ export function QuestionsWorkspace({
   const [archivingSessionId, setArchivingSessionId] = useState('')
   const [sessionActionBusy, setSessionActionBusy] = useState(false)
 
+  const nasaCoverage = powerCoverage(nasaPower.payload)
+  const requestedWeatherRange = formatUtcDateRange(nasaPower.payload?.start, nasaPower.payload?.end)
+  const fieldAcres = resolveFieldAcres(boundaryAreaM2, fieldGeometry)
+  const isGeneralOverview = fieldGeometry.kind === 'none' && !activeFieldContextId && !scenarioId
+  const hasSelectedField = Boolean(activeFieldContextId || scenarioId || fieldName.trim())
+  const mapAreaSummary = fieldAcres !== null
+    ? `${fieldAcres.toLocaleString(undefined, { maximumFractionDigits: 1 })} ac`
+    : field.acres.trim()
+      ? `${field.acres.trim()} ac`
+      : ''
+  const mapSubtitle = hasSelectedField
+    ? [field.region.trim(), field.jurisdiction.trim(), field.crop.trim(), mapAreaSummary].filter(Boolean).join(' · ')
+    : 'Select a field to focus the map.'
+  const mapVisible = workspaceView === 'map' || (workspaceView === 'split' && wideWorkspace)
+  const [mapMounted, setMapMounted] = useState(mapVisible)
+
+  useEffect(() => {
+    if (mapVisible) setMapMounted(true)
+  }, [mapVisible])
+
   useEffect(() => {
     setRenamingSessionId('')
     setArchivingSessionId('')
   }, [sessionId])
 
   useEffect(() => {
-    if (fieldGeometry.kind === 'none') return
+    if (!mapVisible || fieldGeometry.kind === 'none') return
     const frame = window.requestAnimationFrame(() => setMapFocusRequest((current) => current + 1))
     return () => window.cancelAnimationFrame(frame)
-  }, [workspaceView, wideWorkspace, fieldGeometry.kind])
-
-  const nasaCoverage = powerCoverage(nasaPower.payload)
-  const requestedWeatherRange = formatUtcDateRange(nasaPower.payload?.start, nasaPower.payload?.end)
-  const fieldAcres = resolveFieldAcres(boundaryAreaM2, fieldGeometry)
-  const isGeneralOverview = fieldGeometry.kind === 'none' && !activeFieldContextId && !scenarioId
-  const mapVisible = workspaceView === 'map' || (workspaceView === 'split' && wideWorkspace)
+  }, [mapVisible, workspaceView, wideWorkspace, fieldGeometry.kind])
   const visibleSessions = [...generalConversations, ...fieldConversations]
   const activeSavedSession = sessionId ? visibleSessions.find((item) => item.session_id === sessionId) : undefined
   const runtimeHealthy = answerCapability.canGenerateAnswer && selectedModelReady && !showModelReadinessNotice && runtimeAccess !== 'unavailable'
@@ -326,12 +340,18 @@ export function QuestionsWorkspace({
       </div>
 
       <div className={`map-workspace analyze-workspace view-${workspaceView}`}>
-        {mapVisible ? (
-          <section id="map-panel" className="map-stage" aria-label="Map">
+        {mapMounted ? (
+          <section
+            id="map-panel"
+            className="map-stage"
+            aria-label="Map"
+            hidden={!mapVisible}
+            aria-hidden={!mapVisible || undefined}
+          >
             <div className="map-toolbar">
               <div>
                 <strong>{fieldName || 'Field map'}</strong>
-                <span>{[field.region, field.jurisdiction].filter(Boolean).join(' · ') || 'Select a field to focus the map.'}</span>
+                {mapSubtitle ? <span>{mapSubtitle}</span> : null}
               </div>
               <div className="map-actions" aria-label="Map tools">
                 {committedWeatherPoint && networkMode === 'online' ? (
@@ -732,7 +752,7 @@ export function QuestionsWorkspace({
                 </article>
                 <article className="chat-message assistant-message working-message">
                   <span>Open Agronomy Agent</span>
-                  <p aria-label="Answer execution and origin">Preparing answer…</p>
+                  <p className={streamProgress.length ? 'sr-only' : undefined} aria-label="Answer execution and origin">Preparing answer…</p>
                   <StreamProgressPanel steps={streamProgress} draft={streamDraft} />
                   {streamDraft ? <FormattedAnswer text={streamDraft} /> : null}
                 </article>

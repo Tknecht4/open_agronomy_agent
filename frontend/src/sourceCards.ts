@@ -229,47 +229,88 @@ export const buildTraceToolGroups = (
   ]
 }
 
-const mapTraceGroup = (mapCards: StructuredEvidenceCard[]): TraceToolGroup => ({
-  id: 'map_context',
-  label: 'Map evidence',
-  count: mapCards.length,
-  summary: mapCards.length ? `${mapCards.length} visible map card${mapCards.length === 1 ? '' : 's'}` : 'not checked',
-  statusTone: mapCards.length ? 'ok' : 'attention',
-  items: mapCards.slice(0, 4).map((card) => ({
+export const summarizeEvidenceChecks = (
+  groups: TraceToolGroup[],
+  sourceCheckSummary: SourceCheckSummary,
+  isDeterministicCalc: boolean,
+): string => {
+  const mapCount = sourceCheckSummary.mapEvidenceCount
+  const publicCount = sourceCheckSummary.publicCheckCount
+  const guardCount = groups.find((group) => group.id === 'guard_checks')?.count || 0
+  const otherCount = groups.find((group) => group.id === 'other_tools')?.count || 0
+
+  if (isDeterministicCalc && mapCount === 0 && publicCount === 0) {
+    return 'Local calculation'
+  }
+
+  if (publicCount > 0 || mapCount > 0) {
+    const parts: string[] = []
+    if (mapCount > 0 && publicCount > 0) {
+      parts.push(`${mapCount} map match${mapCount === 1 ? '' : 'es'}`)
+      parts.push(sourceCheckSummary.label)
+    } else {
+      parts.push(sourceCheckSummary.label)
+    }
+    if (guardCount > 0) {
+      parts.push(`${guardCount} guard ${guardCount === 1 ? 'check' : 'checks'}`)
+    }
+    return parts.join(' · ')
+  }
+
+  if (guardCount > 0 && otherCount === 0) {
+    return `${guardCount} guard ${guardCount === 1 ? 'check' : 'checks'} · No external checks needed`
+  }
+  if (guardCount > 0 && otherCount > 0) {
+    const localCount = guardCount + otherCount
+    return `${localCount} local checks · No external checks needed`
+  }
+  if (otherCount > 0) {
+    return `${otherCount} local ${otherCount === 1 ? 'check' : 'checks'} · No external checks needed`
+  }
+  return 'No external checks needed'
+}
+
+const mapTraceGroup = (mapCards: StructuredEvidenceCard[]): TraceToolGroup => {
+  const items: TraceToolGroup['items'] = mapCards.map((card) => ({
     name: asString(card.doc_id) || asString(card.title) || 'map_context',
     label: asString(card.title) || 'Official regional polygon',
     detail: structuredEvidenceLimitation(card),
     statusTone: structuredEvidenceStatusTone(asString(card.adapter_status) || 'available'),
-  })),
-})
+  }))
+  return {
+    id: 'map_context',
+    label: 'Map evidence',
+    count: items.length,
+    summary: items.length ? `${items.length} visible map card${items.length === 1 ? '' : 's'}` : 'not checked',
+    statusTone: items.length ? 'ok' : 'attention',
+    items,
+  }
+}
 
 const publicSourceTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => {
   const cards = tools.map(buildPublicToolCard)
   const unavailable = cards.filter((card) => card.statusTone === 'unavailable').length
   const attention = cards.filter((card) => card.statusTone === 'attention').length
   const statusTone: TraceToolGroup['statusTone'] = unavailable ? 'unavailable' : attention || !cards.length ? 'attention' : 'ok'
+  const items: TraceToolGroup['items'] = cards.map((card) => ({
+    name: card.name,
+    label: card.title,
+    detail: card.limitation,
+    statusTone: card.statusTone,
+  }))
   return {
     id: 'live_public_sources',
     label: 'Public source checks',
-    count: cards.length,
-    summary: cards.length ? summarizePublicToolCards(tools) : 'no source checks yet',
+    count: items.length,
+    summary: items.length ? summarizePublicToolCards(tools) : 'no source checks yet',
     statusTone,
-    items: cards.slice(0, 5).map((card) => ({
-      name: card.name,
-      label: card.title,
-      detail: card.limitation,
-      statusTone: card.statusTone,
-    })),
+    items,
   }
 }
 
-const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceToolGroup => ({
-  id: 'guard_checks',
-  label: 'Guard checks',
-  count: guardNames.length,
-  summary: guardNames.length ? `${guardNames.length} applied` : 'none triggered',
-  statusTone: guardNames.length ? 'ok' : 'attention',
-  items: guardNames.slice(0, 6).map((name) => {
+const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceToolGroup => {
+  const uniqueNames = Array.from(new Set(guardNames.map((name) => name.trim()).filter(Boolean)))
+  const items: TraceToolGroup['items'] = uniqueNames.map((name) => {
     const tool = tools.find((candidate) => toolName(candidate) === name)
     const payload = asRecord(tool?.payload)
     return {
@@ -282,22 +323,33 @@ const guardTraceGroup = (guardNames: string[], tools: ToolInvocation[]): TraceTo
         'Decision-support guardrail; asks for missing field evidence and prevents overclaiming.',
       statusTone: 'ok',
     }
-  }),
-})
+  })
+  return {
+    id: 'guard_checks',
+    label: 'Guard checks',
+    count: items.length,
+    summary: items.length ? `${items.length} applied` : 'none triggered',
+    statusTone: items.length ? 'ok' : 'attention',
+    items,
+  }
+}
 
-const otherToolTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => ({
-  id: 'other_tools',
-  label: 'Other tool work',
-  count: tools.length,
-  summary: tools.length ? `${tools.length} other trace item${tools.length === 1 ? '' : 's'}` : 'none',
-  statusTone: tools.length ? 'attention' : 'ok',
-  items: tools.slice(0, 5).map((tool, index) => ({
-    name: tool.schema_version ? `${toolName(tool)}:${tool.schema_version}:${index}` : toolName(tool),
+const otherToolTraceGroup = (tools: ToolInvocation[]): TraceToolGroup => {
+  const items: TraceToolGroup['items'] = tools.map((tool, index) => ({
+    name: tool.schema_version ? `${toolName(tool)}:${tool.schema_version}:${index}` : `${toolName(tool)}:${index}`,
     label: formatToolName(toolName(tool)),
     detail: typedToolDetail(tool) || asString(tool.text) || asString(asRecord(tool.payload).status) || 'Auxiliary trace item.',
     statusTone: 'attention',
-  })),
-})
+  }))
+  return {
+    id: 'other_tools',
+    label: 'Other tool work',
+    count: items.length,
+    summary: items.length ? `${items.length} other trace item${items.length === 1 ? '' : 's'}` : 'none',
+    statusTone: items.length ? 'attention' : 'ok',
+    items,
+  }
+}
 
 const toolNoteNames = (turn: Turn | null): string[] => {
   const metadata = asRecord(turn?.trace?.metadata)

@@ -8,7 +8,7 @@ import type { BoundaryImportSnapshot } from './boundaryImport'
 import type { WorkspacePage as Page } from './WorkspaceNavigation'
 import type { ModelProfile } from './ModelSettings'
 import type { PrivateKnowledgeDoc, PrivateKnowledgeInspection } from './PrivateKnowledgePanel'
-import type { RetrievedDoc, SessionRecord, ToolInvocation, Turn } from './types'
+import type { SessionRecord, ToolInvocation, Turn } from './types'
 
 export type DemoMode = 'mock' | 'agronomic_rag' | 'baseline'
 
@@ -171,6 +171,8 @@ export type StreamProgressStep = {
   status?: string
   category?: string
   durationMs?: number
+  tokensGenerated?: number
+  tokensPerSecond?: number
 }
 
 export type PublicAdapterSmokeCheck = {
@@ -601,8 +603,6 @@ export const deviceRegionalPriors = (priors: GeoPriors): GeoPriors => {
     uncertainty: hasMappedContext ? priors.uncertainty : 'unknown',
   }
 }
-
-export const topDocs = (turn: Turn | null): RetrievedDoc[] => (turn?.trace?.retrieved_docs || []).slice(0, 4)
 
 export const decisionLabel = (questionType: string | undefined): string => {
   if (!questionType) return 'Pending'

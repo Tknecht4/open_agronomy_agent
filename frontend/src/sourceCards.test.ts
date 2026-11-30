@@ -5,6 +5,7 @@ import {
   buildStructuredEvidenceCard,
   buildTraceToolGroups,
   mapContextEvidenceCards,
+  summarizeEvidenceChecks,
   summarizePublicToolCards,
   summarizeStructuredEvidenceCards,
 } from './sourceCards'
@@ -514,5 +515,47 @@ describe('source card normalization', () => {
     expect(other.items[2].detail).toContain('Arithmetic from supplied inputs only')
     expect(other.items[1].name).not.toBe(other.items[2].name)
     expect(turn.trace.tool_invocations).toEqual(original)
+  })
+
+  it('keeps guard check counts strictly aligned with deduplicated rendered items and avoids contradictory Evidence checks labels', () => {
+    const turn = {
+      turn_id: 'turn_guards',
+      user_message: 'What should I verify before side-dressing?',
+      answer: 'Confirm soil tests, crop stage, and weather first.',
+      answer_status: 'ok',
+      trace: {
+        tool_invocations: [
+          { name: 'fertility_guard', payload: { boundary: 'Confirm soil-test values before selecting a rate.' } },
+          { name: 'label_guard', payload: { boundary: 'Verify exact product label instructions.' } },
+          { name: 'weather_guard', payload: { boundary: 'Check wind and rain timing before application.' } },
+          { name: 'field_data_guard', payload: { boundary: 'Compare normal and affected field zones.' } },
+        ],
+        metadata: {
+          tool_notes: ['fertility_guard', 'weather_guard'],
+        },
+      },
+    } satisfies Turn
+
+    const groups = buildTraceToolGroups(turn, [])
+    const guards = groups.find((group) => group.id === 'guard_checks')!
+    expect(guards.count).toBe(4)
+    expect(guards.summary).toBe('4 applied')
+    expect(guards.items).toHaveLength(4)
+
+    const emptySourceSummary = buildSourceCheckSummary([], [])
+    expect(summarizeEvidenceChecks(groups, emptySourceSummary, false)).toBe(
+      '4 guard checks · No external checks needed',
+    )
+    expect(summarizeEvidenceChecks(groups, emptySourceSummary, true)).toBe('Local calculation')
+
+    const liveTools: ToolInvocation[] = [
+      { name: 'nasa_power_daily', payload: { kind: 'public_adapter', status: 'available', summary: {} } },
+    ]
+    const liveSummary = buildSourceCheckSummary(liveTools, [
+      { doc_id: 'map:1', source_type: 'map_context', title: 'Soil unit' },
+    ])
+    expect(summarizeEvidenceChecks(groups, liveSummary, false)).toBe(
+      '1 map match · 1 available · 4 guard checks',
+    )
   })
 })

@@ -213,7 +213,7 @@ export function useTurnSubmission({
     imagery_job_id: selectedImagery?.jobId,
     model_id: mode === 'mock' || modelId === 'mock' ? undefined : modelId,
     rag_config: mode === 'baseline' ? undefined : ragConfig,
-    max_tokens: selectedModelProfile?.max_tokens || 240,
+    max_tokens: selectedModelProfile?.max_tokens || 640,
     session_context: {
       crop: field.crop,
       region: field.region,

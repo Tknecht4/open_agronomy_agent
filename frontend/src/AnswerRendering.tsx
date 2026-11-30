@@ -101,32 +101,76 @@ export function AnswerContextDisclosure({
   )
 }
 
+const GENERIC_HEARTBEAT_DETAIL =
+  'The backend is still running the current stage; no field data has left this local server.'
+
+const deduplicateProgressSteps = (steps: StreamProgressStep[]): StreamProgressStep[] => {
+  const ordered: StreamProgressStep[] = []
+  const indexByKey = new Map<string, number>()
+  for (const step of steps) {
+    if (step.kind !== 'step') continue
+    const key = step.stageId || step.label
+    const existingIndex = indexByKey.get(key)
+    if (existingIndex === undefined) {
+      indexByKey.set(key, ordered.length)
+      ordered.push(step)
+    } else {
+      ordered[existingIndex] = step
+    }
+  }
+  return ordered.slice(-6)
+}
+
+const formatGenerationRate = (step: StreamProgressStep | undefined): string => {
+  if (!step) return ''
+  const parts: string[] = []
+  if (typeof step.tokensGenerated === 'number' && Number.isFinite(step.tokensGenerated) && step.tokensGenerated > 0) {
+    parts.push(`${Math.round(step.tokensGenerated)} tok`)
+  }
+  if (typeof step.tokensPerSecond === 'number' && Number.isFinite(step.tokensPerSecond) && step.tokensPerSecond > 0) {
+    parts.push(`${step.tokensPerSecond.toFixed(1)} tok/s`)
+  }
+  return parts.join(' · ')
+}
+
 export function StreamProgressPanel({ steps, draft }: { steps: StreamProgressStep[]; draft: string }) {
   const latest = steps[steps.length - 1]
-  const visibleSteps = steps.filter((step) => step.kind === 'step').slice(-5)
   if (!latest) return null
+  const visibleSteps = deduplicateProgressSteps(steps)
+  const latestStep = visibleSteps[visibleSteps.length - 1]
+  const activeLabel = latest.kind === 'heartbeat' && latest.label === 'Working locally' && latestStep
+    ? latestStep.label
+    : latest.label
+  const rawDetail = latest.detail.trim()
+  const activeDetail = latest.kind === 'heartbeat' && (!rawDetail || rawDetail === GENERIC_HEARTBEAT_DETAIL)
+    ? (latestStep?.detail.trim() || '')
+    : rawDetail
+  const rateLabel = formatGenerationRate(latest) || formatGenerationRate(latestStep)
+  const elapsedLabel = formatElapsed(latest.elapsedMs)
+  const metaParts = [rateLabel, elapsedLabel].filter(Boolean)
   return (
     <div className="stream-progress" aria-live="polite">
       <div className="stream-progress-header">
-        <strong>{latest.label}</strong>
-        <span>{formatElapsed(latest.elapsedMs)}</span>
+        <strong>{activeLabel}</strong>
+        <span className="stream-progress-meta">{metaParts.join(' · ')}</span>
       </div>
       <div className="stream-progress-bar" aria-label="Agent progress">
         <div style={{ width: `${latest.progress}%` }} />
       </div>
-      <details className="progress-details">
-        <summary>Execution details</summary>
-        <p>{latest.detail}</p>
-        <ol>
-          {visibleSteps.map((step) => (
-            <li key={`${step.stageId || step.label}-${step.elapsedMs}`} className={`stream-step status-${step.status || 'ok'}`}>
-              <span>{step.label}</span>
-              {step.category ? <small>{step.category}</small> : null}
-            </li>
-          ))}
-        </ol>
-      </details>
-      {!draft ? <small>The answer appears after the agent finishes its checks.</small> : null}
+      {activeDetail && !draft ? <p className="stream-progress-detail">{activeDetail}</p> : null}
+      {visibleSteps.length > 1 ? (
+        <details className="progress-details">
+          <summary>Stages ({visibleSteps.length})</summary>
+          <ol>
+            {visibleSteps.map((step) => (
+              <li key={step.stageId || `${step.label}-${step.elapsedMs}`} className={`stream-step status-${step.status || 'ok'}`}>
+                <span>{step.label}</span>
+                {step.category ? <small>{step.category}</small> : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
     </div>
   )
 }

@@ -800,18 +800,24 @@ const requestMapWeather = () => {
 }
 
 describe('Open Agronomy map upload workflow', () => {
-  it('opens conversation and the real map together on a fresh desktop session', async () => {
+  it('opens conversation and the real map together on a fresh desktop session without remounting the map on view toggles', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
     installFetchMock()
     render(<OpenAgronomyApp />)
     await screen.findByText('Connected')
     expect(screen.getByRole('button', { name: 'Together' })).toHaveAttribute('aria-pressed', 'true')
-    expect(await screen.findByTestId('mock-leaflet-map')).toHaveAttribute('data-geometry-kind', 'none')
+    const initialMap = await screen.findByTestId('mock-leaflet-map')
+    expect(initialMap).toHaveAttribute('data-geometry-kind', 'none')
     expect(screen.getByLabelText('Your question')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Conversation' }))
-    expect(screen.queryByTestId('mock-leaflet-map')).not.toBeInTheDocument()
+    expect(screen.getByTestId('mock-leaflet-map')).toBe(initialMap)
+    expect(screen.getByTestId('mock-leaflet-map')).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }))
+    expect(screen.getByTestId('mock-leaflet-map')).toBe(initialMap)
+    expect(screen.getByTestId('mock-leaflet-map')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Together' }))
-    expect(await screen.findByTestId('mock-leaflet-map')).toBeVisible()
+    expect(screen.getByTestId('mock-leaflet-map')).toBe(initialMap)
+    expect(screen.getByTestId('mock-leaflet-map')).toBeVisible()
   })
 
   it('starts with conversation and lets users inspect runtime or map without losing a drafted question', async () => {
@@ -1199,7 +1205,10 @@ describe('Open Agronomy map upload workflow', () => {
     expect(retrievedEvidenceDisclosure).not.toHaveAttribute('open')
     fireEvent.click(retrievedEvidenceDisclosure!.querySelector('summary')!)
     expect(retrievedEvidenceDisclosure).toHaveAttribute('open')
-    expect(screen.getByText('Showing 4 of 6 documents.')).toBeInTheDocument()
+    expect(screen.queryByText('Showing 4 of 6 documents.')).not.toBeInTheDocument()
+    for (let index = 1; index <= 6; index += 1) {
+      expect(within(retrievedEvidenceDisclosure!).getByText(`Agronomy source ${index}`)).toBeInTheDocument()
+    }
     expect(screen.queryByText('fertility_diagnostic')).not.toBeInTheDocument()
   })
 
@@ -2822,5 +2831,148 @@ describe('Round 3 Questions declutter, rename/archive, acreage parity, and calcu
     expect(dialog.queryByText(/not checked/i)).not.toBeInTheDocument()
     expect(dialog.queryByText('0 retrieved')).not.toBeInTheDocument()
     expect(dialog.queryByText('0 linked')).not.toBeInTheDocument()
+  })
+})
+
+describe('Round 4 Questions UX fixes (map subtitle, 6-doc display, guard parity, max_tokens fallback)', () => {
+  it('replaces the placeholder map subtitle when a field without region or jurisdiction is selected', async () => {
+    const boundaryField = {
+      id: 'test-field-1',
+      field_context_id: 'test-field-1',
+      name: 'test field',
+      crop: '',
+      region: '',
+      jurisdiction: '',
+      concern: '',
+      notes: '',
+      acres: '',
+      boundary_area_m2: 627667.43,
+      geometry: {
+        kind: 'polygon' as const,
+        points: [
+          { lat: 53.296, lon: -113.608 },
+          { lat: 53.296, lon: -113.592 },
+          { lat: 53.304, lon: -113.592 },
+          { lat: 53.304, lon: -113.608 },
+        ],
+        acres: 155.1,
+      },
+      createdAt: '2026-11-29',
+      storageMode: 'account_workspace',
+    }
+    const pointOnlyField = {
+      id: 'test-point-field',
+      field_context_id: 'test-point-field',
+      name: 'point only field',
+      crop: '',
+      region: '',
+      jurisdiction: '',
+      concern: '',
+      notes: '',
+      acres: '',
+      geometry: { kind: 'point' as const, point: { lat: 53.3, lon: -113.6 } },
+      createdAt: '2026-11-29',
+      storageMode: 'account_workspace',
+    }
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    window.location.hash = '#analyze'
+    installFetchMock({ ...emptyDemoFields, fields: [boundaryField, pointOnlyField] })
+
+    render(<OpenAgronomyApp />)
+    await screen.findByText('Connected')
+    const mapToolbar = document.querySelector('.map-toolbar') as HTMLElement
+    expect(within(mapToolbar).getByText('Field map')).toBeInTheDocument()
+    expect(within(mapToolbar).getByText('Select a field to focus the map.')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: boundaryField.id } })
+    await waitFor(() => expect(within(mapToolbar).getByText('test field')).toBeInTheDocument())
+    expect(within(mapToolbar).getByText('155.1 ac')).toBeInTheDocument()
+    expect(within(mapToolbar).queryByText('Select a field to focus the map.')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: pointOnlyField.id } })
+    await waitFor(() => expect(within(mapToolbar).getByText('point only field')).toBeInTheDocument())
+    expect(within(mapToolbar).queryByText('Select a field to focus the map.')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active field' }), { target: { value: '' } })
+    await waitFor(() => expect(within(mapToolbar).getByText('Select a field to focus the map.')).toBeInTheDocument())
+  })
+
+  it('renders all 6 retrieved documents and strictly matches guard check count to rendered cards without contradictory Evidence checks labels', async () => {
+    const turn = publicityTurn('model')
+    turn.trace!.retrieved_docs = Array.from({ length: 6 }, (_, index) => ({
+      rank: index + 1,
+      doc_id: `salinity-doc-${index + 1}`,
+      title: `Salinity guidance document ${index + 1}`,
+      snippet: `Excerpt ${index + 1} for salinity diagnostics.`,
+      source_type: 'applied_guidance',
+      score: 1 - index * 0.05,
+    }))
+    turn.trace!.tool_invocations = [
+      { name: 'fertility_guard', payload: { boundary: 'Confirm soil-test values before selecting a rate.' } },
+      { name: 'label_guard', payload: { boundary: 'Verify exact product label instructions.' } },
+      { name: 'weather_guard', payload: { boundary: 'Check wind and rain timing before application.' } },
+      { name: 'field_data_guard', payload: { boundary: 'Compare normal and affected field zones.' } },
+    ]
+    turn.trace!.metadata = {
+      ...turn.trace!.metadata,
+      tool_notes: ['fertility_guard', 'label_guard'],
+    }
+    installPublicitySavedTurn(turn)
+    render(<OpenAgronomyApp />)
+    await screen.findByText(turn.answer)
+
+    fireEvent.click(screen.getByRole('button', { name: /Sources & checks/ }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Sources & checks' }))
+
+    expect(dialog.queryByText(/not checked/i)).not.toBeInTheDocument()
+    expect(dialog.queryByText(/1 active/i)).not.toBeInTheDocument()
+    expect(dialog.getByText('4 guard checks · No external checks needed')).toBeInTheDocument()
+
+    const evidenceDisclosure = dialog.getByText('Evidence checks').closest('details') as HTMLDetailsElement
+    fireEvent.click(evidenceDisclosure.querySelector('summary')!)
+    expect(within(evidenceDisclosure).getByText('Guard checks')).toBeInTheDocument()
+    expect(within(evidenceDisclosure).getByText('4 applied')).toBeInTheDocument()
+    const guardCard = within(evidenceDisclosure).getByText('Guard checks').closest('article') as HTMLElement
+    expect(guardCard.querySelectorAll('li')).toHaveLength(4)
+    expect(within(guardCard).getByText('Fertility decision guard')).toBeInTheDocument()
+    expect(within(guardCard).getByText('Product label boundary guard')).toBeInTheDocument()
+    expect(within(guardCard).getByText('Weather and drift guard')).toBeInTheDocument()
+    expect(within(guardCard).getByText('Field-data quality guard')).toBeInTheDocument()
+
+    const retrievedDisclosure = dialog.getAllByText('Retrieved context')
+      .map((node) => node.closest('details'))
+      .find((node): node is HTMLDetailsElement => node instanceof HTMLDetailsElement)!
+    fireEvent.click(retrievedDisclosure.querySelector('summary')!)
+    expect(within(retrievedDisclosure).queryByText(/Showing 4 of 6/i)).not.toBeInTheDocument()
+    for (let index = 1; index <= 6; index += 1) {
+      expect(within(retrievedDisclosure).getByText(`Salinity guidance document ${index}`)).toBeInTheDocument()
+    }
+  })
+
+  it('defaults max_tokens to 640 when a model profile omits max_tokens', async () => {
+    const profileWithoutMaxTokens = {
+      ...bootConfig,
+      models: ['mlx-community/gemma-4-e2b-it-4bit'],
+      model_profiles: [{ id: 'mlx-community/gemma-4-e2b-it-4bit', label: 'Gemma', role: 'answer', local_ready: true }],
+    }
+    const base = installFetchMock()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/configs') return jsonResponse(profileWithoutMaxTokens)
+      return base(input, init)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    window.location.hash = '#analyze'
+
+    render(<OpenAgronomyApp />)
+    await screen.findByText('Connected')
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'What causes soil salinity patches?' } })
+
+    await waitFor(() => {
+      const readinessCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/turn-readiness')
+      expect(readinessCall).toBeDefined()
+      const payload = JSON.parse(String(readinessCall?.[1]?.body))
+      expect(payload.turn.max_tokens).toBe(640)
+    })
   })
 })

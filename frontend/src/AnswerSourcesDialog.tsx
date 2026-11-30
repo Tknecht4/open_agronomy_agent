@@ -7,7 +7,6 @@ import {
   publicToolCards,
   readableLabel,
   sensitivityLabel,
-  topDocs,
   type AnswerTimeKnowledgeCoverage,
 } from './agronomyAppTypes'
 import {
@@ -16,6 +15,7 @@ import {
   buildStructuredEvidenceCard,
   buildTraceToolGroups,
   mapContextEvidenceCards,
+  summarizeEvidenceChecks,
   summarizePublicToolCards,
   summarizeStructuredEvidenceCards,
   type PublicToolCard,
@@ -123,13 +123,14 @@ function SourceCheckSummaryPanel({ summary }: { summary: SourceCheckSummary }) {
 }
 
 function TraceToolGroupPanel({ groups }: { groups: TraceToolGroup[] }) {
-  const activeGroups = groups.filter((group) => group.count > 0)
+  const activeGroups = groups.filter((group) => group.items.length > 0)
   if (!activeGroups.length) return null
+  const totalChecks = activeGroups.reduce((sum, group) => sum + group.items.length, 0)
   return (
     <section className="trace-group-panel">
       <div className="trace-group-header">
-        <span>Evidence checks</span>
-        <strong>{activeGroups.length} active</strong>
+        <span>Applied checks</span>
+        <strong>{totalChecks} {totalChecks === 1 ? 'check' : 'checks'}</strong>
       </div>
       <div className="trace-group-list">
         {activeGroups.map((group) => (
@@ -140,7 +141,7 @@ function TraceToolGroupPanel({ groups }: { groups: TraceToolGroup[] }) {
             </div>
             {group.items.length ? (
               <ul>
-                {group.items.slice(0, 3).map((item) => (
+                {group.items.map((item) => (
                   <li key={`${group.id}-${item.name}`}>
                     <span className={`trace-evidence-label ${item.statusTone}`}>{item.label}</span>
                     {item.detail ? <p>{item.detail}</p> : null}
@@ -172,7 +173,7 @@ function AnswerMetrics({ route, docCount, graphCount, mapCount, checkCount, isDe
   }
   if (docCount > 0) items.push(['Retrieved context', `${docCount} retrieved`])
   if (graphCount > 0) items.push(['Graph', `${graphCount} linked`])
-  if (checkCount > 0) items.push(['Checks', `${checkCount} active`])
+  if (checkCount > 0) items.push(['Checks', `${checkCount} checked`])
   if (mapCount > 0) items.push(['Map', `${mapCount} matched`])
   return (
     <dl className="answer-sources-metrics" aria-label="Evidence summary">
@@ -279,15 +280,16 @@ function knowledgeCoverageView(coverage?: AnswerTimeKnowledgeCoverage): [string,
 }
 
 export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
-  const docs = topDocs(turn)
-  const retrievedDocCount = turn?.trace?.retrieved_docs?.length || 0
+  const docs = turn?.trace?.retrieved_docs || []
+  const retrievedDocCount = docs.length
   const liveToolCards = publicToolCards(turn)
   const mapEvidenceCards = mapContextEvidenceCards(turn)
   const sourceCheckSummary = buildSourceCheckSummary(liveToolCards, mapEvidenceCards)
   const traceToolGroups = buildTraceToolGroups(turn, mapEvidenceCards)
   const graphHits = turn?.trace?.graph_hits || []
   const route = turn?.trace?.route
-  const activeEvidenceGroups = traceToolGroups.filter((group) => group.count > 0).length
+  const activeEvidenceGroups = traceToolGroups.filter((group) => group.items.length > 0).length
+  const totalCheckCount = traceToolGroups.reduce((sum, group) => sum + group.items.length, 0)
   const knowledgeCoverage = turn?.knowledge_coverage as AnswerTimeKnowledgeCoverage | undefined
   const [knowledgeCoverageLabel, knowledgeCoverageVerified] = knowledgeCoverageView(knowledgeCoverage)
   const knowledgeSourceIds = knowledgeCoverage?.boundaries.flatMap((boundary) => [
@@ -327,9 +329,11 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
     || answerOrigin.finalOrigin === 'Local tool clarification'
     || turn?.system_state?.generation_path?.startsWith('deterministic_tool'),
   )
-  const evidenceCheckSummaryLabel = isDeterministicCalc && !liveToolCards.length && !mapEvidenceCards.length
-    ? 'Local calculation'
-    : sourceCheckSummary.label
+  const evidenceCheckSummaryLabel = summarizeEvidenceChecks(
+    traceToolGroups,
+    sourceCheckSummary,
+    isDeterministicCalc,
+  )
 
   return (
     <div className="answer-sources-dialog">
@@ -412,11 +416,11 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
           docCount={retrievedDocCount}
           graphCount={graphHits.length}
           mapCount={mapEvidenceCards.length}
-          checkCount={activeEvidenceGroups}
+          checkCount={totalCheckCount}
           isDeterministicCalc={isDeterministicCalc}
         />
         {activeEvidenceGroups > 0 || liveToolCards.length > 0 || mapEvidenceCards.length > 0 ? (
-          <AnswerDisclosure heading={['Evidence checks', `${activeEvidenceGroups} active · ${evidenceCheckSummaryLabel}`]}>
+          <AnswerDisclosure heading={['Evidence checks', evidenceCheckSummaryLabel]}>
             <TraceToolGroupPanel groups={traceToolGroups} />
             {liveToolCards.length > 0 || mapEvidenceCards.length > 0 ? (
               <SourceCheckSummaryPanel summary={sourceCheckSummary} />
@@ -441,9 +445,8 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
       ) : null}
       {retrievedDocCount > 0 ? (
         <AnswerDisclosure heading={['Retrieved context', `${retrievedDocCount} retrieved`]}>
-          {retrievedDocCount > docs.length ? <p>Showing {docs.length} of {retrievedDocCount} documents.</p> : null}
           {docs.map((doc) => (
-            <article key={doc.doc_id} className="source-row">
+            <article key={`${doc.doc_id}-${doc.rank}`} className="source-row">
               <span>{doc.rank}</span>
               <div>
                 <strong>{doc.title}</strong>
@@ -459,7 +462,7 @@ export function AnswerSourcesDialog({ turn }: { turn: Turn | null }) {
       ) : null}
       {graphHits.length > 0 ? (
         <AnswerDisclosure heading={['Graph context', `${graphHits.length} linked`]}>
-          {graphHits.slice(0, 6).map((hit) => (
+          {graphHits.map((hit) => (
             <article key={hit.node_id}>
               <strong>{hit.name}</strong>
               <p>{hit.evidence}</p>
