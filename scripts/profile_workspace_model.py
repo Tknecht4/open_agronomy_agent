@@ -25,10 +25,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 os.environ["HF_HUB_OFFLINE"] = "1"
 
-from huggingface_hub import snapshot_download  # noqa: E402
 import yaml  # noqa: E402
 
 from agronomy_agent.execution_core import AgentExecutionRequest  # noqa: E402
+from agronomy_agent.inference import (  # noqa: E402
+    resolve_external_llm_base_url,
+    resolve_llama_server_binary,
+    resolve_local_gguf,
+)
 from agronomy_agent.server.app import create_app  # noqa: E402
 from agronomy_agent.server.settings import build_settings  # noqa: E402
 from agronomy_agent.server.services.chat_service import execute_agent_request  # noqa: E402
@@ -52,18 +56,23 @@ def write_receipt(receipt: dict[str, Any], path: Path) -> None:
 
 
 def memory_sample() -> dict[str, float | None]:
-    result: dict[str, float | None] = {"process_peak_rss_mib": None, "metal_active_mib": None, "metal_peak_mib": None}
+    result: dict[str, float | None] = {"process_peak_rss_mib": None, "gpu_used_mib": None}
     try:
-        # macOS ru_maxrss is bytes; Linux uses KiB. This script targets the local Mac.
+        # macOS ru_maxrss is bytes; Linux uses KiB.
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         result["process_peak_rss_mib"] = round(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024, 2)
     except Exception:
         pass
     try:
-        import mlx.core as mx
-
-        result["metal_active_mib"] = round(mx.metal.get_active_memory() / (1024 * 1024), 2)
-        result["metal_peak_mib"] = round(mx.metal.get_peak_memory() / (1024 * 1024), 2)
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            result["gpu_used_mib"] = round(float(proc.stdout.strip().splitlines()[0]), 2)
     except Exception:
         pass
     return result
@@ -189,8 +198,22 @@ def main() -> int:
     signal.alarm(args.deadline_seconds)
     try:
         started = time.perf_counter()
-        snapshot_download(repo_id=model_id, revision=revision, local_files_only=True)
-        receipt["snapshot_preflight"] = {"status": "available", "elapsed_ms": round((time.perf_counter() - started) * 1000, 3)}
+        if resolve_external_llm_base_url():
+            receipt["snapshot_preflight"] = {
+                "status": "external_override",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+            }
+        else:
+            verified_bin = resolve_llama_server_binary()
+            model_spec = resolve_local_gguf(model_id)
+            receipt["snapshot_preflight"] = {
+                "status": "available",
+                "gguf_sha256": model_spec.expected_sha256,
+                "binary_sha256": verified_bin.sha256,
+                "release_tag": verified_bin.release_tag,
+                "gpu_backend": verified_bin.gpu_backend,
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+            }
         write_receipt(receipt, path)
 
         settings = build_settings(
@@ -207,9 +230,7 @@ def main() -> int:
         store = app.state.trace_store
         write_receipt(receipt, path)
 
-        import mlx.core as mx
-
-        receipt["metal_device"] = str(mx.default_device())
+        receipt["inference_backend"] = "llama_server"
         for index, question in enumerate(QUESTIONS):
             check_deadline()
             cell: dict[str, Any] = {
@@ -236,7 +257,6 @@ def main() -> int:
                 profiler=profiler,
             )
             try:
-                mx.metal.reset_peak_memory()
                 started = time.perf_counter()
                 result = execute_agent_request(request)
                 check_deadline()

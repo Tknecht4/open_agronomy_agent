@@ -493,6 +493,9 @@ def _release_domain_expert_scorecard(
     }
 
 
+_NATIVE_MODEL_BACKENDS = frozenset({"mlx", "llama_server", "openai_compatible"})
+
+
 def _verified_generation(turn: Mapping[str, Any], revision: str | None) -> bool:
     execution = turn.get("model_execution") or {}
     identity = turn.get("model_identity") or execution.get("identity") or {}
@@ -503,7 +506,7 @@ def _verified_generation(turn: Mapping[str, Any], revision: str | None) -> bool:
         and execution.get("model_generation_eligible") is True
         and execution.get("synthetic") is False
         and identity.get("status")
-        in {"verified_direct_loader", "verified_runtime_receipt"}
+        in {"verified_direct_loader", "verified_runtime_receipt", "verified_managed_sidecar"}
         and observed.get("verified") is True
         and observed.get("configured") == revision
         and observed.get("resolved") == revision
@@ -637,7 +640,7 @@ def summarize(
     model_rows = [
         row
         for row in rows
-        if row.get("arm_id") == PRODUCTION_ARM and row.get("backend") == "mlx"
+        if row.get("arm_id") == PRODUCTION_ARM and row.get("backend") in _NATIVE_MODEL_BACKENDS
     ]
     model_turns = [turn for row in model_rows for turn in row.get("turns") or []]
     verified_n = sum(
@@ -808,8 +811,20 @@ def summarize(
             "generation_origins": dict(sorted(origins.items())),
             "model_execution": {
                 "required": model_evidence_required,
+                "planned_model_cells": sum(row["backend"] in _NATIVE_MODEL_BACKENDS for row in production),
+                "observed_model_turns": len(model_turns),
+                "planned_llama_server_cells": sum(row["backend"] == "llama_server" for row in production),
+                "observed_llama_server_turns": sum(
+                    len(row.get("turns") or [])
+                    for row in model_rows
+                    if row.get("backend") == "llama_server"
+                ),
                 "planned_mlx_cells": sum(row["backend"] == "mlx" for row in production),
-                "observed_mlx_turns": len(model_turns),
+                "observed_mlx_turns": sum(
+                    len(row.get("turns") or [])
+                    for row in model_rows
+                    if row.get("backend") == "mlx"
+                ),
                 "verified_generated_turns": verified_n,
                 "status": (
                     "observed"
@@ -1602,7 +1617,9 @@ def public_projection(report: Mapping[str, Any]) -> dict[str, Any]:
     model = report.get("model") or {}
     model_id = str(model.get("id") or "")
     model_id = (
-        model_id if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", model_id) else None
+        model_id
+        if re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", model_id)
+        else None
     )
     public_metrics = {
         "numeric_accuracy": _aggregate(metrics.get("numeric_accuracy") or {}),
@@ -1643,7 +1660,15 @@ def public_projection(report: Mapping[str, Any]) -> dict[str, Any]:
             name: value
             for name, value in (metrics.get("model_execution") or {}).items()
             if name
-            in {"planned_mlx_cells", "observed_mlx_turns", "verified_generated_turns"}
+            in {
+                "planned_model_cells",
+                "observed_model_turns",
+                "planned_llama_server_cells",
+                "observed_llama_server_turns",
+                "planned_mlx_cells",
+                "observed_mlx_turns",
+                "verified_generated_turns",
+            }
             and _finite(value)
         },
         "stage_timings": {
@@ -1731,7 +1756,15 @@ def public_projection(report: Mapping[str, Any]) -> dict[str, Any]:
         "sampling": {
             name: value
             for name, value in sampling.items()
-            if name in {"seed", "trials", "max_tokens", "raw_model_max_tokens"} and _finite(value)
+            if name
+            in {
+                "seed",
+                "trials",
+                "max_tokens",
+                "raw_model_max_tokens",
+                "llama_server_parallel_slots",
+            }
+            and _finite(value)
         },
         "performance_environment_sha256": _hash(performance.get("environment_sha256")),
         "counts": {

@@ -21,21 +21,25 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from agronomy_agent.agent import (
-    MLXGenerator,
     MockGenerator,
-    OpenAICompatibleGenerator,
     load_model_config,
-    reset_mlx_prompt_caches,
     reset_per_case_query_caches,
-    resolve_local_model_snapshot,
     system_prompt,
 )
 from agronomy_agent.benchmark_arms import ALL_ARM_IDS, execution_arm
+from agronomy_agent.inference import (
+    LlamaServerManager,
+    OpenAICompatibleGenerator,
+    resolve_external_llm_api_key,
+    resolve_external_llm_base_url,
+    resolve_local_gguf,
+)
 from agronomy_agent.release_evaluation import (
     CONTROLLER_GOLD_KEYS,
     DEFAULT_PROCESS_POLICY,
     TASK_FIELD_ALIASES,
     digest,
+    validate_parallel_slots,
     validate_process_policy,
     worker_case,
     write_new_json,
@@ -437,7 +441,7 @@ def _reference_turn(
               and current_stats["generation_stats_call_id"] == marker)
     # These supported implementations publish call-scoped receipts after a
     # successful return. Object identity/value changes alone prove no freshness.
-    supported = type(generator) in {MLXGenerator, OpenAICompatibleGenerator, _RecordedMock}
+    supported = isinstance(generator, (OpenAICompatibleGenerator, _RecordedMock))
     fresh = marked or cleared and supported
     stats = deepcopy(current_stats) if fresh and isinstance(current_stats, Mapping) else None
     receipt = {
@@ -601,6 +605,16 @@ def _checks(
             saved is not None and saved.get("answer") == turn["answer"],
             {"turn_id": turn["turn_id"]},
         )
+        if case.get("_requested_backend") in {"llama_server", "openai_compatible"} and (
+            turn.get("generation_stats") is not None
+            or turn.get("editor_generation_stats") is not None
+        ):
+            cache_obs = turn.get("prompt_cache_isolation") or {}
+            check(
+                f"{prefix}.zero_prompt_cache_contamination",
+                cache_obs.get("verified_zero_contamination") is True,
+                cache_obs,
+            )
         if turn["execution_kind"] != "production":
             check(
                 f"{prefix}.reference_has_no_product_topology",
@@ -808,6 +822,132 @@ def _checks(
     return checks, unknown
 
 
+def _load_runtime_identity_receipt(path_value: str | Path | None) -> dict[str, Any] | None:
+    if not path_value:
+        return None
+    target = Path(path_value)
+    if not target.is_file():
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _prompt_cache_isolation_observation(turn: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify zero cross-case prompt cache contamination on eval generation stats."""
+    draft_stats = turn.get("generation_stats")
+    editor_stats = turn.get("editor_generation_stats")
+
+    def _stats_clean(stats: Any) -> tuple[bool, Any, Any, Any]:
+        if not isinstance(stats, Mapping):
+            return True, None, None, None
+        enabled = stats.get("prompt_cache_enabled")
+        cached = stats.get("cached_prompt_tokens")
+        hit = stats.get("prompt_cache_hit")
+        cached_zero = (
+            type(cached) is int and cached == 0
+            or isinstance(cached, float) and cached == 0.0
+        )
+        ok = enabled is False and cached_zero and hit is not True
+        return ok, enabled, cached, hit
+
+    draft_ok, draft_enabled, draft_cached, draft_hit = _stats_clean(draft_stats)
+    editor_ok, editor_enabled, editor_cached, editor_hit = _stats_clean(editor_stats)
+    return {
+        "prompt_cache_enabled": draft_enabled,
+        "cached_prompt_tokens": draft_cached,
+        "prompt_cache_hit": draft_hit,
+        "editor_prompt_cache_enabled": editor_enabled,
+        "editor_cached_prompt_tokens": editor_cached,
+        "editor_prompt_cache_hit": editor_hit,
+        "verified_zero_contamination": bool(draft_ok and editor_ok),
+    }
+
+
+def _build_eval_llama_generator(
+    *,
+    model_id: str,
+    config: Mapping[str, Any],
+    model_config_path: Path,
+    max_tokens: int,
+    parallel_slots: int,
+    runtime_receipt_path: str | None,
+    runtime_receipt: Mapping[str, Any] | None,
+) -> tuple[OpenAICompatibleGenerator, LlamaServerManager | None]:
+    """Build an OpenAICompatibleGenerator for eval with cache_prompt strictly disabled."""
+    revision = str(config.get("model_revision") or "") or None
+    base_url = resolve_external_llm_base_url()
+    api_key = resolve_external_llm_api_key()
+    seed_val = config.get("seed")
+    seed = int(seed_val) if seed_val is not None and not isinstance(seed_val, bool) else None
+    common_kwargs: dict[str, Any] = {
+        "max_tokens": int(max_tokens),
+        "temperature": float(config.get("temperature", 0.0)),
+        "top_p": float(config.get("top_p", 0.9)),
+        "top_k": int(config.get("top_k", 0)),
+        "seed": seed,
+        "use_stream_generate": bool(config.get("use_stream_generate", True)),
+        "prompt_cache_enabled": False,
+        "cache_mode": "eval",
+        "parallel_slots": int(parallel_slots),
+        "model_revision": revision,
+        "model_config_path": str(model_config_path),
+    }
+    if base_url:
+        generator = OpenAICompatibleGenerator(
+            model_id,
+            base_url=base_url,
+            request_model_id=os.getenv("AGRONOMY_AGENT_MODEL_REQUEST_ID", model_id),
+            api_key=api_key,
+            timeout_seconds=float(os.getenv("AGRONOMY_AGENT_MODEL_TIMEOUT_SECONDS", "180")),
+            identity_receipt_path=runtime_receipt_path,
+            identity_required=False,
+            **common_kwargs,
+        )
+        if runtime_receipt is not None and isinstance(generator.model_identity, dict):
+            runtime = dict(generator.model_identity.get("runtime") or {})
+            for key in (
+                "gguf_sha256",
+                "gguf_filename",
+                "gguf_path",
+                "mmproj_sha256",
+                "binary_sha256",
+                "binary_source",
+                "release_tag",
+                "platform_key",
+                "gpu_backend",
+                "context_size",
+                "n_gpu_layers",
+                "parallel_slots",
+                "cache_mode",
+                "kv_cache_type",
+                "flash_attention",
+            ):
+                if key in runtime_receipt and key not in runtime:
+                    runtime[key] = runtime_receipt[key]
+            if runtime:
+                generator.model_identity["runtime"] = runtime
+        return generator, None
+
+    model_spec = resolve_local_gguf(model_id)
+    context_limit = int(
+        (config.get("context_management") or {}).get("context_limit_tokens")
+        or model_spec.context_size
+        or 8192
+    )
+    manager = LlamaServerManager()
+    generator = OpenAICompatibleGenerator(
+        model_id,
+        server_manager=manager,
+        model_spec=model_spec,
+        context_size=context_limit * int(parallel_slots),
+        **common_kwargs,
+    )
+    return generator, manager
+
+
 def execute_product_case(
     case: Mapping[str, Any],
     *,
@@ -819,14 +959,15 @@ def execute_product_case(
     output_dir: Path,
     trial_id: str = "trial-001",
     process_policy: str = DEFAULT_PROCESS_POLICY,
+    parallel_slots: int | None = None,
     generation_backend_factory: Callable[[], Any] | None = None,
     verification_backend_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Execute one isolated case/trial, retaining completed and failed turns.
 
     ``output_dir`` owns a new case-arm-trial subdirectory. Existing cells are
-    rejected, never overwritten. ``mlx`` uses the product's configured model
-    adapter (including an explicitly configured HTTP transport for GPU runs).
+    rejected, never overwritten. ``llama_server`` executes against a managed
+    or external OpenAI-compatible ``llama-server`` with prompt caching disabled.
     Synthetic faults are permitted only for declared mock fault cases.
     """
     started = time.monotonic()
@@ -847,14 +988,20 @@ def execute_product_case(
     }
     store = None
     owned_reference = None
+    owned_llama_manager: LlamaServerManager | None = None
     cell_dir = None
     pending_control_flow: BaseException | None = None
     try:
         process_policy = validate_process_policy(process_policy)
+        resolved_parallel_slots = validate_parallel_slots(
+            int(os.getenv("AGRONOMY_EVAL_LLAMA_PARALLEL_SLOTS", "1"))
+            if parallel_slots is None
+            else parallel_slots
+        )
         arm = execution_arm(arm_id)
         external = backend == "codex_app_server"
-        if backend not in {"mock", "mlx", "codex_app_server"}:
-            raise ValueError("backend must be mock, mlx or codex_app_server")
+        if backend not in {"mock", "llama_server", "openai_compatible", "codex_app_server"}:
+            raise ValueError("backend must be mock, llama_server, openai_compatible or codex_app_server")
         if external:
             if (arm_id not in {"raw_model", "production_full"} or not callable(generation_backend_factory)
                     or arm_id == "production_full" and not callable(verification_backend_factory)):
@@ -927,32 +1074,42 @@ def execute_product_case(
         session_id = session["session_id"]
         result["session_id"] = session_id
         config = load_model_config(model_config)
+        if backend in {"llama_server", "openai_compatible"} and bool(config.get("prompt_cache_enabled", False)):
+            raise ValueError("eval execution requires prompt_cache_enabled=False")
         model_id = (
             "mock"
             if backend == "mock"
             else str(config.get("serving_model_id") or config["model_id"])
         )
         revision = str(config.get("model_revision") or "") or None
+        runtime_receipt_path = (
+            os.getenv("AGRONOMY_EVAL_LLAMA_RUNTIME_IDENTITY_PATH", "").strip()
+            or os.getenv("AGRONOMY_AGENT_MODEL_IDENTITY_RECEIPT", "").strip()
+            or None
+        )
+        runtime_receipt = _load_runtime_identity_receipt(runtime_receipt_path)
         transport = (
             "mock"
             if backend == "mock"
-            else "codex_app_server" if external else os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx").strip().lower()
+            else "codex_app_server"
+            if external
+            else os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", "llama_server").strip().lower()
         )
-        snapshot = None
-        if backend == "mlx" and transport in {"mlx", "native", "local"}:
-            snapshot = resolve_local_model_snapshot(model_id, revision=revision)
         result["execution_metadata"] = {
             "requested_backend": backend,
             "requested_max_tokens": max_tokens,
             "process_policy": process_policy,
+            "llama_server_parallel_slots": resolved_parallel_slots,
             "prompt_cache_enabled": bool(config.get("prompt_cache_enabled", False)),
             "seed": config.get("seed"),
             "worker_pid": os.getpid(),
             "transport": transport,
             "configured_model_id": model_id,
             "configured_model_revision": revision if backend != "mock" else None,
-            "resolved_snapshot": str(snapshot) if snapshot else None,
-            "resolved_model_revision": snapshot.name if snapshot else None,
+            "gguf_sha256": (runtime_receipt or {}).get("gguf_sha256") if backend != "mock" else None,
+            "binary_sha256": (runtime_receipt or {}).get("binary_sha256") if backend != "mock" else None,
+            "llama_server_release_tag": (runtime_receipt or {}).get("release_tag") if backend != "mock" else None,
+            "resolved_model_revision": (runtime_receipt or {}).get("model_revision") if backend != "mock" else None,
             "synthetic": backend == "mock",
         }
         settings = build_settings(
@@ -980,16 +1137,25 @@ def execute_product_case(
                     from agronomy_agent.answer_verifier import _EditorObservation
                     _EditorObservation(None, editor_checkpoint)._publish("no_call", reason="reference_arm_has_no_editor")
                     if generator is None:
-                        generator = generation_backend_factory() if external else chat_service._build_mlx_generator(
-                            model_id, config, str(model_config)
-                        )
                         if external:
-                            owned_reference=generator
+                            generator = generation_backend_factory()
+                            owned_reference = generator
                             from agronomy_agent.codex_app_server import validate_canonical_backend
                             validate_canonical_backend(generator,eval_id=result["case_id"],question=question,
                                 field_context=compiled,arm=arm_id,phase="candidate_generation",model_id=model_id,
                                 model_config_sha256=result["config_identity"]["model"]["sha256"],max_tokens=max_tokens,
                                 reasoning_effort=config.get("reasoning_effort"))
+                        else:
+                            generator, owned_llama_manager = _build_eval_llama_generator(
+                                model_id=model_id,
+                                config=config,
+                                model_config_path=Path(model_config),
+                                max_tokens=max_tokens,
+                                parallel_slots=resolved_parallel_slots,
+                                runtime_receipt_path=runtime_receipt_path,
+                                runtime_receipt=runtime_receipt,
+                            )
+                            owned_reference = generator
                     generator.max_tokens = max_tokens
                     turn = _reference_turn(
                         question,
@@ -1043,15 +1209,36 @@ def execute_product_case(
                 editor_checkpoint.attach(turn)
                 profiler.set_turn_id(turn["turn_id"])
                 identity = turn.get("model_identity") or {}
-                resolved_revision = (identity.get("runtime") or {}).get(
-                    "model_revision"
-                ) or (snapshot.name if snapshot else None)
+                runtime_block = identity.get("runtime") if isinstance(identity.get("runtime"), Mapping) else {}
+                if runtime_receipt is not None and isinstance(identity, dict) and backend in {"llama_server", "openai_compatible"}:
+                    enriched_runtime = dict(runtime_block)
+                    for key in ("gguf_sha256", "binary_sha256", "release_tag", "parallel_slots", "cache_mode"):
+                        if key in runtime_receipt and key not in enriched_runtime:
+                            enriched_runtime[key] = runtime_receipt[key]
+                    if enriched_runtime:
+                        identity["runtime"] = enriched_runtime
+                        runtime_block = enriched_runtime
+                resolved_revision = runtime_block.get("model_revision") or (
+                    (runtime_receipt or {}).get("model_revision")
+                    if identity.get("status") in {"verified_runtime_receipt", "verified_managed_sidecar"}
+                    else None
+                )
+                has_verified_artifacts = (
+                    backend != "llama_server"
+                    or (
+                        bool(runtime_block.get("gguf_sha256") or runtime_block.get("model_artifact_manifest_sha256"))
+                        and bool(runtime_block.get("binary_sha256") or runtime_block.get("server_command_sha256"))
+                    )
+                )
+                cache_isolation = _prompt_cache_isolation_observation(turn)
+                turn["prompt_cache_isolation"] = cache_isolation
                 identity_verified = (
-                    backend == "mlx"
+                    backend in {"llama_server", "openai_compatible"}
                     and identity.get("status")
-                    in {"verified_runtime_receipt", "verified_direct_loader"}
+                    in {"verified_runtime_receipt", "verified_managed_sidecar", "verified_direct_loader"}
                     and revision is not None
                     and resolved_revision == revision
+                    and has_verified_artifacts
                 )
                 turn["model_revision_observation"] = {
                     "configured": revision if backend != "mock" else None,
@@ -1061,6 +1248,10 @@ def execute_product_case(
                 turn["model_execution_eligible"] = (
                     identity_verified
                     and bool(turn.get("generation_stats"))
+                    and (
+                        backend not in {"llama_server", "openai_compatible"}
+                        or cache_isolation["verified_zero_contamination"] is True
+                    )
                     and not (turn.get("metadata") or {}).get("generation_bypass")
                     and not (turn.get("metadata") or {}).get("generation_fallback")
                 )
@@ -1168,16 +1359,6 @@ def execute_product_case(
                 "time_to_first_token_ms"
             )
             turn["peak_memory_bytes"] = None
-            if backend == "mlx" and transport in {"mlx", "native", "local"}:
-                try:
-                    mx = sys.modules.get("mlx.core")
-                    if mx is not None:
-                        turn["peak_memory_bytes"] = mx.get_peak_memory()
-                        turn["peak_memory_scope"] = (
-                            "process_cumulative_since_last_external_reset"
-                        )
-                except (AttributeError, RuntimeError):
-                    pass
             result["turns"].append(turn)
             # A later turn depends on a completed prior answer. Preserve the
             # observed prefix when a turn fails instead of skipping past it.
@@ -1229,11 +1410,21 @@ def execute_product_case(
         )
     finally:
         if owned_reference is not None:
-            try:result["owned_backend_closeout"]=[{"phase":"draft","evidence":owned_reference.close()}]
+            try:
+                close_evidence = owned_reference.close()
+                if close_evidence is not None:
+                    result["owned_backend_closeout"] = [{"phase": "draft", "evidence": close_evidence}]
             except BaseException as close_error:
                 result["backend_close_error"]=_observed_error(close_error)
                 result["status"]="failed"
                 if not isinstance(close_error,Exception) and pending_control_flow is None:pending_control_flow=close_error
+        if owned_llama_manager is not None:
+            try:
+                owned_llama_manager.stop()
+            except BaseException as stop_error:
+                result["llama_server_stop_error"] = _observed_error(stop_error)
+                if not isinstance(stop_error, Exception) and pending_control_flow is None:
+                    pending_control_flow = stop_error
         if store is not None:
             try:
                 store._conn.close()
@@ -1317,27 +1508,8 @@ def _validate_worker_case_isolation(case: Any) -> Mapping[str, Any]:
 
 
 def _clear_transient_accelerator_cache(*, reset_peak: bool = False) -> None:
-    """Release transient Metal/CUDA allocations without unloading cached model weights."""
-    mx = sys.modules.get("mlx.core")
-    if mx is not None:
-        def _clean_mlx() -> None:
-            clear_fn = getattr(mx, "clear_cache", None)
-            if callable(clear_fn):
-                clear_fn()
-            if reset_peak:
-                reset_fn = getattr(mx, "reset_peak_memory", None)
-                if callable(reset_fn):
-                    reset_fn()
-
-        try:
-            from agronomy_agent.agent import _run_on_mlx_thread
-
-            _run_on_mlx_thread(_clean_mlx)
-        except Exception:
-            try:
-                _clean_mlx()
-            except Exception:
-                pass
+    """Release transient CUDA allocations in Python workers if torch is loaded."""
+    del reset_peak
     torch = sys.modules.get("torch")
     if torch is not None and getattr(torch, "cuda", None) is not None:
         try:
@@ -1348,8 +1520,7 @@ def _clear_transient_accelerator_cache(*, reset_peak: bool = False) -> None:
 
 
 def _reset_worker_per_case_state(seed: int | None) -> None:
-    """Reset every mutable per-scenario cache and RNG while retaining read-only weights/indexes."""
-    reset_mlx_prompt_caches()
+    """Reset every mutable per-scenario cache and RNG while retaining read-only indexes."""
     reset_per_case_query_caches()
     if seed is not None:
         random.seed(int(seed))
@@ -1359,17 +1530,6 @@ def _reset_worker_per_case_state(seed: int | None) -> None:
                 np_mod.random.seed(int(seed))
             except Exception:
                 pass
-        mx = sys.modules.get("mlx.core")
-        if mx is not None and hasattr(mx, "random"):
-            try:
-                from agronomy_agent.agent import _run_on_mlx_thread
-
-                _run_on_mlx_thread(lambda: mx.random.seed(int(seed)))
-            except Exception:
-                try:
-                    mx.random.seed(int(seed))
-                except Exception:
-                    pass
     _clear_transient_accelerator_cache(reset_peak=True)
 
 
@@ -1401,9 +1561,9 @@ def execute_persistent_worker_spec(spec: Mapping[str, Any]) -> tuple[int, dict[s
             output_dir=directory / "product",
             trial_id=cell["trial_id"],
             process_policy="persistent_worker",
+            parallel_slots=spec.get("parallel_slots"),
         )
     finally:
-        reset_mlx_prompt_caches()
         reset_per_case_query_caches()
         _clear_transient_accelerator_cache(reset_peak=False)
         gc.collect()
