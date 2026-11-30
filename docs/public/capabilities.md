@@ -24,16 +24,16 @@ These states must not be collapsed into a single checkmark.
 | Soil/crop map adapters | Local pack and public soil/crop-cover adapters | Varies by installed pack, network, geography | Fixture, package, and intersection gates | No primary executable-geometry cases | Map class/component is a regional prior |
 | Statistics adapters | Canadian/US regional statistics paths | Snapshot/cache/provider dependent | Fixture/readiness tests | Not live-executed in RC1 | Regional distributions do not establish a field value |
 | Label metadata adapters | PMRA/EPA metadata search paths | Network/cache/provider/jurisdiction dependent | Fixture/readiness tests | Not live-executed in RC1 | Metadata is not the current full label or legal interpretation |
-| Field history | Append-oriented field/session/event persistence | Local SQLite by default; retained Postgres boundary is separate and not deployment-qualified | Field event, measurement, and storage tests | Lineage regression lane | User records are observations; reuse must preserve time/source |
-| Image observation/RAG | Service and UI paths exist | Backend/model/config dependent | Focused image/service contracts | Not a primary RC1 capability | Image inference is not diagnosis and needs representative context |
+| Field history | Append-oriented field/session/event persistence | Local SQLite runtime with verified local workspace backup/restore | Field event, measurement, backup, and storage tests | Lineage regression lane | User records are observations; reuse must preserve time/source |
 | Offline/field-LAN | Explicit offline network mode, TLS/pairing path | Requires built client, trusted cert, operator setup | Launcher/topology/package tests | Not portable-field outcome proof | A lab topology is not an independently witnessed field deployment |
 | Release evaluation evidence | Canonical runner/analyzer, controller byte freeze, call-scoped termination and opt-in bounded closeout | Offline analysis available; model execution requires separate provisioning and authorization | Guarded termination, exposure, resume, containment and terminal-seal controls | Existing frozen results retain their original source/arm identities; repaired harness has no new model run | Entry-point exposure is not final prompt consumption; timing precedes terminal durability publication; no atomic quota, external lease or domain qualification |
 
 The frozen September 26 assessment also tested Gemma 3 270M as a historical
 comparator: its full-system verifier fell back or degraded in 148/241 cases in
-every trial. It is not the current fast profile. The retained identity-provider
-interface is separate and not deployment-qualified; Redis queues/rate limits
-and S3-compatible storage are unsupported.
+every trial. It is not the current fast profile. Hosted multi-tenant
+infrastructure (Postgres, Redis queues/rate limits, S3-compatible storage, and
+external identity-provider flows) is retired and unsupported in the local-only
+runtime.
 
 ## Source of truth
 
