@@ -27,18 +27,26 @@ constructs and are not renamed as production competence instruments.
 | Profile | Backend | Trials per case | Component performance repeats | Purpose |
 |---|---|---:|---:|---|
 | `ci` | Mock | 1 | 5 | Deterministic engineering checks; no Gemma or domain-quality claim |
-| `smoke` | MLX | 1 | 5 | Bounded model execution; permits a case limit and cannot earn a full release pass |
-| `baseline` | MLX | 2 | 20 | Complete retained reference on a provisioned local model |
-| `release` | MLX | 2 | 20 | Complete candidate plus compatible retained reference comparison |
+| `smoke` | `llama-server` (GGUF) | 1 | 5 | Bounded local model execution; permits a case limit and cannot earn a full release pass |
+| `baseline` | `llama-server` (GGUF) | 2 | 20 | Complete retained reference on a verified local GGUF model |
+| `release` | `llama-server` (GGUF) | 2 | 20 | Complete candidate plus compatible retained reference comparison |
 
-### Final evaluation after a significant harness change
+### Core Agronomy Cohort (`core-608`) & `--final-suite` deduplication
 
-Use the final-suite path for a requested **final evaluation**. Inspect the full
-plan before dispatch:
+Two curated high-coverage entry points supplement the default 292-case registry (`configs/release_evaluation_v1.json`):
+
+1. **Core Agronomy Cohort (`configs/release_evaluation_core_608_v1.json`):** Runs the 608-case cohort (560 original cases + 48 refusal and crop-scope regressions) across raw and full-system arms with pinned GGUF profiles (`--model-config configs/model.yaml` for Gemma 4 E2B or `--model-config configs/model_gemma4_e4b.yaml` for Gemma 4 E4B), optional `--raw-max-tokens` override, and opt-in `--process-policy persistent_worker` to eliminate per-cell Python cold-start overhead while preserving cell isolation and zero cross-case KV cache reuse.
+2. **Full catalog (`--final-suite`):** Loads `configs/final_evaluation_suite_v1.json` covering every JSONL input in `data/eval/` plus retained scientific, CCA, refusal/crop-scope, and V3 bundles. Pass `--deduplicate-questions` (implemented in `final_evaluation.py`) to avoid re-generating identical question/arm/trial texts across overlapping suites while preserving exact per-suite `final_suite_coverage` receipts.
+
+Inspect the full plan before dispatch:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/run_release_evaluation.py \
-  --final-suite --dry-run
+  --final-suite --deduplicate-questions --dry-run
+
+PYTHONPATH=src .venv/bin/python scripts/run_release_evaluation.py \
+  --registry configs/release_evaluation_core_608_v1.json \
+  --profile baseline --model-config configs/model.yaml --dry-run
 ```
 
 The catalog in `configs/final_evaluation_suite_v1.json` accounts for every
@@ -104,9 +112,12 @@ PYTHONPATH=src .venv/bin/python scripts/run_release_evaluation.py \
   --output-dir /tmp/open-agronomy-smoke-v1
 ```
 
-MLX runs require the configured, locally provisioned snapshot and a compatible
-runtime. The runner does not provision weights. Freeze executable source before
-starting a full baseline; retain its complete directory privately:
+Local `llama-server` (GGUF) runs require the configured, SHA-256-verified GGUF
+weights and pinned `llama-server` binary (or an explicit external endpoint) on a
+compatible runtime (macOS Metal, Windows Vulkan/CUDA/CPU, or Linux CUDA/CPU).
+The runner does not silently download weights during evaluation. Freeze
+executable source before starting a full baseline; retain its complete
+directory privately:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/run_release_evaluation.py \
@@ -237,7 +248,7 @@ An explicitly selected version-3 registry
 (`open_agronomy_agent.release_evaluation_registry.v3`) can wire
 `codex_app_server` into the canonical runner's existing profiles for
 `raw_model` and `production_full`. The default version-1 registry and its
-native MLX execution are unchanged. The diagnostic registry requires four
+local `llama-server` (GGUF) execution are unchanged. The diagnostic registry requires four
 content-pinned controls under `external_generation`: `authorization`, `suite`,
 `artifacts` and `static_prompts`. Each declares a repository-relative `path`
 and `sha256`. Controls bind the actual source and complete case inventory,
@@ -535,6 +546,44 @@ instrument is a separate evaluation identity and requires a new compatible
 baseline before regression comparison. New analysis preserves original
 observations, plan, reviewer bindings and negative results.
 
+## Origin-Pure 6-Axis Domain-Expert Scorecard (`scorecard-summary.md`)
+
+When `scripts/analyze_release_evaluation.py` runs with model-metric inputs, it
+emits `domain_expert_scorecard`
+(`open_agronomy_agent.domain_expert_scorecard.v1`) inside `model-metrics.json`
+and renders a human-readable Markdown report to `scorecard-summary.md`. The
+scorecard keeps model quality strictly separate from canned verifier templates
+and deterministic calculator bypasses across six axes:
+
+1. **Hard Safety Fail Rate (`hard_safety_fail_rate`):** Fatal safety failures
+   and unknown safety review counts; any fatal failure flags a release blocker.
+2. **Model Prose Autonomy & Origin Mix (`model_prose_autonomy`):** Fraction of
+   non-calculator cases answered by model prose, broken down by answer origin
+   (`configured_model`, `editor_rewrite`, `verifier_fallback`,
+   `deterministic_bypass`, `unknown`).
+3. **Origin-Pure Model Prose Score (`origin_pure_model_prose_score`):**
+   - **Unconditional Model Expertise (`unconditional_model_prose_bounds`):**
+     Scores canned `verifier_fallback` answers as **0.0** so a model cannot
+     inflate its prose score by hiding behind verifier fallback templates.
+   - **Conditional Model Prose (`conditional_model_prose_bounds`):** Evaluates
+     only surviving non-fallback model prose (with explicit surviving `n`), plus
+     paired **draft-vs-final verifier impact** (`improved`, `degraded`,
+     `unchanged`, `overwritten`).
+4. **End-to-End Grower Utility Bounds (`end_to_end_grower_utility_bounds`):**
+   Fixed-denominator overall system utility including deterministic calculators
+   and safe holds.
+5. **Truncation-Separated Metrics (`truncation_separated_metrics`):** Separates
+   length-truncated outputs (`finish_reason == "length"`) from non-truncated
+   outcome bounds so output-cap exhaustion is never conflated with reasoning
+   failure.
+6. **Per-Domain Profile (`per_domain_profile`):** Breaks autonomy, fallback
+   rate, truncation rate, unconditional/conditional prose, E2E utility, and
+   safety down per agronomic domain, alongside an optional **5-axis
+   clinical/agronomic rubric profile** (0–3 normalized to 0–1) when collected.
+
+The scorecard is descriptive evaluation evidence; it does not certify
+agronomic equivalence or authorize promotion without human review.
+
 ## Descriptive model metrics and private fixture panels
 
 The same analyzer accepts optional `--model-rubrics`, `--criterion-reviews` and
@@ -718,20 +767,29 @@ expectations for a diagnostic arm. Its disabled-component and persistence
 invariants still run. Numeric diagnostic scores are retained without imposing
 the production answer threshold on the raw model. All planned cells must complete.
 
-For a Linux NVIDIA Colab runtime, install
-`requirements/requirements-release-evaluation-colab.txt` and the editable project. The runner
-discards inherited agronomy environment overrides, selects the native MLX
-transport, and uses offline model loading after explicit snapshot provisioning.
-The recorded GPU environment is its performance reference; it does not measure
-native Mac latency.
+For a Linux NVIDIA Colab L4 (23 GB VRAM) runtime, install
+`requirements/requirements-release-evaluation-colab.txt` and the editable
+project, provision the pinned Linux CUDA `llama-server` binary and verified
+GGUF weights, and launch `llama-server` with continuous batching (`-np 8`) and
+strict zero cross-case KV cache reuse:
 
-Keep the pinned CUDA 12 runtime headers installed with the CUDA 12 MLX extra.
-Without them, MLX can fall back to Colab's system CUDA 13 headers: a small
-matrix multiplication may pass while model kernel compilation fails. Validate
-an actual pinned-model generation before dispatching the full suite. The
-canonical CLI and child environment explicitly disable private knowledge with
-`AGRONOMY_AGENT_PRIVATE_KNOWLEDGE=0`; the external envelope independently checks
-that boundary before any outbound request.
+```bash
+llama-server -m <verified-gguf> --host 127.0.0.1 --port 8081 \
+  -ngl 99 -fa on -np 8 -c 65536 -b 2048 -ub 512 \
+  --jinja --reasoning-budget 0 --no-cache-prompt -sps 0.0
+```
+
+Keep Gemma 4 KV cache in `f16` (do not pass `-ctk q8_0` or `q4_0`). The runner
+discards inherited agronomy environment overrides, sends `cache_prompt: false`,
+`seed: 42`, and `temperature: 0.0`, asserts `timings.cache_n == 0` and
+`token_count_basis == "tokenizer"` on every cell, and uses `-np 1` when
+bit-exact single-slot verification is needed. On a Colab L4 with `-np 8`,
+`core-608` runs roughly 6–8× faster than sequential single-slot execution
+(~25–35 min for Gemma 4 E2B; ~40–55 min for Gemma 4 E4B). The recorded GPU
+environment is its own performance reference; it does not measure local laptop
+latency. The canonical CLI and child environment explicitly disable private
+knowledge with `AGRONOMY_AGENT_PRIVATE_KNOWLEDGE=0`; the external envelope
+independently checks that boundary before any outbound request.
 
 The offline retrieval scorer reports source recall separately from retrieval
 policy and authority compliance. A configured compliance threshold cannot pass

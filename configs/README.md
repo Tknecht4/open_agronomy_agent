@@ -15,12 +15,12 @@ actual answers nor authorizes model execution or source/case admission.
 
 | Purpose | Default or documented profile | Notes |
 |---|---|---|
-| Native quick-start model | `model.yaml` | Exact model/revision; local weights separately provisioned |
-| Governed runtime retrieval | `rag.yaml` | Active source-exact Canadian evidence plus explicit, bounded U.S. NRCS analogue access |
+| Native quick-start model | `model.yaml` (optional `model_gemma4_e4b.yaml`) | Pinned local GGUF model profiles served by the backend-managed `llama-server` sidecar (Metal/Vulkan/CUDA/CPU); weights separately provisioned |
+| Governed runtime retrieval | `rag.yaml` | Active `1,306`-row source-exact Canadian/project/Ask Science BM25F corpus, SoilWise + Canadian seed KGs (`1,882` nodes / `4,101` edges), plus explicit on-demand U.S. NRCS analogue access |
 | Product-selection registry | `runtime_profiles.json` | Sole active/default model and RAG admission surface; file presence is not activation |
 | RC3 development checkpoint | `final_benchmark_round_rc3.json` | Completed and frozen exposed-and-tuned, three-trial `development_rerun_nonclaim` under runtime v2; not claim-eligible and not a Benchmark v3 result |
 | Successor corpus development | `open_agronomy_successor_development.json` | Exposed 256-case four-arm regression using active `rag.yaml`; covers U.S. analogue retrieval, Ontario-table handling, and authority boundaries. Any answer-affecting change requires a new run identity; it is not sealed or claim-eligible evaluation. |
-| Release evaluation foundation | `release_evaluation_v1.json` | Versioned required components and exposed cohorts; mock CI, MLX smoke/baseline/release profiles, explicit semantic-review policy and compatible-reference limits; never claim-eligible |
+| Release evaluation foundation | `release_evaluation_v1.json`, `release_evaluation_core_608_v1.json`, `final_evaluation_suite_v1.json` | Versioned required components, 292-case default suite, 608-case `core-608` cohort, and `--final-suite` catalog; mock CI and local `llama-server` (GGUF) smoke/baseline/release profiles, explicit semantic-review policy, and origin-pure 6-axis scorecard; never claim-eligible |
 | Benchmark lifecycle registry | `benchmark_round_lifecycle_v1.json` | Append-only completion status and checkpoint receipts; keeps frozen launch-plan bytes unchanged |
 | RC1 orchestration | `final_benchmark_round_rc1.json` | Frozen historical benchmark contract, not current-code validation |
 | RC2 development rerun | `final_benchmark_round_rc2.json` | Frozen historical planning/evidence identity; not the current default |

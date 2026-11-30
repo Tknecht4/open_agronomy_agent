@@ -4,9 +4,9 @@ This runbook supplements `container/README.md`. It describes the stable operatio
 
 ## Prerequisites
 
-- Apple Silicon host with Apple Container for the release-builder path, or Docker Desktop for translated runtime operation.
+- Host with Apple Container for the release-builder path, or Docker Desktop / Docker Engine for translated runtime operation.
 - A previously built and validated versioned `linux/arm64` OCI archive.
-- Native MLX model host with the exact pinned model already provisioned.
+- Host `llama-server` model service with the exact pinned GGUF weights already provisioned (via `container/model-host.sh` or an explicit `AGRONOMY_LLM_BASE_URL`).
 - Free loopback ports and sufficient disk for the archive, model, image layers, and profile state.
 - For field-LAN: operator-controlled private IPv4 address, trusted TLS certificate/key whose SAN covers the advertised host, separate client, and explicit physical/network controls.
 
@@ -67,7 +67,7 @@ Stopping the profile invalidates the in-memory session secret. Passing the launc
 
 - The application binds to loopback in normal desktop/container mode.
 - Profile state mounts at `/state`; profiles isolate accounts, fields, chats, feedback, and artifacts.
-- The native Metal model service is shared but retains only model-host process/log state.
+- The host `llama-server` model service is shared across profiles but retains only model-host process/log state.
 - Extract the optional Prairie pack under the profile host-state `spatial-pack/` so it appears at `/state/spatial-pack`.
 - The image declares geospatial content class `lineage_manifests_only` and
   `runtime_layer_assets_included=false`; the selected offline profile manifest,

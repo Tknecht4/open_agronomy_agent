@@ -5,11 +5,17 @@ The runtime knowledge base is selected by an explicit policy manifest and an ope
 ## Active clone-contained offline corpus
 
 `configs/rag.yaml` selects the stable `offline-agronomy` profile. Its direct
-startup store at `data/derived/rag/offline_agronomy/active/` contains 3,086
-source-exact rows: Canadian raw-page and table evidence, project policy, and
-SoilWise context. Every record has a raw/source-record hash, locator,
-jurisdiction, rights, policy, and quality-ledger fields. It is a deterministic
-derived release, not an archive of raw documents or a training dataset.
+startup corpus comprises **1,306 clean, source-exact chunks** across five
+hash-admitted shards (`1,304` rows in `data/derived/rag/offline_agronomy/active/`
+plus `2` rows in `data/derived/rag/offline_agronomy/ask_science/v1/`), built
+from **59 admitted Canadian raw sources** (including 39 newly ingested verified
+`OGLA`, `OpenMB`, and `OGL-Canada` publications plus 27 clean `OGL-Ontario` crop
+table rows) alongside project safety/context records. The legacy 1,783-stub
+SoilWise text shard was retired so SoilWise operates cleanly as a governed
+knowledge graph rather than low-signal text stubs. Every record carries a
+raw/source-record hash, locator, jurisdiction, rights, policy, and
+quality-ledger fields. It is a deterministic derived release, not an archive of
+raw documents or a training dataset.
 
 The active store manifest, source receipt, duplicate-cluster receipt, and
 quality ledger are required evidence. A row that cannot be rebuilt with a
@@ -34,19 +40,19 @@ from a current public checkout.
 
 ## Active governed runtime composition
 
-`configs/rag.yaml` composes six direct, explicitly hash-admitted corpus shards
-and two governed graphs totaling 1,794 nodes and 1,458 edges.
-`configs/runtime_profiles.json` is the product-selection registry; adding a
-YAML file does not activate it.
+`configs/rag.yaml` composes **five direct, explicitly hash-admitted corpus
+shards (1,306 startup rows)** and **two governed knowledge graphs totaling
+1,882 nodes and 4,101 typed edges**. `configs/runtime_profiles.json` is the
+product-selection registry; adding a YAML file does not activate it.
 
-| Artifact | Rows | Runtime role | Boundary |
+| Artifact | Size | Runtime role | Boundary |
 |---|---:|---|---|
-| Canadian source-exact evidence | 1,261 | 863 context-only; 398 require live authority | Canadian evidence remains bounded by source date and current-authority controls |
-| SoilWise + KG | 1,783 RAG rows; 1,784 graph nodes | Context only | Soil-health concepts and relations, not a soil test |
-| U.S. NRCS ESD full pack | 218,258 | Explicit U.S./NRCS/MLRA requests only | Source-exact U.S. analogue context; never Canadian decisive authority |
-| Project policy | 42 | 36 context-only; 6 decisive project safety rows | Project-authored synthesis/policy, not independent agronomic evidence |
-| Ask Science summaries | 2 | Context only | Ontario hybrid-corn historical economics and historical Daymet V4 estimates; no current rate, label, forecast or field-measurement authority |
-| Project and SoilWise graphs | 1,794 nodes; 1,458 edges | Relationship context | A graph route is not a measurement, diagnosis, or source-authority promotion |
+| Canadian source-exact evidence (`active/shards/canadian_*`) | 1,262 rows | 1,201 `context_only`; 61 `requires_live_authority` across 59 admitted sources (including 27 clean `OGL-Ontario` crop table rows) | Canadian evidence remains bounded by source date and current-authority controls |
+| Project policy (`active/shards/project_*`) | 42 rows | 36 `context_only`; 6 `decisive` project safety rows | Project-authored synthesis/policy, not independent agronomic evidence |
+| Ask Science summaries (`ask_science/v1`) | 2 rows | `context_only` | Ontario hybrid-corn historical economics and historical Daymet V4 estimates; no current rate, label, forecast or field-measurement authority |
+| SoilWise KG (`soilwise.soil_health`) | 1,784 nodes; 3,915 edges | `vocabulary_hint` (CC BY 4.0, 87.3% connected; legacy text stubs retired) | Soil-health concepts and typed relations wired into BM25F query expansion; not a soil test |
+| Canadian seed KG (`open_agronomy.curated_seed`) | 98 nodes; 186 edges | `vocabulary_hint` (Apache-2.0) | Curated Canadian agronomy vocabulary and boundary hints wired into BM25F query expansion |
+| U.S. NRCS ESD full pack (`us_nrcs/`) | 218,258 rows | Explicit U.S./NRCS/MLRA requests only (`context_only`) | Source-exact U.S. analogue context; never Canadian decisive authority |
 
 The two Ask Science summaries are admitted by
 `data/manifests/ask_science_context_admission_v2.json`, which binds the source
@@ -94,15 +100,21 @@ it is labelled U.S. analogue context and cannot establish a Canadian label,
 law, rate, threshold, calibration, or field condition. Raw archive and spatial
 bytes remain separate hash-bound optional packs.
 
-The active local retriever scores lexical matches with a BM25-like index.
-The `hybrid` value under `agno.knowledge.search_type` is a configured compatibility
-label; the current local implementation does not execute dense vector search.
-The fixed retrieval baseline is evaluated by a source-grounded suite before any
-hybrid, dense, or reranking profile can be promoted. The repository records its
-protocol in `configs/offline_corpus_retrieval_preregistration.json`, its result
-in `data/manifests/offline_corpus_retrieval_evaluation.json`, and its
-primary-source methods review in
-`docs/reviews/offline-corpus-retrieval-methods-20260819.md`.
+The active local retriever (`agno_runtime/local_index.py`) is a pure-Python
+**BM25F + bigram lexical index** coupled upstream to knowledge-graph query
+expansion (`KnowledgeGraph.expand_query` wired in
+`agno_runtime/knowledge_factory.py`). It weights title, topic, crop,
+jurisdiction, and body fields separately and expands domain terminology from the
+rebuilt SoilWise KG and curated Canadian seed KG before ranking. The `hybrid`
+value under `agno.knowledge.search_type` in `configs/rag.yaml` is a retained
+configuration compatibility label; **the current local runtime executes pure
+lexical BM25F + KG expansion and does not run dense vector embeddings or an
+Agno vector database**. The fixed retrieval baseline is evaluated by a
+source-grounded suite before any dense or reranking profile can be promoted.
+The repository records its protocol in
+`configs/offline_corpus_retrieval_preregistration.json`, its result in
+`data/manifests/offline_corpus_retrieval_evaluation.json`, and its primary-source
+methods review in `docs/reviews/offline-corpus-retrieval-methods-20260819.md`.
 
 The measured baseline is locator- and authority-compliant, but it is not a
 claim that a more complex retriever improves performance. Promotion requires a
@@ -112,19 +124,26 @@ or source-locator violations.
 See [offline data setup](operations/offline-data-setup.md) for validation and
 external-map preparation.
 
-### Prairie applied-guidance coverage
+### Canadian jurisdiction coverage
 
-The Canadian master is not provincially balanced. Its largest historical
-applied-guidance component has the following row-level jurisdiction counts:
+The active 1,306-row startup corpus is not provincially balanced. Row-level
+jurisdiction counts across the five startup shards are:
 
 | Jurisdiction | Rows | Practical interpretation |
 |---|---:|---|
-| Alberta | 511 | Strongest Prairie depth, but most historical publications remain context-only and require current local calibration for rates or thresholds |
-| Manitoba | 119 | Useful soil-fertility coverage, still bounded by date, method and current-authority checks |
-| Canada/federal | 78 | Cross-provincial context and federal material; not a substitute for provincial recommendations |
-| Saskatchewan | 10 | Detailed-soil-survey specification context, not sufficient province-specific applied crop guidance |
+| Alberta (`OGLA`) | 732 | Strongest Prairie depth, but publications remain context-only and require current local calibration for rates or thresholds |
+| Manitoba (`OpenMB`) | 383 | Broad soil-fertility, crop-management, and pest-scouting coverage, still bounded by date, method, and current-authority checks |
+| Canada / federal (`OGL-Canada`, plus 1 trilateral record) | 113 | Cross-provincial and federal context; not a substitute for provincial recommendations |
+| Ontario (`OGL-Ontario` / StatCan + 1 Ask Science card) | 28 | Clean structured crop production tables and Ontario corn economics context; not field-level rates |
+| Saskatchewan | 8 | Detailed-soil-survey specification context; still thin on province-specific applied crop guidance |
+| Project context / safety policy (`not_jurisdiction_specific`) | 42 | Project-authored operational boundaries and decisive safety rules |
 
-SoilWise adds useful soil-process concepts across all three provinces, but it does not repair the Saskatchewan applied-guidance gap and must not be presented as if it does. The conference interface therefore treats Saskatchewan mapping as a regional prior and asks for current Saskatchewan guidance before locally calibrated decisions.
+The rebuilt SoilWise KG (1,784 nodes / 3,915 typed edges, 87.3% connected) and
+Canadian seed KG (98 nodes / 186 edges) enrich query expansion across all
+provinces, but they do not repair provincial applied-guidance gaps (such as
+Saskatchewan) and must not be presented as if they do. The interface therefore
+treats regional mapping as a prior and asks for current local guidance before
+locally calibrated decisions.
 
 Every admitted runtime row carries source and lineage fields. The active policy
 records the byte hash, evidence tier, rights status, admission reason, and

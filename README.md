@@ -12,14 +12,14 @@ A synthetic demonstration field and a deterministic calculation in the desktop w
 
 ## Explore the workspace
 
-- **Map and explore:** draw or import a boundary, choose satellite or street maps, compare mapped layers, and inspect field geometry and coverage.
-- **Ask and inspect:** work with the pinned local model and typed tools, then open sources, assumptions, missing evidence, and the answer trace.
-- **Keep field records:** save dated observations and soil tests, review imported tables, and attach private references.
-- **Extend the system:** add registered capabilities, admitted sources, or model profiles through the React/FastAPI foundation and governed retrieval pipeline.
+- **Map and explore:** draw, edit inline, or import a polygon field boundary, choose satellite, street, or offline simple maps, install app-managed offline Spatial Data Packs, confirm administrative location offline in one click, and inspect field geometry and coverage.
+- **Ask and inspect:** run local GGUF models via a backend-managed `llama-server` sidecar (or an external OpenAI-compatible server via `AGRONOMY_LLM_BASE_URL`) with risk-tiered live SSE token streaming, BM25F + knowledge-graph retrieval, typed deterministic tools, and inline **Sources & checks** traces.
+- **Keep field records:** save dated observations and soil tests, review imported tables, attach private session references, and download or restore full `.zip` workspace backups.
+- **Extend the system:** add registered capabilities, admitted sources, graphs, or drop-in `.gguf` models through the React/FastAPI foundation and governed retrieval pipeline.
 
 ## Get started
 
-The exercised source-checkout target is an Apple Silicon Mac with Python 3.11 or 3.12 and Node 24 LTS. Follow [local browser setup](docs/public/operations/local-browser-setup.md) to install dependencies, then launch:
+Open Agronomy Agent runs locally across **Apple Silicon (Metal)**, **Windows (Vulkan for Intel/AMD iGPU & Radeon, CUDA for NVIDIA, CPU fallback)**, and **Linux (CUDA or CPU)** with Python 3.11 or 3.12 and Node 24 LTS. Follow [local browser setup](docs/public/operations/local-browser-setup.md) to install dependencies, then launch with one command:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/run_cockpit.py \
@@ -28,9 +28,11 @@ PYTHONPATH=src .venv/bin/python scripts/run_cockpit.py \
   --model-config configs/model.yaml
 ```
 
-Open <http://127.0.0.1:5173> and go to **Questions → Model settings**. Use the download button beside Gemma 4 E2B or E4B, then select it when it is ready. Stop with **Ctrl+C**. See the [operator guide](docs/public/operations/local-browser-setup.md) for setup, health checks, storage, and recovery.
+The backend automatically spawns, health-checks, swaps models on, and tears down a private localhost `llama-server` child process (no separate inference server needed). Power users can alternatively point `AGRONOMY_LLM_BASE_URL` at an existing OpenAI-compatible server such as Ollama or LM Studio, or drop local `.gguf` models (and optional `--mmproj` vision projectors) into the app-data `models/` folder.
 
-The active document and graph corpus is included. Optional Prairie soil maps use a separately verified [offline spatial pack](docs/public/operations/offline-data-setup.md); unavailable coverage is reported explicitly.
+Open <http://127.0.0.1:5173> and go to **Questions → Model settings**. Download a pinned GGUF profile such as Gemma 4 E2B or Gemma 4 E4B, then select it when ready. Stop with **Ctrl+C**. See the [operator guide](docs/public/operations/local-browser-setup.md) for cross-platform setup, health checks, storage, and `.zip` workspace backup/restore.
+
+The active document corpus (`1,306` clean startup chunks across 59 admitted sources) and governed knowledge graphs (SoilWise 1,784 nodes / 3,915 edges + Canadian seed 98 nodes / 186 edges) are included. Optional Prairie soil and administrative boundary maps install directly from **Data management → Map data packs** into app-managed Spatial Data Packs (see [offline data setup](docs/public/operations/offline-data-setup.md)); unavailable coverage is reported explicitly.
 
 ## Build and contribute
 
@@ -40,11 +42,7 @@ See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), and [security report
 
 ## Evaluate the current agent
 
-The [evaluation guide](docs/public/operations/release-evaluation.md) explains the
-complete comparison of raw models, the full system and hosted Luna. Results bind
-the exact source, model, cohort, arm and runtime. The [current campaign record](docs/reviews/full-evaluation-20261112.md)
-separates completed observations, diagnostic attempts and pending scientific
-review. Historical smoke panels retain their original scope.
+The [evaluation guide](docs/public/operations/release-evaluation.md) explains `scripts/run_release_evaluation.py` and `scripts/analyze_release_evaluation.py`, including `--final-suite` deduplication, the 608-case `core-608` cohort (`configs/release_evaluation_core_608_v1.json`), batched Colab L4 `llama-server` (`-np 8`) runs, and the origin-pure 6-axis `domain_expert_scorecard` (`scorecard-summary.md`, which separates hard safety failures, prose autonomy, unconditional vs. conditional model prose quality by zeroing canned verifier fallbacks on unconditional Model Expertise, end-to-end grower utility, truncation, and per-domain profiles). Results bind the exact source, model, cohort, arm and runtime. The [current campaign record](docs/reviews/full-evaluation-20261112.md) separates completed observations, diagnostic attempts and pending scientific review. Historical smoke panels retain their original scope.
 
 The separately frozen development campaign contains 560 original cases and 48 refusal and
 crop-scope regressions. It compares raw and full-system answers with two trials

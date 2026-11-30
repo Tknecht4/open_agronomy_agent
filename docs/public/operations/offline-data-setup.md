@@ -32,14 +32,17 @@ Select the stable product runtime for a native launch:
 export AGRONOMY_AGENT_RAG_CONFIG=configs/rag.yaml
 ```
 
-The stable runtime composes Canadian evidence with project seed/boundary
-corpora, SoilWise document and graph context, the project graph, and the full
-source-exact U.S. NRCS analogue pack. The U.S. shards open only for an explicit
-U.S./NRCS MLRA or ecological-site request and remain context-only. They cannot
-establish Canadian labels, law, rates, thresholds, calibration, diagnosis, or
-field conditions. Every corpus and graph is explicitly hash-bound.
-`configs/runtime_profiles.json` is the active/default registry; merely adding
-a config file cannot select it.
+The stable runtime composes **1,306 clean startup chunks** (59 admitted
+Canadian sources + project seed/boundary corpora + 2 Ask Science summaries)
+with the rebuilt **SoilWise KG** (`1,784` nodes / `3,915` typed edges, 87.3%
+connected) and **Canadian seed KG** (`98` nodes / `186` edges) wired upstream
+into BM25F query expansion, plus the on-demand source-exact U.S. NRCS analogue
+pack. The legacy SoilWise text stub shard is retired. The U.S. shards open only
+for an explicit U.S./NRCS MLRA or ecological-site request and remain
+context-only. They cannot establish Canadian labels, law, rates, thresholds,
+calibration, diagnosis, or field conditions. Every corpus and graph is
+explicitly hash-bound. `configs/runtime_profiles.json` is the active/default
+registry; merely adding a config file cannot select it.
 
 The generated profile-local
 `profiles/canada-offline-master/rag.yaml` is available for an explicit
@@ -48,9 +51,15 @@ not silently inherit the composite runtime. It is not the product default.
 Changing the process environment does not alter a running service; restart the
 API after setting it.
 
-## Prepare the optional Prairie DSS pack
+## Prepare the optional Spatial Data Packs (UI or CLI)
 
-In the local browser cockpit, **Data management → Map data packs** (`#sources?tab=packs`, also reachable from **Map & layers**) can install, verify, and remove managed offline spatial packs (`prairie-dss-v1`, `field-location-v1`, and `canada-context-boundaries-v1`) directly in the local app-data folder (`AGRONOMY_AGENT_APP_DATA_DIR` / `--app-data-dir`). Explicit `AGRONOMY_AGENT_SPATIAL_PACK_ROOT` or `AGRONOMY_AGENT_FIELD_LOCATION_PACK_ROOT` overrides take precedence over managed packs when set.
+In the local browser cockpit, **Data management → Map data packs** (`#sources?tab=packs`, also reachable from **Map & layers**) can install, verify, and remove app-managed offline Spatial Data Packs (`prairie-dss-v1`, `field-location-v1`, and `canada-context-boundaries-v1`) directly under your platform app-data directory:
+
+- **macOS:** `~/Library/Application Support/Open Agronomy/spatial-packs/`
+- **Windows:** `%LOCALAPPDATA%\Open Agronomy\spatial-packs\`
+- **Linux:** `~/.local/share/open-agronomy/spatial-packs/`
+
+You can override the root with `AGRONOMY_AGENT_APP_DATA_DIR` / `--app-data-dir`, and explicit `AGRONOMY_AGENT_SPATIAL_PACK_ROOT` or `AGRONOMY_AGENT_FIELD_LOCATION_PACK_ROOT` overrides take precedence over managed packs when set.
 
 For CLI or scripted setup, choose an empty or dedicated state directory **outside** the Git checkout. The installer has no network side effect unless `--download` is present. Begin with a dry run:
 

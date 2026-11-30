@@ -16,10 +16,10 @@ React cockpit
   -> governed documents and graph            agent.py, agno_runtime/, corpus_governance.py
   -> registered deterministic capabilities  capability_registry.py, capability_planner.py,
                                              tool_planner.py, local_tools.py, tools/
-  -> prompt and local generation             agent.py
+  -> prompt and local generation             agent.py, inference/ (managed llama-server / HTTP SSE)
   -> verification and consequence policy     answer_verifier.py, answer_safety.py,
                                              answerability.py, high_consequence.py
-  -> structured response and trace           answer_renderer.py, execution_core.py
+  -> risk-tiered SSE stream and trace        answer_renderer.py, execution_core.py, server/routers/sessions.py
   -> persistence                             server/storage/
 ```
 
@@ -32,18 +32,18 @@ path observed; it is not a second agent implementation.
 
 | Area | Canonical owner | Notes |
 |---|---|---|
-| Product composition | `server/app.py`, `server/deps.py`, `server/auth.py`, `server/routers/` | Thin FastAPI factory, local auth/pairing, and domain HTTP routers (`system`, `sessions`, `fields`, `geo`) |
-| Conversational execution | `server/services/chat_service.py` | Product orchestration and stage observations |
-| Agronomy kernel/model | `agent.py` | Resource loading, prompt construction, MLX generation, legacy evaluator path |
+| Product composition | `server/app.py`, `server/deps.py`, `server/auth.py`, `server/routers/` | Thin FastAPI factory, `lifespan`-managed `llama-server` sidecar, local auth/pairing, and domain HTTP routers (`system`, `sessions`, `fields`, `geo`) |
+| Conversational execution | `server/services/chat_service.py` | Product orchestration, risk-tiered live SSE streaming (`low`/`medium` stream live; `high`/`regulated` hold until verified), and stage observations |
+| Agronomy kernel & local inference | `agent.py`, `inference/` | Resource loading, prompt construction, managed cross-platform `llama-server` (GGUF on Metal/Vulkan/CUDA/CPU) + OpenAI-compatible HTTP SSE client (`AGRONOMY_LLM_BASE_URL` override, drop-in `.gguf`, optional `--mmproj`) |
 | Planning/routing | `router.py`, `decision_contract.py`, `capability_planner.py`, `tool_planner.py` | Router classifies; planners own capability selection |
-| Evidence/retrieval | `evidence_*.py`, `context_packer.py`, `agno_runtime/`, `corpus_governance.py` | Preserve provenance, applicability, authority, and admission |
+| Evidence/retrieval | `evidence_*.py`, `context_packer.py`, `agno_runtime/{local_index,knowledge_factory,knowledge_graph}.py`, `corpus_governance.py` | Multi-field BM25F + bigram lexical index (`1,306` clean startup rows across 59 admitted sources) with upstream SoilWise (`1,784` nodes / `3,915` edges) + Canadian seed (`98` nodes / `186` edges) KG query expansion; preserves provenance, applicability, authority, and admission |
 | Candidate general-method transfer | `method_context.py`, `query_context.py`, `decision_contract.py` | Country-scoped method obligations and source/applicability separation; active profile has no method release |
 | Safety/verification | `answerability.py`, `answer_verifier.py`, `answer_safety.py`, `high_consequence.py` | Validation cannot create evidence or current authority |
 | Deterministic tools | `agronomic_calculations.py`, `local_tools.py`, `tools/` | Supported calculations bypass model drafting |
 | Supplied arithmetic inputs | `arithmetic_input_roles.py`, `foundation_math_parser.py`, `seed_establishment.py`, `supplied_water_parser.py`, `supplied_model_parser.py`, `supplied_model_arithmetic.py`, `request_scope.py` | Shared noncapturing operand names; typed parsers retain numeric/unit validation and whole-request guards retain additional work |
 | Public adapters | `local_tools.py`, `server/services/chat_service.py` | Network/cache/jurisdiction dependent; unavailable is a typed state |
-| Persistence | `server/storage/db.py`, `server/storage/{sqlite_base,schema,session_store,local_workspace_store,field_store,backup}.py` | Local SQLite only; serializes cursor scopes on its shared connection with outermost commit/rollback ownership, atomic personal workspace creation, and crash-safe zip backup/restore via `server/services/workspace_backup_service.py`; Postgres was removed |
-| Local runtime services | `server/observability.py`, `server/services/knowledge_coverage_service.py` | Local structured access logging and installed offline corpus/graph inventory; hosted Redis/S3/rate-limit/OTel stubs were removed |
+| Persistence | `server/storage/db.py`, `server/storage/{sqlite_base,schema,session_store,local_workspace_store,field_store,backup}.py` | Local SQLite only; serializes cursor scopes on its shared connection with outermost commit/rollback ownership, atomic personal workspace creation, and crash-safe `.zip` backup/restore via `server/services/workspace_backup_service.py` |
+| Local runtime services | `server/observability.py`, `server/services/knowledge_coverage_service.py`, `server/services/spatial_pack_service.py` | Local structured access logging, installed offline corpus/graph inventory, and app-managed offline Spatial Data Packs under `<app_data_dir>/spatial-packs/` |
 | Training helpers | `training/` | Offline maintainer tooling only; no current Canadian source is training-authorized |
 | UI | `frontend/src/` | React cockpit, map, field state, and answer evidence |
 | Reviewed field tables | `field_data.py`, `server/storage/field_data_store.py`, `server/storage/field_source_blobs.py`, `field_data_capability.py` | Bounded intake, workspace-scoped compressed original bytes, immutable mappings, private field queries and registered result lineage; explicit reversible SQLite migration |
@@ -76,13 +76,21 @@ inventory does not execute tests or inference.
 3. `run_v3_competence_candidate.py` freezes a larger candidate matrix and
    process/ledger contracts. A real production executor and current authority
    are still required; its dry run is orchestration QA, not model evidence.
-4. `run_release_evaluation.py` loads `configs/release_evaluation_v1.json` and
-   composes instrument, capability, retrieval, field-data, product-contract and
+4. `run_release_evaluation.py` loads `configs/release_evaluation_v1.json`,
+   `configs/release_evaluation_core_608_v1.json` (`core-608`), or
+   `--final-suite` (`configs/final_evaluation_suite_v1.json`, with optional
+   `--deduplicate-questions` via `final_evaluation.py`) and composes
+   instrument, capability, retrieval, field-data, product-contract and
    performance checks with scenario execution through `execute_agent_request`.
    `release_evaluation.py` owns validated plans and identities,
-   `release_eval_executor.py` owns isolated persisted product cells,
-   `release_eval_runner.py` owns workers and immutable retention, and
-   `release_eval_analysis.py` owns lane-specific summaries and matched gates;
+   `release_eval_executor.py` owns isolated persisted product cells (including
+   opt-in `--process-policy persistent_worker`),
+   `release_eval_runner.py` owns workers (including batched Colab L4
+   `llama-server -np 8` runs) and immutable retention,
+   `release_eval_analysis.py` owns lane-specific summaries and matched gates,
+   `release_eval_model_metrics.py` owns fixed-denominator metrics and the
+   origin-pure 6-axis `domain_expert_scorecard` (`scorecard-summary.md`,
+   zeroing canned verifier fallbacks on unconditional Model Expertise), and
    `release_eval_reanalysis.py` verifies and recomputes retained evidence offline.
    Raw and kernel reference arms remain ablations with their own execution
    boundaries; synthetic backend faults run only with declared mock cases.
@@ -178,9 +186,6 @@ is not a useful cleanup target by itself.
   directory because frozen hashes constrain moves.
 - Large runtime data dominates clone size and should eventually be distributed
   as a verified release asset or dataset package.
-- Postgres, Redis, and S3 scale-out code and hosted multi-tenant APIs were removed after
-  the local-private product decision. Retired namespaced environment variables
-  fail closed instead of silently implying remote persistence.
 
 See `AGENTS.md` for safe repository work and
 `docs/reviews/repository-cleanup-investigation-20260926.md` for the current
@@ -199,16 +204,14 @@ budget receipt hash bind this change within evidence selection and prompt
 assembly. This is a new prompt policy, so it requires a new evaluation run identity;
 old single-turn results do not validate multi-turn behavior or model portability.
 
-MLX exposes exact template counts, explicitly declared native capacity, scoped
-KV caching and phase measurements. Backend capabilities may be unavailable; the
-UI labels estimates and missing measurements instead of inferring native capacity
-or speed from streamed display events. The full saved transcript and the active
-model window are separate representations.
-
-Replay overrides are ephemeral and reauthorize field access. Prompt history excludes
-replay outputs and stops before the original turn at the root of a replay chain;
-the immediate parent remains recorded separately for lineage. Replays use current
-code, authorized field context and feedback, not guaranteed original prompt bytes.
+The managed `llama-server` backend exposes exact template token counts
+(`/apply-template` + `/tokenize`), dynamic native capacity and vision
+capabilities (`/props`), prefix KV caching (`cache_prompt`), and per-call phase
+timings (`timings`). External OpenAI-compatible servers may omit native
+tokenization or timing endpoints; the UI labels estimates and missing
+measurements instead of inferring native capacity or speed from streamed display
+events. The full saved transcript and the active model window are separate
+representations.
 
 
 ### Shared optical processing
