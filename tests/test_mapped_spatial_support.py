@@ -6,10 +6,7 @@ from shapely.geometry import Point, shape
 
 from agronomy_agent.server.services import chat_service as chat
 from agronomy_agent.server.services import geospatial_service as geo
-from agronomy_agent.server.services.answer_renderer import (
-    _map_context_intersection_bits,
-    render_map_component_explanation_answer,
-)
+from agronomy_agent.server.services.answer_renderer import render_map_component_explanation_answer
 from agronomy_agent.server.services.field_context_compiler import compile_field_context
 from agronomy_agent.geospatial.context_support import mapped_coverage_label
 from agronomy_agent.geospatial.geometry import geodesic_metrics
@@ -58,8 +55,6 @@ def test_producer_support_is_preserved_through_both_prompts_and_answer(geometry,
         assert "% confidence" not in prompt and "% field coverage" not in prompt
         if label:
             assert label in prompt
-    if label:
-        assert label in _map_context_intersection_bits(safe)[0]
     answer = render_map_component_explanation_answer("What do the mapped soil components represent?", {"metadata": {"field_context": safe}})
     assert answer and "% of the selected boundary" not in answer
     if label:

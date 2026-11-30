@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from threading import RLock, current_thread
 from time import perf_counter
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import httpx
 import yaml
@@ -1788,8 +1788,53 @@ def build_context(
     field_query_expansion = tuple(
         value for value in (query_signals.primary_region, query_signals.primary_crop) if value
     )
+    _bm25_memo: dict[tuple[Any, ...], list[RetrievedDoc]] = {}
+
+    def _search_retriever(
+        retriever: Any,
+        query_text: str,
+        *,
+        top_k: int,
+        allowed_roles: Any = (),
+        source_types: Any = (),
+        retrieval_policies: Any = ("standard", "context_only"),
+        query_expansion: Any = (),
+        jurisdictions: Any = None,
+        strict_jurisdictions: bool = False,
+    ) -> list[RetrievedDoc]:
+        memo_key = (
+            id(retriever),
+            " ".join(str(query_text).strip().lower().split()),
+            int(top_k),
+            tuple(sorted(str(v).strip().lower() for v in (allowed_roles or ()) if str(v).strip())),
+            tuple(sorted(str(v).strip().lower() for v in (source_types or ()) if str(v).strip())),
+            tuple(sorted(str(v).strip().lower() for v in (retrieval_policies or ()) if str(v).strip())),
+            tuple(str(v).strip().lower() for v in (query_expansion or ()) if str(v).strip()),
+            tuple(sorted(str(v).strip().lower() for v in (jurisdictions or ()) if str(v).strip())),
+            bool(strict_jurisdictions),
+        )
+        cached = _bm25_memo.get(memo_key)
+        if cached is not None:
+            return list(cached)
+        search_kwargs: dict[str, Any] = {
+            "top_k": top_k,
+            "allowed_roles": allowed_roles,
+            "source_types": source_types,
+            "retrieval_policies": retrieval_policies,
+        }
+        if query_expansion:
+            search_kwargs["query_expansion"] = query_expansion
+        if jurisdictions:
+            search_kwargs["jurisdictions"] = jurisdictions
+        if strict_jurisdictions:
+            search_kwargs["strict_jurisdictions"] = True
+        results = list(retriever.search(query_text, **search_kwargs))
+        _bm25_memo[memo_key] = results
+        return list(results)
+
     raw_docs = (
-        loaded.retriever.search(
+        _search_retriever(
+            loaded.retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1805,7 +1850,8 @@ def build_context(
     if document_retrieval_enabled and explanation_focus:
         # Merge literal concept candidates into the raw lane; all ordinary
         # query-fit, authority, governance and budget gates still follow.
-        focus_docs = loaded.retriever.search(
+        focus_docs = _search_retriever(
+            loaded.retriever,
             explanation_focus,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1815,7 +1861,8 @@ def build_context(
         raw_ids = {doc.doc_id for doc in raw_docs}
         raw_docs = [*raw_docs, *(doc for doc in focus_docs if doc.doc_id not in raw_ids)]
     private_raw_docs = (
-        loaded.private_retriever.search(
+        _search_retriever(
+            loaded.private_retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1829,7 +1876,8 @@ def build_context(
     on_demand_docs = [
         doc
         for release in loaded.on_demand_releases
-        for doc in release.search(
+        for doc in _search_retriever(
+            release,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1839,7 +1887,8 @@ def build_context(
         )
     ] if document_retrieval_enabled else []
     local_jurisdiction_docs = (
-        loaded.retriever.search(
+        _search_retriever(
+            loaded.retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1852,7 +1901,8 @@ def build_context(
         else []
     )
     private_local_jurisdiction_docs = (
-        loaded.private_retriever.search(
+        _search_retriever(
+            loaded.private_retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1867,7 +1917,8 @@ def build_context(
         else []
     )
     regional_docs = (
-        loaded.retriever.search(
+        _search_retriever(
+            loaded.retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1879,7 +1930,8 @@ def build_context(
         else []
     )
     country_regional_docs = (
-        loaded.retriever.search(
+        _search_retriever(
+            loaded.retriever,
             question,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1895,7 +1947,8 @@ def build_context(
         else []
     )
     capsule_docs = (
-        loaded.retriever.search(
+        _search_retriever(
+            loaded.retriever,
             decision_capsule.retrieval_query,
             top_k=raw_candidate_k,
             allowed_roles=filters.get("audience") or (),
@@ -1929,7 +1982,8 @@ def build_context(
         }
         for contract_query in decision_contract.retrieval_queries[:8]:
             method_query = contract_query in method_queries
-            contract_query_docs[contract_query] = loaded.retriever.search(
+            contract_query_docs[contract_query] = _search_retriever(
+                loaded.retriever,
                 contract_query,
                 top_k=raw_candidate_k,
                 allowed_roles=filters.get("audience") or (),
@@ -3222,7 +3276,12 @@ class MLXGenerator:
             return cache, rest, cached_tokens, "prepared_this_request"
         return None, prompt_tokens, 0, "miss"
 
-    def generate(self, messages: list[dict[str, str]]) -> str:
+    def generate(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        on_token: Callable[[dict[str, Any]], None] | None = None,
+    ) -> str:
         queued_at = perf_counter()
         scope = self._cache_scope
         return str(_run_on_mlx_thread(
@@ -3230,6 +3289,7 @@ class MLXGenerator:
                 messages, cache_scope=scope,
                 queue_wait_ms=round((perf_counter() - queued_at) * 1000.0, 3),
                 request_started_at=queued_at,
+                on_token=on_token,
             )
         ))
 
@@ -3240,6 +3300,7 @@ class MLXGenerator:
         cache_scope: str | None = None,
         queue_wait_ms: float | None = None,
         request_started_at: float | None = None,
+        on_token: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
         request_started_at = request_started_at or perf_counter()
         # A failed/reused call must not expose the preceding call's terminal data.
@@ -3257,6 +3318,7 @@ class MLXGenerator:
                 output = self._generate_locked(
                     messages, cache_scope=cache_scope,
                     request_started_at=request_started_at,
+                    on_token=on_token,
                 )
                 if not loaded_now and self._pending_model_load_ms is not None:
                     model_load_ms = self._pending_model_load_ms
@@ -3280,6 +3342,7 @@ class MLXGenerator:
         self, messages: list[dict[str, str]], *,
         cache_scope: str | None = None,
         request_started_at: float | None = None,
+        on_token: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
         from mlx_lm import generate, stream_generate
         from mlx_lm.sample_utils import make_sampler
@@ -3316,10 +3379,12 @@ class MLXGenerator:
                 }
             )
         tokenization_started = perf_counter()
-        prompt = self._tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-        template_ms = round((perf_counter() - tokenization_started) * 1000.0, 3)
         sampler = make_sampler(temp=self.temperature, top_p=self.top_p, top_k=self.top_k)
         if not self.use_stream_generate and self._draft_model is None:
+            prompt = self._tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+            )
+            template_ms = round((perf_counter() - tokenization_started) * 1000.0, 3)
             generation_started = perf_counter()
             output = str(
                 generate(
@@ -3358,11 +3423,23 @@ class MLXGenerator:
                 enable_thinking=False,
             )
         )
+        prompt_text = (
+            str(
+                self._tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    enable_thinking=False,
+                )
+            )
+            if self.prompt_cache_enabled and self._draft_model is None
+            else ""
+        )
         tokenization_ms = round((perf_counter() - tokenization_started) * 1000.0, 3)
         cache_started = perf_counter()
         prompt_cache, generation_prompt, cached_prompt_tokens, prompt_cache_status = self._prepare_prompt_cache(
             messages,
-            str(prompt),
+            prompt_text,
             prompt_tokens,
             scope=cache_scope,
         )
@@ -3375,6 +3452,22 @@ class MLXGenerator:
         draft_fallback_reason: str | None = None
         first_token_at: float | None = None
         stream_started = perf_counter()
+
+        def _notify_token(token_text: str, tokens_so_far: int, response_obj: Any) -> None:
+            if on_token is None:
+                return
+            tps_val = getattr(response_obj, "generation_tps", None)
+            try:
+                on_token(
+                    {
+                        "text": token_text,
+                        "generation_tokens": tokens_so_far,
+                        "generation_tps": float(tps_val) if tps_val is not None else None,
+                    }
+                )
+            except Exception:
+                pass
+
         try:
             token_stream = stream_generate(
                 self._model,
@@ -3394,11 +3487,13 @@ class MLXGenerator:
             for response in token_stream:
                 if first_token_at is None:
                     first_token_at = perf_counter()
-                chunks.append(str(response.text or ""))
+                token_text = str(response.text or "")
+                chunks.append(token_text)
                 final_response = response
                 total_tokens = int(getattr(response, "generation_tokens", total_tokens) or total_tokens)
                 if getattr(response, "from_draft", False):
                     from_draft += 1
+                _notify_token(token_text, total_tokens, response)
         except ValueError as exc:
             if self._draft_model is None or "Speculative decoding" not in str(exc):
                 raise
@@ -3429,9 +3524,11 @@ class MLXGenerator:
             ):
                 if first_token_at is None:
                     first_token_at = perf_counter()
-                chunks.append(str(response.text or ""))
+                token_text = str(response.text or "")
+                chunks.append(token_text)
                 final_response = response
                 total_tokens = int(getattr(response, "generation_tokens", total_tokens) or total_tokens)
+                _notify_token(token_text, total_tokens, response)
         stream_ended = perf_counter()
         self.last_generation_stats = {
             "streamed": True,
@@ -5204,7 +5301,12 @@ def generate_answer(
     if deterministic_output is not None or raw_model_arm or source_grounded or os.environ.get("AGRONOMY_AGENT_DISABLE_ANSWER_NORMALIZATION", "").lower() in {"1", "true", "yes", "on"}:
         output = raw_output.strip()
     else:
-        output = normalize_general_answer(raw_output, question=question, route=context.route if context is not None else None)
+        output = normalize_general_answer(
+            raw_output,
+            question=question,
+            route=context.route if context is not None else None,
+            apply_safety_postconditions=False,
+        )
     if deterministic_output is None and not raw_model_arm and not source_grounded and not objective_multiple_choice:
         output = enforce_answer_safety_postconditions(
             output,

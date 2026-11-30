@@ -141,7 +141,7 @@ class CreateTurnRequest(BaseModel):
     client_operation_id: UUID | None = None
     model_id: str | None = None
     rag_config: str | None = None
-    max_tokens: int = 360
+    max_tokens: int = 640
     session_context: dict[str, Any] = Field(default_factory=dict)
     trace_options: TraceOptions = Field(default_factory=TraceOptions)
     readiness_binding: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
