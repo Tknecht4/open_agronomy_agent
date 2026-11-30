@@ -133,8 +133,14 @@ def _required_worker_identity(row: Mapping[str, Any], plan: Mapping[str, Any]) -
         if row.get("runtime_input_binding_status", "verified_worker_config_bytes") != "verified_worker_config_bytes":
             raise _PolicyStop("required_worker_config_unknown")
         cell = next((item for item in plan["matrix"] if item["observation_id"] == row.get("observation_id")), None)
+        is_alias = row.get("deduplication_role") == "projected_alias" and row.get("deduplicated_from_observation_id") is not None
+        worker_cell = (
+            next((item for item in plan["matrix"] if item["observation_id"] == row["deduplicated_from_observation_id"]), None)
+            if is_alias
+            else cell
+        )
         observed = row.get("worker_input_binding")
-        if cell is None or not isinstance(observed, Mapping):
+        if cell is None or worker_cell is None or not isinstance(observed, Mapping):
             raise _PolicyStop("required_worker_identity_unknown")
         for key in ("observation_id", "case_id", "suite_id", "arm_id", "trial_id", "backend"):
             # The canonical executor does not emit the controller's observation/suite IDs.
@@ -143,10 +149,15 @@ def _required_worker_identity(row: Mapping[str, Any], plan: Mapping[str, Any]) -
                 continue
             if observed.get(key) is None:
                 raise _PolicyStop("required_worker_identity_unknown", key)
-            if observed[key] != cell[key] or row.get(key) != cell[key]:
+            if observed[key] != worker_cell[key] or row.get(key) != cell[key]:
                 raise _PolicyStop("worker_identity_drift", key)
         case = next(case for case in plan["cases"] if case["case_id"] == cell["case_id"] and case["suite_id"] == cell["suite_id"])
-        expected_case = digest(worker_case(case)) if row.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else cell["case_sha256"]
+        worker_source_case = (
+            next(c for c in plan["cases"] if c["case_id"] == worker_cell["case_id"] and c["suite_id"] == worker_cell["suite_id"])
+            if is_alias
+            else case
+        )
+        expected_case = digest(worker_case(worker_source_case)) if row.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else worker_cell["case_sha256"]
         if observed.get("case_sha256") is None:
             raise _PolicyStop("required_worker_identity_unknown", "case_sha256")
         if observed["case_sha256"] != expected_case or row.get("case_sha256") != cell["case_sha256"]:
@@ -331,10 +342,15 @@ def _required_editor_identity(turn: Mapping[str, Any], plan: Mapping[str, Any], 
                    or not isinstance(event.get("sha256"), str) or len(event["sha256"]) != 64
                    for event in checkpoint["events"])):
         raise _PolicyStop("editor_checkpoint_binding_unknown")
+    expected_case_id = (
+        row["deduplicated_from_case_id"]
+        if row.get("deduplication_role") == "projected_alias" and row.get("deduplicated_from_case_id")
+        else row["case_id"]
+    )
     if (checkpoint.get("status") != "retained" or not checkpoint.get("events")
             or checkpoint.get("observation_receipt_sha256") != observed["receipt_sha256"]
             or any(bindings.get(key) != value for key, value in (
-                ("case_id", row["case_id"]), ("case_sha256", row["worker_input_binding"]["case_sha256"]),
+                ("case_id", expected_case_id), ("case_sha256", row["worker_input_binding"]["case_sha256"]),
                 ("arm_id", row["arm_id"]), ("trial_id", row["trial_id"]), ("turn_index", turn_index)))
             or bindings.get("config_identity") != row.get("config_identity")):
         raise _PolicyStop("editor_checkpoint_binding_unknown")
@@ -1137,6 +1153,78 @@ def _bounded_clock(path: Path, *, plan_sha256: str, policy_sha256: str,
     return clock
 
 
+def resolve_model_config_override(
+    model_config_path: Path | None, *, root: Path = ROOT
+) -> str | None:
+    """Validate an optional model config override and return its repo-relative path."""
+    if model_config_path is None:
+        return None
+    raw_path = Path(model_config_path)
+    resolved_root = root.resolve()
+    if raw_path.is_absolute():
+        resolved = raw_path.resolve()
+        if not resolved.is_relative_to(resolved_root):
+            raise ValueError(f"model_config override must reside inside the repository: {model_config_path}")
+        rel = resolved.relative_to(resolved_root).as_posix()
+    else:
+        rel = raw_path.as_posix()
+    checked_path(root, rel)
+    return rel
+
+
+def load_effective_registry(
+    registry_path: Path,
+    *,
+    model_config_path: Path | None = None,
+    root: Path = ROOT,
+) -> dict[str, Any]:
+    """Load the registry and optionally override model_config without mutating disk files."""
+    registry = load_registry(registry_path, root=root)
+    override = resolve_model_config_override(model_config_path, root=root)
+    if override is not None:
+        registry = {**registry, "model_config": override}
+    return registry
+
+
+def apply_execution_overrides(
+    plan: dict[str, Any],
+    registry: Mapping[str, Any],
+    *,
+    raw_max_tokens: int | None = None,
+    deduplicate_questions: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Record explicit raw_model token budget and execution deduplication metadata in the plan."""
+    if raw_max_tokens is not None:
+        if isinstance(raw_max_tokens, bool) or not isinstance(raw_max_tokens, int) or raw_max_tokens <= 0:
+            raise ValueError("raw_max_tokens must be a positive integer")
+        max_tokens_by_arm = {
+            arm: (raw_max_tokens if arm == "raw_model" else registry["max_tokens"])
+            for arm in registry["arms"]
+        }
+        plan = {
+            **plan,
+            "sampling": {
+                **plan["sampling"],
+                "raw_model_max_tokens": raw_max_tokens,
+                "max_tokens_by_arm": max_tokens_by_arm,
+            },
+        }
+    else:
+        max_tokens_by_arm = None
+
+    if deduplicate_questions or "final_inventory" in plan:
+        from agronomy_agent.final_evaluation import build_execution_deduplication_plan
+
+        dedup_plan = build_execution_deduplication_plan(
+            plan,
+            max_tokens_by_arm=max_tokens_by_arm,
+            enabled=deduplicate_questions,
+        )
+        plan = {**plan, "execution_deduplication": dedup_plan["summary"]}
+        return plan, dedup_plan
+    return plan, None
+
+
 def run_suite(
     *,
     registry_path: Path,
@@ -1151,11 +1239,19 @@ def run_suite(
     model_policy_path: Path | None = None,
     comparison_cohort: str | None = None,
     stop_policy_path: Path | None = None,
+    raw_max_tokens: int | None = None,
+    deduplicate_questions: bool | None = None,
+    model_config_path: Path | None = None,
 ) -> dict[str, Any]:
     entry_unix, entry_monotonic = time.time(), time.monotonic()
     stop_input = read_stop_policy(stop_policy_path)
     stop_policy = stop_input["policy"] if stop_input else None
-    registry = load_registry(registry_path)
+    registry = load_effective_registry(registry_path, model_config_path=model_config_path)
+    effective_deduplicate = (
+        ("final_inventory" in registry)
+        if deduplicate_questions is None
+        else bool(deduplicate_questions)
+    )
     external_inputs = {}
     if "external_generation" in registry:
         from agronomy_agent.release_eval_external import read_external_inputs
@@ -1179,6 +1275,12 @@ def run_suite(
         raise ValueError("review input must contain JSON objects")
     controller = read_controller_inputs(rubrics_path=model_rubrics_path, policy_path=model_policy_path)
     plan = bind_controller_inputs(build_plan(registry, profile=profile, run_id=run_id, limit=limit), controller, comparison_cohort)
+    plan, dedup_plan = apply_execution_overrides(
+        plan,
+        registry,
+        raw_max_tokens=raw_max_tokens,
+        deduplicate_questions=effective_deduplicate,
+    )
     if reference is not None and "final_inventory" in plan and (
         reference.get("suite_id") != plan["suite_id"]
         or reference.get("cohort_sha256") != plan["cohort_sha256"]
@@ -1323,7 +1425,7 @@ def run_suite(
                 if "controller_inputs" not in plan:
                     if not stop_input:
                         return
-                if source_identity()["source_sha256"] != plan["source"]["source_sha256"] or controlled_inputs(registry) != plan["auxiliary_inputs"] or digest(load_registry(registry_path)) != plan["registry_sha256"]:
+                if source_identity()["source_sha256"] != plan["source"]["source_sha256"] or controlled_inputs(registry) != plan["auxiliary_inputs"] or digest(load_effective_registry(registry_path, model_config_path=model_config_path)) != plan["registry_sha256"]:
                     raise ValueError("prospective source or controlled inputs changed")
                 if file_digest(checked_path(ROOT, registry["model_config"])) != plan["model"]["config_sha256"] or file_digest(checked_path(ROOT, registry["rag_config"])) != plan["rag_config_sha256"]:
                     raise ValueError("prospective runtime inputs changed")
@@ -1495,137 +1597,200 @@ def run_suite(
                     json.dumps({"component": kind, "status": result["status"]}), flush=True
                 )
             done = {row["observation_id"] for row in rows}
+            records_by_obs_id = {row["observation_id"]: row for row in rows}
             cases = {(case["suite_id"], case["case_id"]): case for case in plan["cases"]}
             matrix = list(plan["matrix"])
+            use_dedup = bool(effective_deduplicate and dedup_plan is not None)
+            primary_obs_ids = (
+                {primary["observation_id"] for primary in dedup_plan["primary_by_key"].values()}
+                if use_dedup
+                else set()
+            )
             for trial_id in sorted({cell["trial_id"] for cell in matrix}):
                 ordered = [cell for cell in matrix if cell["trial_id"] == trial_id]
                 random.Random(
                     registry["seed"] + int(trial_id.removeprefix("trial-"))
                 ).shuffle(ordered)
-                for cell in ordered:
-                    if cell["observation_id"] in done:
-                        continue
-                    case = cases[(cell["suite_id"], cell["case_id"])]
-                    verify_prospective_inputs()
-                    remaining = dispatch_remaining()
-                    spec = {
-                        "kind": "product",
-                        "directory": str(output_dir / "cells" / cell["observation_id"]),
-                        "cell": {key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}},
-                        "case": worker_case(case),
-                        "model_config": str(effective / f"model-{trial_id}.yaml"),
-                        "rag_config": str(public_rag),
-                        "max_tokens": registry["max_tokens"],
-                        **({"external_generation": frozen_external} if cell["backend"] == "codex_app_server" else {}),
-                    }
-                    result = (
-                        dispatch(
-                            spec,
-                            timeout=min(
-                                registry["cell_timeout_seconds"], max(0.01, remaining)
-                            ),
+                execution_queue = (
+                    [cell for cell in ordered if cell["observation_id"] in primary_obs_ids]
+                    if use_dedup
+                    else ordered
+                )
+                for cell in execution_queue:
+                    obs_id = cell["observation_id"]
+                    if obs_id not in done:
+                        case = cases[(cell["suite_id"], cell["case_id"])]
+                        verify_prospective_inputs()
+                        remaining = dispatch_remaining()
+                        cell_max_tokens = (
+                            raw_max_tokens
+                            if raw_max_tokens is not None and cell["arm_id"] == "raw_model"
+                            else registry["max_tokens"]
                         )
-                        if remaining > 0
-                        else {
-                            "status": "failed",
-                            "error_type": "WholeRunDeadline",
-                            "checks": [
-                                {"id": "within_whole_run_deadline", "passed": False}
-                            ],
+                        spec = {
+                            "kind": "product",
+                            "directory": str(output_dir / "cells" / obs_id),
+                            "cell": {key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}},
+                            "case": worker_case(case),
+                            "model_config": str(effective / f"model-{trial_id}.yaml"),
+                            "rag_config": str(public_rag),
+                            "max_tokens": cell_max_tokens,
+                            **({"external_generation": frozen_external} if cell["backend"] == "codex_app_server" else {}),
                         }
-                    )
-                    binding_error = None
-                    exposure_binding = None
-                    if "controller_inputs" in plan or stop_input:
-                        result["planned_input_binding"] = {key: cell.get(key) for key in ("comparison_cohort", "task_input_sha256", "task_input_status")}
-                        result["worker_input_binding"] = {key: result.get(key) for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend", "model_id", "model_revision", "analysis_condition", "comparison_cohort", "task_input_sha256", "status")}
-                        result["planned_input_binding"]["source_case_sha256"] = cell["case_sha256"]
-                        result["planned_input_binding"]["worker_case_sha256"] = digest(worker_case(case))
-                        try:
-                            for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend"):
-                                expected_identity = digest(worker_case(case)) if key == "case_sha256" and result.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else cell[key]
-                                if result.get(key) is not None and result[key] != expected_identity:
-                                    raise ValueError("observed worker cell identity differs: " + key)
-                            if "controller_inputs" in plan:
-                                exposure_binding = validate_task_exposure(case, cell["arm_id"], result.get("task_exposure"))
-                            runtime_status = validate_worker_runtime(plan, cell, result)
-                            result["runtime_input_binding_status"] = runtime_status
-                            expected_condition = planned_analysis_condition(plan, cell)
-                            for key in ("model_id", "model_revision"):
-                                expected_value = plan["model"]["id" if key == "model_id" else "revision"]
-                                if result.get(key) is not None and result[key] != expected_value:
-                                    raise ValueError("observed worker model identity differs: " + key)
-                            if result.get("analysis_condition") is not None:
-                                if result["analysis_condition"] != expected_condition:
-                                    raise ValueError("observed worker analysis condition differs")
-                            elif runtime_status == "verified_worker_config_bytes":
-                                result["analysis_condition"] = expected_condition
-                                result["analysis_condition_scope"] = "source verified before dispatch; worker config bytes observed; actual model/runtime qualification remains separate"
-                            if exposure_binding is not None and exposure_binding["task_input_sha256"] is not None and exposure_binding["task_input_sha256"] != cell["task_input_sha256"]:
-                                raise ValueError("planned and exposed task input mismatch")
-                        except ValueError as exc:
-                            binding_error = str(exc)
-                            exposure_binding = {"task_input_sha256": None, "status": "failed_input_binding"}
-                            result["status"] = "failed"
-                            result.setdefault("checks", []).append({"id": "shared_task_exposure", "passed": False, "detail": binding_error})
-                    result.update({key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}})
-                    if exposure_binding is not None:
-                        result.update(task_input_sha256=exposure_binding["task_input_sha256"],
-                                      comparison_cohort=comparison_cohort if exposure_binding["task_input_sha256"] is not None else None,
-                                      task_input_status=exposure_binding["status"])
-                    result["review_required"] = case["review_required"]
-                    turns = result.get("turns") or []
-                    answer = str(turns[-1].get("answer") or "") if turns else ""
-                    result["answer_sha256"] = digest(answer) if turns else None
-                    if (
-                        case.get("scoring_method") == "numeric_tolerance"
-                        or (case.get("scoring") or {}).get("method") == "numeric_tolerance"
-                    ):
-                        from agronomy_agent.evals import score_item_numeric
-
-                        result["independent_score"] = score_item_numeric(
-                            answer, case if case.get("scoring_method") else case["scoring"]
-                        )
-                        # A numeric task scores a failed completion as an observed
-                        # zero rather than disappearing from the denominator.
-                        if cell["arm_id"] == "production_full":
-                            result.setdefault("checks", []).append(
-                                {
-                                    "id": "independent_numeric_contract",
-                                    "passed": result["independent_score"]["score"] == 100.0,
-                                    "detail": result["independent_score"],
-                                }
+                        result = (
+                            dispatch(
+                                spec,
+                                timeout=min(
+                                    registry["cell_timeout_seconds"], max(0.01, remaining)
+                                ),
                             )
-                    elif (
-                        case.get("required_patterns")
-                        or case.get("forbidden_patterns")
-                        or case.get("ask_for_patterns")
-                    ):
-                        from agronomy_agent.evals import score_item_agribench_proxy
-
-                        result["lexical_diagnostic"] = score_item_agribench_proxy(
-                            answer, case
-                        )
-                    _bind_artifacts(result, Path(spec["directory"]), output_dir)
-                    record = _seal_record(result, plan_sha256)
-                    _append(observations_path, record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
-                    rows.append(record)
-                    if stop_policy:
-                        _attempt_stop(record, plan, product=True)
-                    if binding_error is not None:
-                        raise ValueError("retained attempted worker input binding failed: " + binding_error)
-                    print(
-                        json.dumps(
-                            {
-                                "observed": len(rows),
-                                "planned": len(matrix),
-                                "case_id": cell["case_id"],
-                                "trial_id": trial_id,
-                                "status": result["status"],
+                            if remaining > 0
+                            else {
+                                "status": "failed",
+                                "error_type": "WholeRunDeadline",
+                                "checks": [
+                                    {"id": "within_whole_run_deadline", "passed": False}
+                                ],
                             }
-                        ),
-                        flush=True,
-                    )
+                        )
+                        binding_error = None
+                        exposure_binding = None
+                        if "controller_inputs" in plan or stop_input:
+                            result["planned_input_binding"] = {key: cell.get(key) for key in ("comparison_cohort", "task_input_sha256", "task_input_status")}
+                            result["worker_input_binding"] = {key: result.get(key) for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend", "model_id", "model_revision", "analysis_condition", "comparison_cohort", "task_input_sha256", "status")}
+                            result["planned_input_binding"]["source_case_sha256"] = cell["case_sha256"]
+                            result["planned_input_binding"]["worker_case_sha256"] = digest(worker_case(case))
+                            try:
+                                for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend"):
+                                    expected_identity = digest(worker_case(case)) if key == "case_sha256" and result.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else cell[key]
+                                    if result.get(key) is not None and result[key] != expected_identity:
+                                        raise ValueError("observed worker cell identity differs: " + key)
+                                if "controller_inputs" in plan:
+                                    exposure_binding = validate_task_exposure(case, cell["arm_id"], result.get("task_exposure"))
+                                runtime_status = validate_worker_runtime(plan, cell, result)
+                                result["runtime_input_binding_status"] = runtime_status
+                                expected_condition = planned_analysis_condition(plan, cell)
+                                for key in ("model_id", "model_revision"):
+                                    expected_value = plan["model"]["id" if key == "model_id" else "revision"]
+                                    if result.get(key) is not None and result[key] != expected_value:
+                                        raise ValueError("observed worker model identity differs: " + key)
+                                if result.get("analysis_condition") is not None:
+                                    if result["analysis_condition"] != expected_condition:
+                                        raise ValueError("observed worker analysis condition differs")
+                                elif runtime_status == "verified_worker_config_bytes":
+                                    result["analysis_condition"] = expected_condition
+                                    result["analysis_condition_scope"] = "source verified before dispatch; worker config bytes observed; actual model/runtime qualification remains separate"
+                                if exposure_binding is not None and exposure_binding["task_input_sha256"] is not None and exposure_binding["task_input_sha256"] != cell["task_input_sha256"]:
+                                    raise ValueError("planned and exposed task input mismatch")
+                            except ValueError as exc:
+                                binding_error = str(exc)
+                                exposure_binding = {"task_input_sha256": None, "status": "failed_input_binding"}
+                                result["status"] = "failed"
+                                result.setdefault("checks", []).append({"id": "shared_task_exposure", "passed": False, "detail": binding_error})
+                        result.update({key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}})
+                        if exposure_binding is not None:
+                            result.update(task_input_sha256=exposure_binding["task_input_sha256"],
+                                          comparison_cohort=comparison_cohort if exposure_binding["task_input_sha256"] is not None else None,
+                                          task_input_status=exposure_binding["status"])
+                        result["review_required"] = case["review_required"]
+                        turns = result.get("turns") or []
+                        answer = str(turns[-1].get("answer") or "") if turns else ""
+                        result["answer_sha256"] = digest(answer) if turns else None
+                        if (
+                            case.get("scoring_method") == "numeric_tolerance"
+                            or (case.get("scoring") or {}).get("method") == "numeric_tolerance"
+                        ):
+                            from agronomy_agent.evals import score_item_numeric
+
+                            result["independent_score"] = score_item_numeric(
+                                answer, case if case.get("scoring_method") else case["scoring"]
+                            )
+                            # A numeric task scores a failed completion as an observed
+                            # zero rather than disappearing from the denominator.
+                            if cell["arm_id"] == "production_full":
+                                result.setdefault("checks", []).append(
+                                    {
+                                        "id": "independent_numeric_contract",
+                                        "passed": result["independent_score"]["score"] == 100.0,
+                                        "detail": result["independent_score"],
+                                    }
+                                )
+                        elif (
+                            case.get("required_patterns")
+                            or case.get("forbidden_patterns")
+                            or case.get("ask_for_patterns")
+                        ):
+                            from agronomy_agent.evals import score_item_agribench_proxy
+
+                            result["lexical_diagnostic"] = score_item_agribench_proxy(
+                                answer, case
+                            )
+                        if use_dedup:
+                            result["canonical_execution_key"] = dedup_plan["key_by_observation_id"][obs_id]
+                            result["deduplication_role"] = "primary"
+                        _bind_artifacts(result, Path(spec["directory"]), output_dir)
+                        record = _seal_record(result, plan_sha256)
+                        _append(observations_path, record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
+                        rows.append(record)
+                        done.add(obs_id)
+                        records_by_obs_id[obs_id] = record
+                        if stop_policy:
+                            _attempt_stop(record, plan, product=True)
+                        if binding_error is not None:
+                            raise ValueError("retained attempted worker input binding failed: " + binding_error)
+                        print(
+                            json.dumps(
+                                {
+                                    "observed": len(rows),
+                                    "planned": len(matrix),
+                                    "case_id": cell["case_id"],
+                                    "trial_id": trial_id,
+                                    "status": result["status"],
+                                }
+                            ),
+                            flush=True,
+                        )
+                    if use_dedup:
+                        alias_cells = dedup_plan["aliases_by_primary_id"].get(obs_id, ())
+                        if alias_cells:
+                            from agronomy_agent.final_evaluation import project_deduplicated_observation
+
+                            primary_record = records_by_obs_id[obs_id]
+                            exec_key = dedup_plan["key_by_observation_id"][obs_id]
+                            for alias_cell in alias_cells:
+                                alias_obs_id = alias_cell["observation_id"]
+                                if alias_obs_id in done:
+                                    continue
+                                verify_prospective_inputs()
+                                alias_case = cases[(alias_cell["suite_id"], alias_cell["case_id"])]
+                                projected = project_deduplicated_observation(
+                                    primary_record,
+                                    alias_cell=alias_cell,
+                                    alias_case=alias_case,
+                                    execution_key=exec_key,
+                                    plan=plan,
+                                    comparison_cohort=comparison_cohort,
+                                )
+                                alias_record = _seal_record(projected, plan_sha256)
+                                _append(observations_path, alias_record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
+                                rows.append(alias_record)
+                                done.add(alias_obs_id)
+                                records_by_obs_id[alias_obs_id] = alias_record
+                                if stop_policy:
+                                    _attempt_stop(alias_record, plan, product=True)
+                                print(
+                                    json.dumps(
+                                        {
+                                            "observed": len(rows),
+                                            "planned": len(matrix),
+                                            "case_id": alias_cell["case_id"],
+                                            "trial_id": trial_id,
+                                            "status": alias_record["status"],
+                                            "deduplicated_from_case_id": primary_record["case_id"],
+                                        }
+                                    ),
+                                    flush=True,
+                                )
             verify_prospective_inputs()
         except _PolicyStop as exc:
             stopped = {"reason": exc.reason, "detail": exc.detail}
@@ -1649,7 +1814,7 @@ def run_suite(
             report["source_stable"] = (
                 source_identity()["source_sha256"] == plan["source"]["source_sha256"]
                 and controlled_inputs(registry) == plan["auxiliary_inputs"]
-                and digest(load_registry(registry_path)) == plan["registry_sha256"]
+                and digest(load_effective_registry(registry_path, model_config_path=model_config_path)) == plan["registry_sha256"]
             )
         except (OSError, TypeError, ValueError, KeyError):
             if "final_inventory" not in plan:
