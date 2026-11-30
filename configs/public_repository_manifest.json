@@ -72,6 +72,7 @@
     "configs/final_benchmark_round_rc3.json",
     "configs/model_gemma3_270m_bounded.yaml",
     "configs/model_gemma4_e2b.yaml",
+    "configs/model_gemma4_e4b.yaml",
     "configs/model_gemma4_e2b_interface_v1.yaml",
     "configs/model_gemma4_e2b_interface_v2.yaml",
     "configs/model.yaml",
@@ -837,7 +838,9 @@
     "tests/test_spatial_pack_manager.py",
     "data/seed/agronomy_rag_corpus_v2.jsonl",
     "tests/test_workspace_backup_api.py",
-    "tests/test_round4_inference_cleanup.py"
+    "tests/test_round4_inference_cleanup.py",
+    "tests/test_final_evaluation_dedup.py",
+    "tests/test_release_eval_scorecard.py"
   ],
   "trees": [
     "src",
