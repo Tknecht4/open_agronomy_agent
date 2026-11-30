@@ -7,11 +7,14 @@ explicit; reference arms never receive fabricated production stage receipts.
 
 from __future__ import annotations
 
+import argparse
 from copy import deepcopy
+import gc
 import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import sys
 import time
@@ -22,11 +25,21 @@ from agronomy_agent.agent import (
     MockGenerator,
     OpenAICompatibleGenerator,
     load_model_config,
+    reset_mlx_prompt_caches,
+    reset_per_case_query_caches,
     resolve_local_model_snapshot,
     system_prompt,
 )
 from agronomy_agent.benchmark_arms import ALL_ARM_IDS, execution_arm
-from agronomy_agent.release_evaluation import TASK_FIELD_ALIASES, digest, worker_case
+from agronomy_agent.release_evaluation import (
+    CONTROLLER_GOLD_KEYS,
+    DEFAULT_PROCESS_POLICY,
+    TASK_FIELD_ALIASES,
+    digest,
+    validate_process_policy,
+    worker_case,
+    write_new_json,
+)
 from agronomy_agent.execution_core import (
     AgentExecutionRequest,
     EXECUTION_STAGE_IDS,
@@ -805,6 +818,7 @@ def execute_product_case(
     max_tokens: int = 640,
     output_dir: Path,
     trial_id: str = "trial-001",
+    process_policy: str = DEFAULT_PROCESS_POLICY,
     generation_backend_factory: Callable[[], Any] | None = None,
     verification_backend_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
@@ -836,6 +850,7 @@ def execute_product_case(
     cell_dir = None
     pending_control_flow: BaseException | None = None
     try:
+        process_policy = validate_process_policy(process_policy)
         arm = execution_arm(arm_id)
         external = backend == "codex_app_server"
         if backend not in {"mock", "mlx", "codex_app_server"}:
@@ -929,6 +944,10 @@ def execute_product_case(
         result["execution_metadata"] = {
             "requested_backend": backend,
             "requested_max_tokens": max_tokens,
+            "process_policy": process_policy,
+            "prompt_cache_enabled": bool(config.get("prompt_cache_enabled", False)),
+            "seed": config.get("seed"),
+            "worker_pid": os.getpid(),
             "transport": transport,
             "configured_model_id": model_id,
             "configured_model_revision": revision if backend != "mock" else None,
@@ -1252,9 +1271,249 @@ def execute_product_case(
     return result
 
 
+_WORKER_CASE_ALLOWED_KEYS = frozenset(
+    {
+        "case_id",
+        "scenario_family",
+        "lane",
+        "question",
+        "turns",
+        "field_context",
+        "assertions",
+        "assertions_by_arm",
+        "synthetic_fault",
+        "review_required",
+    }
+)
+
+
+def _assert_no_controller_gold(value: Any) -> None:
+    if isinstance(value, Mapping):
+        leaked = sorted(set(value) & CONTROLLER_GOLD_KEYS)
+        if leaked:
+            raise ValueError(
+                f"controller-only gold keys are forbidden in worker payload: {leaked}"
+            )
+        for item in value.values():
+            _assert_no_controller_gold(item)
+    elif isinstance(value, list):
+        for item in value:
+            _assert_no_controller_gold(item)
+
+
+def _validate_worker_case_isolation(case: Any) -> Mapping[str, Any]:
+    """Enforce strict controller-only isolation at the persistent worker boundary."""
+    if not isinstance(case, Mapping):
+        raise ValueError("worker case must be a mapping")
+    unexpected = sorted(set(case) - _WORKER_CASE_ALLOWED_KEYS)
+    if unexpected:
+        raise ValueError(
+            f"worker case contains non-allowlisted controller keys: {unexpected}"
+        )
+    _assert_no_controller_gold(case)
+    # Re-run worker_case allowlist/task contract validation to guarantee parity.
+    worker_case(case)
+    return case
+
+
+def _clear_transient_accelerator_cache(*, reset_peak: bool = False) -> None:
+    """Release transient Metal/CUDA allocations without unloading cached model weights."""
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        def _clean_mlx() -> None:
+            clear_fn = getattr(mx, "clear_cache", None)
+            if callable(clear_fn):
+                clear_fn()
+            if reset_peak:
+                reset_fn = getattr(mx, "reset_peak_memory", None)
+                if callable(reset_fn):
+                    reset_fn()
+
+        try:
+            from agronomy_agent.agent import _run_on_mlx_thread
+
+            _run_on_mlx_thread(_clean_mlx)
+        except Exception:
+            try:
+                _clean_mlx()
+            except Exception:
+                pass
+    torch = sys.modules.get("torch")
+    if torch is not None and getattr(torch, "cuda", None) is not None:
+        try:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def _reset_worker_per_case_state(seed: int | None) -> None:
+    """Reset every mutable per-scenario cache and RNG while retaining read-only weights/indexes."""
+    reset_mlx_prompt_caches()
+    reset_per_case_query_caches()
+    if seed is not None:
+        random.seed(int(seed))
+        np_mod = sys.modules.get("numpy")
+        if np_mod is not None and hasattr(np_mod, "random"):
+            try:
+                np_mod.random.seed(int(seed))
+            except Exception:
+                pass
+        mx = sys.modules.get("mlx.core")
+        if mx is not None and hasattr(mx, "random"):
+            try:
+                from agronomy_agent.agent import _run_on_mlx_thread
+
+                _run_on_mlx_thread(lambda: mx.random.seed(int(seed)))
+            except Exception:
+                try:
+                    mx.random.seed(int(seed))
+                except Exception:
+                    pass
+    _clear_transient_accelerator_cache(reset_peak=True)
+
+
+def execute_persistent_worker_spec(spec: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Execute one isolated product cell inside a long-lived worker process."""
+    if not isinstance(spec, Mapping) or spec.get("kind") != "product":
+        raise ValueError("persistent_worker only executes product cell specs")
+    case = _validate_worker_case_isolation(spec.get("case"))
+    model_config_path = Path(spec["model_config"])
+    rag_config_path = Path(spec["rag_config"])
+    directory = Path(spec["directory"])
+    cell = spec["cell"]
+    config = load_model_config(model_config_path)
+    if bool(config.get("prompt_cache_enabled", False)):
+        raise ValueError("persistent_worker requires prompt_cache_enabled=False")
+    raw_seed = config.get("seed", 42)
+    if isinstance(raw_seed, bool) or not isinstance(raw_seed, int):
+        raise ValueError("persistent_worker requires an integer deterministic seed")
+
+    _reset_worker_per_case_state(raw_seed)
+    try:
+        result = execute_product_case(
+            case,
+            model_config=model_config_path,
+            rag_config=rag_config_path,
+            arm_id=cell["arm_id"],
+            backend=cell["backend"],
+            max_tokens=spec["max_tokens"],
+            output_dir=directory / "product",
+            trial_id=cell["trial_id"],
+            process_policy="persistent_worker",
+        )
+    finally:
+        reset_mlx_prompt_caches()
+        reset_per_case_query_caches()
+        _clear_transient_accelerator_cache(reset_peak=False)
+        gc.collect()
+
+    result_path = directory / "worker-result.json"
+    write_new_json(result_path, result)
+    exit_code = 1 if result.get("status") in {"failed", "blocked"} else 0
+    return exit_code, result
+
+
+def worker_loop(
+    stdin: Any = None,
+    stdout: Any = None,
+) -> int:
+    """Serve newline-delimited JSON product cells on stdin/stdout, keeping weights & indexes warm."""
+    os.environ["AGRONOMY_AGENT_PRIVATE_KNOWLEDGE"] = "0"
+    os.environ.pop("AGRONOMY_AGENT_PRIVATE_KNOWLEDGE_MANIFEST", None)
+
+    in_stream = stdin if stdin is not None else sys.stdin
+    owned_protocol_out = False
+    if stdout is not None:
+        protocol_out = stdout
+    else:
+        # Isolate the JSON wire protocol from any library stdout writes (MLX/HF/warnings).
+        protocol_fd = os.dup(1)
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
+        protocol_out = os.fdopen(protocol_fd, "w", encoding="utf-8", buffering=1)
+        owned_protocol_out = True
+
+    try:
+        for raw_line in in_stream:
+            line = raw_line.strip()
+            if not line:
+                continue
+            request = json.loads(line)
+            if not isinstance(request, Mapping):
+                raise ValueError("worker request must be a JSON object")
+            if request.get("cmd") == "shutdown":
+                protocol_out.write(
+                    json.dumps({"status": "shutdown_ack"}, ensure_ascii=False) + "\n"
+                )
+                protocol_out.flush()
+                return 0
+            request_id = request.get("request_id")
+            spec = request.get("spec")
+            try:
+                exit_code, result = execute_persistent_worker_spec(spec)
+            except Exception as exc:
+                result = {
+                    "status": "failed",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "checks": [{"id": "worker_execution", "passed": False}],
+                    "execution_metadata": {
+                        "process_policy": "persistent_worker",
+                        "worker_pid": os.getpid(),
+                    },
+                }
+                exit_code = 1
+                if isinstance(spec, Mapping) and spec.get("directory"):
+                    result_path = Path(spec["directory"]) / "worker-result.json"
+                    if not result_path.exists():
+                        try:
+                            write_new_json(result_path, result)
+                        except OSError:
+                            pass
+            payload = {
+                "request_id": request_id,
+                "exit_code": exit_code,
+                "result": result,
+            }
+            protocol_out.write(
+                json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n"
+            )
+            protocol_out.flush()
+        return 0
+    finally:
+        if owned_protocol_out:
+            try:
+                protocol_out.close()
+            except OSError:
+                pass
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Release evaluation product-cell executor."
+    )
+    parser.add_argument(
+        "--worker-loop",
+        action="store_true",
+        help="Run persistent newline-delimited JSON worker loop on stdin/stdout.",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.worker_loop:
+        return worker_loop()
+    parser.error("--worker-loop is required when invoking release_eval_executor directly")
+    return 2
+
+
 __all__ = [
     "execute_product_case",
+    "execute_persistent_worker_spec",
+    "worker_loop",
     "compile_case_field_context",
     "SyntheticBackendUnavailable",
     "EXECUTOR_SCHEMA_VERSION",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

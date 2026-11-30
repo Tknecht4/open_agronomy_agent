@@ -13,8 +13,10 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from agronomy_agent.release_evaluation import (
+    DEFAULT_PROCESS_POLICY,
     DEFAULT_REGISTRY,
     FINAL_REGISTRY,
+    PROCESS_POLICIES,
     build_plan,
     bind_controller_inputs,
     read_controller_inputs,
@@ -68,7 +70,13 @@ def main() -> int:
         "--deduplicate-questions",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Deduplicate byte-identical worker_case executions across overlapping suites (default: enabled for --final-suite, disabled otherwise).",
+        help="Deduplicate byte-identical worker_case executions across overlapping suites (default: enabled for --final-suite or registries declaring deduplicate_questions=true, disabled otherwise).",
+    )
+    parser.add_argument(
+        "--process-policy",
+        choices=PROCESS_POLICIES,
+        default=DEFAULT_PROCESS_POLICY,
+        help="Worker process isolation policy (default: fresh_process_per_scenario; opt-in persistent_worker reuses loaded model weights and read-only RAG/KG indexes with strict per-case state reset).",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--worker-spec", type=Path, help=argparse.SUPPRESS)
@@ -81,9 +89,9 @@ def main() -> int:
     if args.raw_max_tokens is not None and args.raw_max_tokens <= 0:
         parser.error("--raw-max-tokens must be a positive integer")
     deduplicate_questions = (
-        bool(args.final_suite)
-        if args.deduplicate_questions is None
-        else bool(args.deduplicate_questions)
+        True
+        if args.final_suite and args.deduplicate_questions is None
+        else args.deduplicate_questions
     )
     # Public/synthetic suite execution never inherits a private local overlay.
     # Canonical external envelopes require the explicit off sentinel too.
@@ -108,11 +116,17 @@ def main() -> int:
             registry = load_effective_registry(
                 registry_path, model_config_path=args.model_config
             )
+            effective_deduplicate = (
+                ("final_inventory" in registry or bool(registry.get("deduplicate_questions", False)))
+                if deduplicate_questions is None
+                else bool(deduplicate_questions)
+            )
             plan = build_plan(
                 registry,
                 profile=profile,
                 limit=args.limit,
                 run_id=args.run_id,
+                process_policy=args.process_policy,
             )
             plan = bind_controller_inputs(plan, read_controller_inputs(rubrics_path=args.model_rubrics, policy_path=args.model_policy), args.comparison_cohort)
             plan = bind_stop_policy(plan, read_stop_policy(args.stop_policy), registry["whole_run_timeout_seconds"])
@@ -120,7 +134,8 @@ def main() -> int:
                 plan,
                 registry,
                 raw_max_tokens=args.raw_max_tokens,
-                deduplicate_questions=deduplicate_questions,
+                deduplicate_questions=effective_deduplicate,
+                process_policy=args.process_policy,
             )
             if "external_generation" in registry:
                 from agronomy_agent.release_eval_external import read_external_inputs, validate_external_plan
@@ -136,6 +151,7 @@ def main() -> int:
                             "profile",
                             "counts",
                             "sampling",
+                            "execution_policy",
                             "source",
                             "model",
                             *(["execution_deduplication"] if "execution_deduplication" in plan else []),
@@ -166,6 +182,7 @@ def main() -> int:
             raw_max_tokens=args.raw_max_tokens,
             deduplicate_questions=deduplicate_questions,
             model_config_path=args.model_config,
+            process_policy=args.process_policy,
         )
         print(
             json.dumps(

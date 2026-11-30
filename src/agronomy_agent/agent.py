@@ -1188,12 +1188,17 @@ def _compiled_index_cache_byte_setting(name: str, default: int) -> int:
     return value
 
 
-def reset_phase5_query_caches() -> None:
+def reset_per_case_query_caches() -> None:
+    """Clear per-query caches while keeping read-only corpus/KG indexes warm."""
     _ROUTE_CACHE.clear()
     _AGNO_SEARCH_CACHE.clear()
     _AGNO_CONTEXT_CACHE.clear()
     _COVERAGE_CHECKLIST_CACHE.clear()
     _KG_CACHE.clear()
+
+
+def reset_phase5_query_caches() -> None:
+    reset_per_case_query_caches()
     with _RESOURCE_LOCK:
         _AGNO_KNOWLEDGE_CACHE.clear()
 

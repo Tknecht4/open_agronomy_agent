@@ -778,6 +778,7 @@ def summarize(
         ),
         "model": plan["model"],
         "sampling": plan["sampling"],
+        **({"execution_policy": plan["execution_policy"]} if "execution_policy" in plan else {}),
         "environment": _clean_numbers(environment),
         "counts": {
             **plan["counts"],

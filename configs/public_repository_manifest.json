@@ -743,6 +743,7 @@
     "docs/reviews/system-reliability-audit-20260929.md",
     ".github/workflows/release-evaluation.yml",
     "configs/release_evaluation_v1.json",
+    "configs/release_evaluation_core_608_v1.json",
     "configs/final_evaluation_suite_v1.json",
     "data/eval/release_harness_v1.jsonl",
     "data/eval/release_harness_v2.jsonl",
@@ -840,7 +841,8 @@
     "tests/test_workspace_backup_api.py",
     "tests/test_round4_inference_cleanup.py",
     "tests/test_final_evaluation_dedup.py",
-    "tests/test_release_eval_scorecard.py"
+    "tests/test_release_eval_scorecard.py",
+    "tests/test_release_eval_persistent_worker.py"
   ],
   "trees": [
     "src",

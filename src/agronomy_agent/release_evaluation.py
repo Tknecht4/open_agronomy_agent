@@ -49,6 +49,8 @@ FINAL_SCORER_FILE = "src/agronomy_agent/final_evaluation.py"
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTRY = ROOT / "configs/release_evaluation_v1.json"
 FINAL_REGISTRY = ROOT / CATALOG_PATH
+PROCESS_POLICIES = ("fresh_process_per_scenario", "persistent_worker")
+DEFAULT_PROCESS_POLICY = "fresh_process_per_scenario"
 COMPONENTS = {
     "instrument",
     "capability",
@@ -60,6 +62,14 @@ COMPONENTS = {
 CONTROLLER_INPUT_LIMIT = 2 * 1024 * 1024
 TASK_FIELD_ALIASES = {"crop_name": "crop", "region_text": "region", "province": "jurisdiction", "field_name": "display_name"}
 CONTROLLER_GOLD_KEYS = {"reference_answer", "reference_numeric", "reference_unit", "semantic_rubric", "rubric", "rubrics", "numeric_oracle", "criterion_scores", "model_scoring_policy", "expected_answer"}
+
+
+def validate_process_policy(policy: str) -> str:
+    if not isinstance(policy, str) or policy not in PROCESS_POLICIES:
+        raise ValueError(
+            f"process_policy must be one of {', '.join(PROCESS_POLICIES)}: {policy!r}"
+        )
+    return policy
 
 
 def strict_json(raw: bytes | str) -> Any:
@@ -357,6 +367,10 @@ def load_registry(
         registry.get("seed"), int
     ):
         raise ValueError("seed must be an integer")
+    if "deduplicate_questions" in registry and not isinstance(
+        registry["deduplicate_questions"], bool
+    ):
+        raise ValueError("deduplicate_questions must be a boolean")
     arms = registry.get("arms")
     if (
         not arms
@@ -768,7 +782,9 @@ def build_plan(
     run_id: str = "evaluation",
     controller_inputs: Mapping[str, Any] | None = None,
     comparison_cohort: str | None = None,
+    process_policy: str = DEFAULT_PROCESS_POLICY,
 ) -> dict[str, Any]:
+    process_policy = validate_process_policy(process_policy)
     if profile not in registry["profiles"] or not re.fullmatch(
         r"[A-Za-z0-9_.-]{1,100}", run_id
     ):
@@ -899,8 +915,13 @@ def build_plan(
             "retrieval_cache_policy": "shared_source_bound_compiled_index",
             "kernel_cache_policy": "runtime_managed",
             "environment_policy": ("controlled_nonclaim_codex_text_transport_provider_revision_unknown" if external_backend else "discard_inherited_agronomy_overrides_native_mlx_offline"),
-            "process_policy": "fresh_process_per_scenario",
+            "process_policy": process_policy,
             "case_order_policy": "seeded_trial_shuffle",
+        },
+        "execution_policy": {
+            "process_policy": process_policy,
+            "prompt_cache_enabled": False,
+            "seed": registry["seed"],
         },
         "suites": suites,
         "cases": cases,
@@ -1041,12 +1062,15 @@ def evaluation_entrypoints(*, root: Path = ROOT) -> dict[str, Any]:
 __all__ = [
     "ROOT",
     "DEFAULT_REGISTRY",
+    "PROCESS_POLICIES",
+    "DEFAULT_PROCESS_POLICY",
     "REPORT_SCHEMA",
     "digest",
     "file_digest",
     "load_registry",
     "normalize_case",
     "worker_case",
+    "validate_process_policy",
     "source_identity",
     "environment_identity",
     "build_plan",

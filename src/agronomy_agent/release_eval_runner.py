@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import random
 import resource
 import signal
@@ -21,6 +22,7 @@ from typing import Any, Mapping
 import yaml
 
 from agronomy_agent.release_evaluation import (
+    DEFAULT_PROCESS_POLICY,
     ROOT,
     build_plan,
     bind_controller_inputs,
@@ -35,6 +37,7 @@ from agronomy_agent.release_evaluation import (
     read_controller_inputs,
     read_stop_policy,
     bind_stop_policy,
+    validate_process_policy,
     validate_task_exposure,
     validate_worker_runtime,
     planned_analysis_condition,
@@ -579,17 +582,7 @@ def _stop_owned_processes(
         ) from probe_error
 
 
-def _command(
-    argv: list[str],
-    *,
-    cwd: Path,
-    output: Path,
-    timeout: float,
-    new_session: bool = True,
-    execution_guard: Mapping[str, Any] | None = None,
-) -> tuple[int, str]:
-    """Kill the complete owned process group on timeout, preserving its log."""
-    output.parent.mkdir(parents=True, exist_ok=True)
+def _worker_environment(cwd: Path) -> dict[str, str]:
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -603,6 +596,21 @@ def _command(
     environment.pop("AGRONOMY_AGENT_PRIVATE_KNOWLEDGE_MANIFEST", None)
     environment["PYTHONPATH"] = str(cwd / "src") + os.pathsep + str(cwd)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    return environment
+
+
+def _command(
+    argv: list[str],
+    *,
+    cwd: Path,
+    output: Path,
+    timeout: float,
+    new_session: bool = True,
+    execution_guard: Mapping[str, Any] | None = None,
+) -> tuple[int, str]:
+    """Kill the complete owned process group on timeout, preserving its log."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    environment = _worker_environment(cwd)
     end = time.monotonic() + timeout
     if execution_guard:
         end = min(end, execution_guard["deadline_monotonic"])
@@ -683,6 +691,7 @@ def execute_worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             max_tokens=spec["max_tokens"],
             output_dir=directory / "product",
             trial_id=spec["cell"]["trial_id"],
+            process_policy=spec.get("process_policy", DEFAULT_PROCESS_POLICY),
             **factory_arguments,
         )
     if kind == "instrument":
@@ -951,6 +960,389 @@ def _subprocess_cell(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
     return result
 
 
+class _PersistentWorkerHandle:
+    """One owned long-lived product-cell worker subprocess communicating over JSONL pipes."""
+
+    def __init__(
+        self,
+        *,
+        key: tuple[str, str],
+        backend: str,
+        process: subprocess.Popen[str],
+        log_handle: Any,
+        log_path: Path,
+        effective_file_cap: int | None,
+    ) -> None:
+        self.key = key
+        self.backend = backend
+        self.process = process
+        self.log_handle = log_handle
+        self.log_path = log_path
+        self.effective_file_cap = effective_file_cap
+        self.line_queue: queue.Queue[str | None] = queue.Queue()
+        self._closed = False
+        self._reader = threading.Thread(
+            target=self._read_stdout,
+            name=f"eval-worker-reader-{backend}-{process.pid}",
+            daemon=True,
+        )
+        self._reader.start()
+
+    def _read_stdout(self) -> None:
+        stdout = self.process.stdout
+        try:
+            if stdout is None:
+                return
+            while True:
+                line = stdout.readline()
+                if not line:
+                    break
+                self.line_queue.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.line_queue.put(None)
+
+    def alive(self) -> bool:
+        return not self._closed and self.process.poll() is None
+
+    def close(self, *, graceful: bool = True) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        with _cleanup_shield():
+            if graceful and self.process.poll() is None and self.process.stdin is not None:
+                try:
+                    self.process.stdin.write(
+                        json.dumps({"cmd": "shutdown"}, ensure_ascii=False) + "\n"
+                    )
+                    self.process.stdin.flush()
+                    self.process.stdin.close()
+                    self.process.wait(timeout=2.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            for stream in (self.process.stdin, self.process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            _stop_owned_processes(self.process, new_session=True)
+            try:
+                self.log_handle.flush()
+            except OSError:
+                pass
+            try:
+                self.log_handle.close()
+            except OSError:
+                pass
+
+
+class _PersistentWorkerPool:
+    """Manage reusable product-cell worker subprocesses with strict isolation & fault respawn."""
+
+    def __init__(
+        self,
+        output_dir: Path,
+        *,
+        cwd: Path = ROOT,
+        worker_argv: list[str] | None = None,
+    ) -> None:
+        self._output_dir = output_dir
+        self._cwd = cwd
+        self._worker_argv = list(
+            worker_argv
+            if worker_argv is not None
+            else [
+                sys.executable,
+                "-m",
+                "agronomy_agent.release_eval_executor",
+                "--worker-loop",
+            ]
+        )
+        self._workers: dict[str, _PersistentWorkerHandle] = {}
+        self._spawn_count = 0
+
+    def _next_log_path(self, backend: str) -> Path:
+        workers_dir = self._output_dir / "workers"
+        workers_dir.mkdir(parents=True, exist_ok=True)
+        while True:
+            self._spawn_count += 1
+            candidate = workers_dir / f"worker-{backend}-{self._spawn_count:03d}.log"
+            if not candidate.exists():
+                return candidate
+
+    def _retire(self, backend: str, *, graceful: bool) -> None:
+        handle = self._workers.pop(backend, None)
+        if handle is not None:
+            handle.close(graceful=graceful)
+
+    def _spawn(
+        self,
+        *,
+        backend: str,
+        key: tuple[str, str],
+        execution_guard: Mapping[str, Any] | None,
+    ) -> _PersistentWorkerHandle:
+        log_path = self._next_log_path(backend)
+        effective_file_cap = None
+        if execution_guard:
+            _capacity(Path(execution_guard["directory"]), execution_guard["policy"])
+            cap = execution_guard["policy"]["file_hardcap_bytes"]
+            _, inherited = resource.getrlimit(resource.RLIMIT_FSIZE)
+            effective_file_cap = (
+                cap if inherited == resource.RLIM_INFINITY else min(cap, inherited)
+            )
+
+        def _file_limit() -> None:
+            resource.setrlimit(
+                resource.RLIMIT_FSIZE, (effective_file_cap, effective_file_cap)
+            )
+
+        log_handle = log_path.open("x", encoding="utf-8")
+        try:
+            with _cleanup_shield():
+                child = subprocess.Popen(
+                    self._worker_argv,
+                    cwd=self._cwd,
+                    env=_worker_environment(self._cwd),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=log_handle,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                    **({"preexec_fn": _file_limit} if execution_guard else {}),
+                )
+        except BaseException:
+            try:
+                log_handle.close()
+            except OSError:
+                pass
+            raise
+        handle = _PersistentWorkerHandle(
+            key=key,
+            backend=backend,
+            process=child,
+            log_handle=log_handle,
+            log_path=log_path,
+            effective_file_cap=effective_file_cap,
+        )
+        self._workers[backend] = handle
+        return handle
+
+    def _get_or_spawn(
+        self,
+        *,
+        backend: str,
+        key: tuple[str, str],
+        execution_guard: Mapping[str, Any] | None,
+    ) -> _PersistentWorkerHandle:
+        existing = self._workers.get(backend)
+        if existing is not None:
+            if existing.key == key and existing.alive():
+                return existing
+            self._retire(backend, graceful=True)
+        return self._spawn(backend=backend, key=key, execution_guard=execution_guard)
+
+    def execute(self, spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+        directory = Path(spec["directory"])
+        if directory.exists():
+            return {
+                "status": "failed",
+                "error_type": "InterruptedAttempt",
+                "checks": [
+                    {
+                        "id": "fresh_cell_directory",
+                        "passed": False,
+                        "detail": "interrupted cell artifacts retained; start a successor run to retry",
+                    }
+                ],
+            }
+        directory.mkdir(parents=True)
+        execution_guard = spec.get("execution_guard")
+        if execution_guard:
+            _parent_write_guard(
+                Path(execution_guard["directory"]),
+                execution_guard["policy"],
+                path=directory / "spec.json",
+                extra=(
+                    json.dumps(
+                        spec,
+                        ensure_ascii=False,
+                        indent=2,
+                        sort_keys=True,
+                        allow_nan=False,
+                    )
+                    + "\n"
+                ).encode(),
+            )
+        write_new_json(directory / "spec.json", spec)
+        end = time.monotonic() + timeout
+        if execution_guard:
+            end = min(end, execution_guard["deadline_monotonic"])
+            _capacity(Path(execution_guard["directory"]), execution_guard["policy"])
+            if time.monotonic() >= end:
+                raise _PolicyStop("dispatch_deadline")
+
+        backend = str(spec["cell"]["backend"])
+        key = (str(spec["model_config"]), str(spec["rag_config"]))
+        obs_id = str(spec["cell"]["observation_id"])
+        wire_spec = {k: v for k, v in spec.items() if k != "execution_guard"}
+        payload = (
+            json.dumps(
+                {"request_id": obs_id, "spec": wire_spec},
+                ensure_ascii=False,
+                sort_keys=True,
+                allow_nan=False,
+            )
+            + "\n"
+        )
+
+        handle = self._get_or_spawn(
+            backend=backend, key=key, execution_guard=execution_guard
+        )
+        # If an idle worker died before accepting this request, respawn cleanly once.
+        try:
+            assert handle.process.stdin is not None
+            handle.process.stdin.write(payload)
+            handle.process.stdin.flush()
+        except OSError:
+            self._retire(backend, graceful=False)
+            handle = self._spawn(
+                backend=backend, key=key, execution_guard=execution_guard
+            )
+            try:
+                assert handle.process.stdin is not None
+                handle.process.stdin.write(payload)
+                handle.process.stdin.flush()
+            except OSError as exc:
+                self._retire(backend, graceful=False)
+                return {
+                    "status": "failed",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "checks": [
+                        {
+                            "id": "child_completion",
+                            "passed": False,
+                            "detail": {
+                                "exit_code": 1,
+                                "disposition": "worker_write_failed",
+                            },
+                        }
+                    ],
+                    "worker_exit_code": 1,
+                    "worker_disposition": "worker_write_failed",
+                }
+
+        if execution_guard:
+            write_new_json(
+                directory / "child-dispatch.json",
+                {
+                    "pid": handle.process.pid,
+                    "process_policy": "persistent_worker",
+                    "started_monotonic_seconds": time.monotonic(),
+                    "deadline_monotonic_seconds": end,
+                    "effective_file_hardcap_bytes": handle.effective_file_cap,
+                },
+            )
+
+        status = 1
+        disposition = "worker_exited"
+        result: dict[str, Any] | None = None
+        should_recycle = False
+        try:
+            while True:
+                if execution_guard:
+                    try:
+                        _capacity(
+                            Path(execution_guard["directory"]),
+                            execution_guard["policy"],
+                        )
+                    except _PolicyStop as stop:
+                        status, disposition = 125, stop.reason
+                        should_recycle = True
+                        break
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    status, disposition = 124, "timeout"
+                    should_recycle = True
+                    break
+                try:
+                    line = handle.line_queue.get(timeout=min(0.05, remaining))
+                except queue.Empty:
+                    continue
+                if line is None:
+                    exit_rc = handle.process.poll()
+                    status = exit_rc if exit_rc not in (None, 0) else 1
+                    disposition = "worker_exited"
+                    should_recycle = True
+                    break
+                try:
+                    response = json.loads(line)
+                except json.JSONDecodeError:
+                    status, disposition = 1, "worker_protocol_error"
+                    should_recycle = True
+                    break
+                if (
+                    not isinstance(response, Mapping)
+                    or response.get("request_id") != obs_id
+                    or not isinstance(response.get("result"), dict)
+                ):
+                    status, disposition = 1, "worker_protocol_mismatch"
+                    should_recycle = True
+                    break
+                status = int(response.get("exit_code", 1))
+                disposition = "completed"
+                result = response["result"]
+                if (
+                    execution_guard
+                    and status == 0
+                    and handle.effective_file_cap is not None
+                    and handle.log_path.is_file()
+                    and handle.log_path.stat().st_size >= handle.effective_file_cap
+                ):
+                    status, disposition = 125, "file_hardcap_reached"
+                    should_recycle = True
+                if status != 0 or spec["case"].get("synthetic_fault"):
+                    should_recycle = True
+                break
+        except KeyboardInterrupt:
+            self._retire(backend, graceful=False)
+            if not execution_guard:
+                raise
+            status, disposition = 130, "owner_cancelled"
+        finally:
+            if should_recycle:
+                self._retire(backend, graceful=(disposition == "completed"))
+
+        result_path = directory / "worker-result.json"
+        if result is None:
+            result = (
+                json.loads(result_path.read_text(encoding="utf-8"))
+                if result_path.is_file()
+                else {"status": "failed", "checks": []}
+            )
+        if status != 0:
+            result["status"] = "failed"
+            result.setdefault("checks", []).append(
+                {
+                    "id": "child_completion",
+                    "passed": False,
+                    "detail": {"exit_code": status, "disposition": disposition},
+                }
+            )
+        result["worker_exit_code"] = status
+        if status != 0:
+            result["worker_disposition"] = disposition
+        return result
+
+    def close(self) -> None:
+        for backend in list(self._workers):
+            self._retire(backend, graceful=True)
+
+
 def _append(path: Path, record: Mapping[str, Any], *, guard: Mapping[str, Any] | None = None) -> None:
     raw = json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
     if guard:
@@ -1192,8 +1584,17 @@ def apply_execution_overrides(
     *,
     raw_max_tokens: int | None = None,
     deduplicate_questions: bool = False,
+    process_policy: str = DEFAULT_PROCESS_POLICY,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Record explicit raw_model token budget and execution deduplication metadata in the plan."""
+    """Record explicit process policy, raw_model token budget, and deduplication metadata in the plan."""
+    process_policy = validate_process_policy(process_policy)
+    sampling = {**plan["sampling"], "process_policy": process_policy}
+    execution_policy = {
+        **(plan.get("execution_policy") or {}),
+        "process_policy": process_policy,
+        "prompt_cache_enabled": False,
+        "seed": registry["seed"],
+    }
     if raw_max_tokens is not None:
         if isinstance(raw_max_tokens, bool) or not isinstance(raw_max_tokens, int) or raw_max_tokens <= 0:
             raise ValueError("raw_max_tokens must be a positive integer")
@@ -1201,16 +1602,19 @@ def apply_execution_overrides(
             arm: (raw_max_tokens if arm == "raw_model" else registry["max_tokens"])
             for arm in registry["arms"]
         }
-        plan = {
-            **plan,
-            "sampling": {
-                **plan["sampling"],
-                "raw_model_max_tokens": raw_max_tokens,
-                "max_tokens_by_arm": max_tokens_by_arm,
-            },
+        sampling = {
+            **sampling,
+            "raw_model_max_tokens": raw_max_tokens,
+            "max_tokens_by_arm": max_tokens_by_arm,
         }
     else:
         max_tokens_by_arm = None
+
+    plan = {
+        **plan,
+        "sampling": sampling,
+        "execution_policy": execution_policy,
+    }
 
     if deduplicate_questions or "final_inventory" in plan:
         from agronomy_agent.final_evaluation import build_execution_deduplication_plan
@@ -1242,13 +1646,15 @@ def run_suite(
     raw_max_tokens: int | None = None,
     deduplicate_questions: bool | None = None,
     model_config_path: Path | None = None,
+    process_policy: str = DEFAULT_PROCESS_POLICY,
 ) -> dict[str, Any]:
+    process_policy = validate_process_policy(process_policy)
     entry_unix, entry_monotonic = time.time(), time.monotonic()
     stop_input = read_stop_policy(stop_policy_path)
     stop_policy = stop_input["policy"] if stop_input else None
     registry = load_effective_registry(registry_path, model_config_path=model_config_path)
     effective_deduplicate = (
-        ("final_inventory" in registry)
+        ("final_inventory" in registry or bool(registry.get("deduplicate_questions", False)))
         if deduplicate_questions is None
         else bool(deduplicate_questions)
     )
@@ -1274,12 +1680,23 @@ def run_suite(
     if any(not isinstance(row, dict) for row in reviews):
         raise ValueError("review input must contain JSON objects")
     controller = read_controller_inputs(rubrics_path=model_rubrics_path, policy_path=model_policy_path)
-    plan = bind_controller_inputs(build_plan(registry, profile=profile, run_id=run_id, limit=limit), controller, comparison_cohort)
+    plan = bind_controller_inputs(
+        build_plan(
+            registry,
+            profile=profile,
+            run_id=run_id,
+            limit=limit,
+            process_policy=process_policy,
+        ),
+        controller,
+        comparison_cohort,
+    )
     plan, dedup_plan = apply_execution_overrides(
         plan,
         registry,
         raw_max_tokens=raw_max_tokens,
         deduplicate_questions=effective_deduplicate,
+        process_policy=process_policy,
     )
     if reference is not None and "final_inventory" in plan and (
         reference.get("suite_id") != plan["suite_id"]
@@ -1538,11 +1955,23 @@ def run_suite(
                 return remaining
             return deadline - time.monotonic()
 
+        worker_pool = (
+            _PersistentWorkerPool(output_dir)
+            if process_policy == "persistent_worker"
+            else None
+        )
+
         def dispatch(spec, *, timeout):
             if stop_policy:
                 spec["execution_guard"] = {"directory": str(output_dir), "policy": stop_policy,
                     "deadline_monotonic": deadline - stop_policy["finalization_reserve_seconds"]}
             try:
+                if (
+                    worker_pool is not None
+                    and spec.get("kind") == "product"
+                    and spec["cell"]["backend"] != "codex_app_server"
+                ):
+                    return worker_pool.execute(spec, timeout=timeout)
                 return _subprocess_cell(spec, timeout=timeout)
             except _PolicyStop:
                 raise
@@ -1635,6 +2064,7 @@ def run_suite(
                             "model_config": str(effective / f"model-{trial_id}.yaml"),
                             "rag_config": str(public_rag),
                             "max_tokens": cell_max_tokens,
+                            "process_policy": process_policy,
                             **({"external_generation": frozen_external} if cell["backend"] == "codex_app_server" else {}),
                         }
                         result = (
@@ -1799,6 +2229,9 @@ def run_suite(
                 raise
             stopped = {"reason": "owner_cancelled" if isinstance(exc, KeyboardInterrupt) else "input_binding_drift",
                        "detail": str(exc)}
+        finally:
+            if worker_pool is not None:
+                worker_pool.close()
         if stop_policy:
             # Empty ledgers are evidence of zero attempts, not fabricated failures.
             for path in (components_path, observations_path):
