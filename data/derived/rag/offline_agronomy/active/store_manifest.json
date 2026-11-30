@@ -5,9 +5,9 @@
   "shards": [
     {
       "path": "shards/canadian_context-0001.jsonl",
-      "rows": 1118,
-      "bytes": 4550067,
-      "sha256": "2b5280be2d9906d33f1ef07316dd7379fbef352e24814e337d6935ec9eeb7b68",
+      "rows": 1145,
+      "bytes": 4710222,
+      "sha256": "c18936a41ae08196c456939fb6e903007a7eaed8330a65f61706f6c8b5de9d20",
       "retrieval_policies": [
         "context_only"
       ]
@@ -15,8 +15,8 @@
     {
       "path": "shards/canadian_live-0001.jsonl",
       "rows": 65,
-      "bytes": 277834,
-      "sha256": "ef5690371232a561b053c5e2dc64b76981028b88d365172dcbe396cdc1b31f3b",
+      "bytes": 277858,
+      "sha256": "714bcd2a0c53fb97d37fc503ebfe751599d573297d70fb0b432e2c5831bf5131",
       "retrieval_policies": [
         "requires_live_authority"
       ]
@@ -40,20 +40,20 @@
       ]
     }
   ],
-  "row_count": 1225,
+  "row_count": 1252,
   "component_rows": {
-    "canadian_context": 1118,
+    "canadian_context": 1145,
     "canadian_live": 65,
     "project_context": 36,
     "project_decisive": 6
   },
   "quality_ledger_path": "quality_ledger.json",
-  "quality_ledger_sha256": "3b29188af9c04b49ea2ce057a0daf328dcc99841154f5574a6cd0873df3db4f5",
+  "quality_ledger_sha256": "e2f44efd8bb7ced681ca27d9c29c59cb7d0295bd3e73ddec9aae54c726df32d4",
   "exact_duplicate_clusters_path": "exact_duplicate_clusters.json",
-  "exact_duplicate_clusters_sha256": "e2e34b726151746bd566a6b79941d75fe0f946b07b9af718c30a6a08d015e1ef",
+  "exact_duplicate_clusters_sha256": "216fe885b42f2412fd1744699cdf106c8c9579b86b14c2a516d07efbffd03fe6",
   "source_receipt_path": "source_receipt.json",
-  "source_receipt_sha256": "48c2259e5a6f590c057df353fa15acfe4a8842c3ba506b5aaa02e84cbf358829",
+  "source_receipt_sha256": "1197d628aefeb74539a15652808106ea61395183d402e2c9a4951dc437e5a2c4",
   "unrecoverable_legacy_rows_excluded": 0,
   "jurisdiction_policy": "Canadian official sources rank before U.S. analogue context; community sources are not loaded.",
-  "store_sha256": "47871da06e26b7f2eb99b0b4d550ba9cb94aa087b758556cc20e685cba7f4edb"
+  "store_sha256": "30c397a670b53f8c57edddb23c327f5a539824433a69e2b960c94b1e28591bd7"
 }

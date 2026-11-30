@@ -95,7 +95,7 @@ def test_active_runtime_loads_source_exact_corpus_and_both_governed_graphs() -> 
         source_id = str(row.get("source_id") or row.get("source") or "")
         source_counts[source_id] = source_counts.get(source_id, 0) + 1
 
-    assert len(resources.retriever.docs) == 1227
+    assert len(resources.retriever.docs) == 1254
     assert source_counts["W2948372212"] == source_counts["W3184228112"] == 1
     assert len(resources.graph.nodes) == 1882
     assert len(resources.graph.edges) == 4101
@@ -104,7 +104,7 @@ def test_active_runtime_loads_source_exact_corpus_and_both_governed_graphs() -> 
     assert source_counts["mb_flea_beetles_canola_mustard"] > 0
     assert source_counts["ab_dryland_saline_seeps_2000"] > 0
     assert source_counts["mb_2026_canola_insect_scouting"] > 0
-    assert "on_field_crop_production_current" not in source_counts
+    assert source_counts["on_field_crop_production_current"] == 27
     assert "soilwise" not in source_counts
 
 

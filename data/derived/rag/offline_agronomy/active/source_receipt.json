@@ -1238,12 +1238,21 @@
       ],
       "chunk_count": 16,
       "extraction_method": "pymupdf_sentence_aware_v2"
+    },
+    {
+      "source_id": "on_field_crop_production_current",
+      "format": "xlsx",
+      "lineage_path": "data/raw/canada_agronomy/on_field_crop_production_current/source.xlsx.lineage.json",
+      "raw_sha256": "68f5cfada142b015d1ac7a13377191c1c0e1697d06a8465ce76c75909357199b",
+      "source_url": "https://data.ontario.ca/dataset/3d652a80-7936-4d0b-9454-52a22eaddb09/resource/02daebd7-a430-4220-83fa-7e7afc3d5efa/download/estimate_new.xlsx",
+      "license": "Open Government Licence - Ontario; Statistics Canada Open Licence for referenced source data",
+      "sections": 27,
+      "chunk_count": 27,
+      "extraction_method": "xlsx_table_section_v2"
     }
   ],
   "skipped_sources": [],
-  "excluded_text_sources": [
-    "on_field_crop_production_current"
-  ],
+  "excluded_text_sources": [],
   "soilwise_text_shard_retired": true,
-  "reason": "All Canadian active chunks are extracted from commercially redistributable Canadian open government sources (OGLA, OpenMB, OGL-Canada) or reviewed semantic companions with per-chunk policy segregation. SoilWise remains active as a governed knowledge graph in graph_paths."
+  "reason": "All Canadian active chunks are extracted from commercially redistributable Canadian open government sources (OGLA, OpenMB, OGL-Ontario, OGL-Canada) or reviewed semantic companions with per-chunk policy segregation. SoilWise remains active as a governed knowledge graph in graph_paths."
 }

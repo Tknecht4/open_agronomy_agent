@@ -3,9 +3,9 @@
 
 All Canadian official sources are governed by `data/manifests/canada_agronomy_sources.json`
 and must carry a commercially redistributable Canadian open government licence
-(`OGLA`, `OpenMB`, or `OGL-Canada`). Raw downloaded PDF/HTML artifacts live in an
-external cache directory (never committed into git); only their SHA-256, URL,
-and licence provenance are recorded in `data/raw/canada_agronomy/<id>/*.lineage.json`
+(`OGLA`, `OpenMB`, `OGL-Ontario`, or `OGL-Canada`). Raw downloaded PDF/HTML/XLSX
+artifacts live in an external cache directory (never committed into git); only their
+SHA-256, URL, and licence provenance are recorded in `data/raw/canada_agronomy/<id>/*.lineage.json`
 and `source_receipt.json`.
 
 Key guarantees:
@@ -17,10 +17,11 @@ Key guarantees:
   `regional_environment_context` for regional/soil-survey specs).
 - Sentence/paragraph-aware chunking (~240 words, 35-word overlap, min 50 words),
   drop-cap & line-wrap hyphen repair, repeated header/footer stripping, HTML main-content
-  extraction, and human-readable document + section titles.
+  extraction, clean multi-row XLSX table-section extraction (`table_cells` locators),
+  and human-readable document + section titles.
 - Restores the 4 reviewed MB/AB scouting & rotation semantic-companion sources.
-- Excludes SoilWise ontology stubs (kept as governed KG in `graph_paths`) and mangled
-  Ontario XLSX `structured_table` dumps from the BM25 text index.
+- Excludes SoilWise ontology stubs (kept as governed KG in `graph_paths`) from the BM25
+  text index.
 """
 
 from __future__ import annotations
@@ -62,6 +63,11 @@ from agronomy_agent.query_context import (  # noqa: E402
     extract_crop_entities,
     extract_topic_entities,
 )
+from build_ontario_crop_statistics_context import (  # noqa: E402
+    _format_number as _format_ontario_number,
+    extract_sections as _extract_ontario_xlsx_sections,
+    read_sheet_rows as _read_ontario_xlsx_rows,
+)
 from ingest_document_sources import (  # noqa: E402
     _reflow_pdf_paragraphs,
     chunk_risk,
@@ -82,9 +88,7 @@ CURATED_INPUTS_DIR = ROOT / "data" / "derived" / "rag" / "curated_canada" / "inp
 PROJECT_CONTEXT_SOURCE = Path("data/seed/agronomy_rag_corpus_v2.jsonl")
 PROJECT_DECISIVE_SOURCE = Path("data/seed/boundary_rag_corpus.jsonl")
 MAX_SHARD_BYTES = 16 * 1024 * 1024
-EXCLUDED_TEXT_SOURCE_IDS = {
-    "on_field_crop_production_current",  # mangled XLSX structured_table rows
-}
+EXCLUDED_TEXT_SOURCE_IDS: set[str] = set()
 RESTORED_CURATED_COMPANION_IDS = (
     "ab_tame_pasture_range_health_2017",
     "mb_2023_crop_rotation_context",
@@ -143,7 +147,8 @@ def _write_lineage_sidecar(
     raw_sha: str,
     lineage_root: Path,
 ) -> Path:
-    ext = raw_path.suffix or (".pdf" if source.get("format") == "pdf" else ".html")
+    fmt = str(source.get("format") or "").lower()
+    ext = raw_path.suffix or (".pdf" if fmt == "pdf" else ".xlsx" if fmt == "xlsx" else ".html")
     sidecar_dir = lineage_root / str(source["id"])
     sidecar_dir.mkdir(parents=True, exist_ok=True)
     sidecar_path = sidecar_dir / f"source{ext}.lineage.json"
@@ -440,6 +445,180 @@ def _extract_html_source_records(
     return records, receipt
 
 
+def _extract_xlsx_source_records(
+    source: dict[str, Any],
+    raw_path: Path,
+    *,
+    raw_sha: str,
+    lineage_rel: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Extract clean, section-grouped table records with valid table_cells locators."""
+    sheet_rows = _read_ontario_xlsx_rows(raw_path)
+    sections = _extract_ontario_xlsx_sections(sheet_rows)
+    runtime_source_type, knowledge_bucket, knowledge_domains = _source_bucket_and_type(source)
+    license_snapshot = source_license_snapshot(source)
+    license_status = str(license_snapshot.get("status") or "redistributable")
+    license_identifier = str(license_snapshot.get("identifier") or license_status)
+    jurisdictions = list(source.get("jurisdiction") or [])
+    base_tags = sorted(set(list(source.get("buckets") or []) + list(source.get("crops") or []) + jurisdictions))
+    doc_title = str(source.get("title") or source["id"]).strip()
+    source_url = str(source.get("url") or "")
+    download_url = str(source.get("download_url") or source_url)
+    risk_tags = [
+        "regional_statistics_not_field_truth",
+        "not_management_authority",
+        "volatile_source_requires_currency_check",
+    ]
+    records: list[dict[str, Any]] = []
+    for section in sections:
+        year = int(section["year"])
+        category = str(section["section"])
+        category_slug = re.sub(r"[^a-z0-9]+", "_", category.lower()).strip("_")
+        header_row = int(section["header_row"])
+        raw_headers = sheet_rows.get(header_row, [])
+        column_headers = [
+            _SPACE.sub(" ", str(value or "")).strip()
+            for value in raw_headers
+            if _SPACE.sub(" ", str(value or "")).strip()
+        ]
+        cells: list[dict[str, int]] = [
+            {"row": header_row, "column": col_idx}
+            for col_idx, value in enumerate(raw_headers)
+            if _SPACE.sub(" ", str(value or "")).strip()
+        ]
+        crop_lines: list[str] = []
+        section_crops: list[str] = []
+        for item in section["records"]:
+            crop_name = str(item["crop"]).strip()
+            section_crops.append(crop_name)
+            row_num = int(item["source_row"])
+            row_vals = sheet_rows.get(row_num, [])
+            for col_idx, cell_val in enumerate(row_vals):
+                if cell_val is not None and str(cell_val).strip() != "":
+                    cells.append({"row": row_num, "column": col_idx})
+            values = item["values"]
+            harvested_missing = values.get("Acres Harvested") is None
+            yield_missing = all(
+                v is None for k, v in values.items() if k.startswith("Yield")
+            )
+            measurements: list[str] = []
+            for header, val in values.items():
+                if (
+                    harvested_missing
+                    and yield_missing
+                    and header.startswith("Production")
+                    and val == 0
+                ):
+                    val = None
+                if val is not None and str(val).strip() not in {"", "-", "NA", "N/A"}:
+                    measurements.append(f"{header}: {_format_ontario_number(val, language='en-CA')}")
+            if not measurements:
+                continue
+            if harvested_missing and yield_missing:
+                crop_lines.append(
+                    f"{crop_name} — {'; '.join(measurements)} (later-season harvest, yield, production, and farm value not yet available)."
+                )
+            else:
+                crop_lines.append(f"{crop_name} — {'; '.join(measurements)}.")
+        if not crop_lines:
+            continue
+        moisture_notes: list[str] = []
+        if "Grain Corn" in section_crops:
+            moisture_notes.append("Grain Corn estimates use 15.5% standard moisture.")
+        if "Fodder Corn" in section_crops:
+            moisture_notes.append("Fodder Corn estimates use 70% standard moisture.")
+        if "Hay" in section_crops:
+            moisture_notes.append("Hay estimates (bales, haylage, silage) are converted to 10% standard moisture.")
+        notes_text = f" {' '.join(moisture_notes)}" if moisture_notes else ""
+        chunk_body = (
+            f"Ontario field crop production workbook table — {year} {category} (Imperial Units). "
+            "Province-level crop statistics are regional context only; they do not measure an individual "
+            "field, predict field yield, or establish an agronomic management recommendation. "
+            f"Columns: {', '.join(column_headers)}. "
+            + " ".join(crop_lines)
+            + notes_text
+            + " Workbook reference: Statistics Canada, Field Crop Reporting Series."
+        )
+        if answer_evidence_disposition(chunk_body) != "answer_evidence_candidate":
+            continue
+        section_heading = f"{year} {category}"
+        title = _format_title(doc_title, section_heading)
+        chunk_crops = list(extract_crop_entities(chunk_body))
+        chunk_topics = list(extract_topic_entities(chunk_body))
+        tags = sorted(
+            set(
+                base_tags
+                + [str(year), category, "table", "workbook", "crop statistics"]
+                + section_crops
+                + chunk_crops
+                + chunk_topics
+            )
+        )
+        records.append(
+            {
+                "doc_id": f"{source['id']}:{year}:{category_slug}",
+                "title": title,
+                "section": section_heading,
+                "text": chunk_body,
+                "source": source_url,
+                "source_id": str(source["id"]),
+                "download_url": download_url,
+                "publisher": str(source.get("publisher") or ""),
+                "source_type": runtime_source_type,
+                "document_type": str(source.get("runtime_document_type") or "provincial_crop_statistics"),
+                "jurisdiction": jurisdictions,
+                "language": list(source.get("language") or ["en-CA"]),
+                "authority_tier": "Canadian_official_or_provincial_source",
+                "rights_status": license_status,
+                "license": license_identifier,
+                "license_snapshot": license_snapshot,
+                "content_risk_tags": risk_tags,
+                "retrieval_policy": "context_only",
+                "knowledge_bucket": knowledge_bucket,
+                "knowledge_domains": knowledge_domains,
+                "crops": [crop.lower() for crop in section_crops],
+                "chunk_crops": chunk_crops,
+                "chunk_topics": chunk_topics,
+                "tags": tags,
+                "raw_sha256": raw_sha,
+                "chunk_sha256": sha256_text(chunk_body),
+                "source_locator": {
+                    "precision": "table_cells",
+                    "archive_relative_path": lineage_rel,
+                    "raw_sha256": raw_sha,
+                    "source_url": download_url,
+                    "extraction_method": "xlsx_table_section_v2",
+                    "table_title": f"{year} {category} (Ontario Field Crop Production Workbook, Imperial Units)",
+                    "column_headers": column_headers,
+                    "cells": cells,
+                },
+                "quality": {
+                    "extraction_fidelity": "xlsx_section_table_projection_v2",
+                    "language": "English",
+                    "authority_tier": "Canadian_official_or_provincial_source",
+                    "jurisdiction": "; ".join(jurisdictions),
+                    "temporal_scope": str((source.get("currency") or {}).get("status") or "workbook_snapshot"),
+                    "risk_class": "context_only",
+                    "retrieval_eligibility": "context_only",
+                    "duplicate_disposition": "pending_global_deduplication",
+                    "near_duplicate_disposition": "pending_global_near_duplicate_clustering",
+                },
+            }
+        )
+    receipt = {
+        "source_id": str(source["id"]),
+        "format": "xlsx",
+        "lineage_path": lineage_rel,
+        "raw_sha256": raw_sha,
+        "source_url": download_url,
+        "license": license_identifier,
+        "sections": len(sections),
+        "chunk_count": len(records),
+        "extraction_method": "xlsx_table_section_v2",
+    }
+    return records, receipt
+
+
 def _restored_curated_companion_records(
     sources_by_id: dict[str, dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -551,7 +730,7 @@ def _resolve_raw_artifact(
     download: bool,
 ) -> Path | None:
     fmt = str(source.get("format") or "").lower()
-    ext = ".pdf" if fmt == "pdf" else ".html"
+    ext = ".pdf" if fmt == "pdf" else ".xlsx" if fmt == "xlsx" else ".html"
     if cache_dir is not None:
         candidate = cache_dir / str(source["id"]) / f"source{ext}"
         if candidate.is_file() and candidate.stat().st_size >= 1024:
@@ -704,7 +883,7 @@ def build(
         if (source.get("ingest_policy") or {}).get("emit_source_chunks", True) is False:
             continue
         fmt = str(source.get("format") or "").lower()
-        if fmt not in {"pdf", "html"}:
+        if fmt not in {"pdf", "html", "xlsx"}:
             skipped_sources.append({"source_id": sid, "reason": f"unsupported_format:{fmt}"})
             continue
         raw_path = _resolve_raw_artifact(source, cache_dir=source_cache, archive=archive, download=download)
@@ -716,6 +895,8 @@ def build(
         lineage_rel = sidecar_path.relative_to(ROOT).as_posix() if sidecar_path.is_relative_to(ROOT) else str(sidecar_path)
         if fmt == "pdf":
             recs, receipt = _extract_pdf_source_records(source, raw_path, raw_sha=raw_sha, lineage_rel=lineage_rel)
+        elif fmt == "xlsx":
+            recs, receipt = _extract_xlsx_source_records(source, raw_path, raw_sha=raw_sha, lineage_rel=lineage_rel)
         else:
             recs, receipt = _extract_html_source_records(source, raw_path, raw_sha=raw_sha, lineage_rel=lineage_rel)
         if recs:
@@ -786,7 +967,7 @@ def build(
         "soilwise_text_shard_retired": True,
         "reason": (
             "All Canadian active chunks are extracted from commercially redistributable Canadian open government "
-            "sources (OGLA, OpenMB, OGL-Canada) or reviewed semantic companions with per-chunk policy segregation. "
+            "sources (OGLA, OpenMB, OGL-Ontario, OGL-Canada) or reviewed semantic companions with per-chunk policy segregation. "
             "SoilWise remains active as a governed knowledge graph in graph_paths."
         ),
     }

@@ -678,6 +678,7 @@ def test_expand_query_enforces_query_scope_and_skips_bare_stub_bridge_hints(tmp_
 
 
 def test_ingest_soilwise_preserves_typed_predicates_french_labels_and_clean_corpus(tmp_path: Path) -> None:
+    pytest.importorskip("rdflib")
     ttl_path = tmp_path / "sample_soilwise.ttl"
     ttl_path.write_text(
         """

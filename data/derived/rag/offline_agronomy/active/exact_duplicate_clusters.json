@@ -2,7 +2,7 @@
   "schema_version": "open_agronomy_agent.corpus_exact_duplicate_clusters.v1",
   "clusters": [
     {
-      "cluster_id": "exact-000887",
+      "cluster_id": "exact-000912",
       "normalized_text_sha256": "bc76b91800277ef8318123be7d8d3275f35e9fbc314a131ae17fe0016d5e8c75",
       "member_doc_ids": [
         "mb_crop_management_spring_wheat:s3:c1",

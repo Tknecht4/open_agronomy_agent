@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://data.ontario.ca/dataset/ontario-field-crops-production-estimate",
+  "download_url": "https://data.ontario.ca/dataset/3d652a80-7936-4d0b-9454-52a22eaddb09/resource/02daebd7-a430-4220-83fa-7e7afc3d5efa/download/estimate_new.xlsx",
+  "fetched_at": "2026-11-30T04:44:40+00:00",
+  "license_identifier": "Open Government Licence - Ontario; Statistics Canada Open Licence for referenced source data",
+  "license_status": "redistributable",
+  "raw_bytes": 64772,
+  "raw_path": "data/raw/canada_agronomy/on_field_crop_production_current/source.xlsx",
+  "raw_sha256": "68f5cfada142b015d1ac7a13377191c1c0e1697d06a8465ce76c75909357199b",
+  "source_id": "on_field_crop_production_current"
+}

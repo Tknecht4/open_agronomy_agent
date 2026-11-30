@@ -6,7 +6,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "context_only",
-      "sha256": "2b5280be2d9906d33f1ef07316dd7379fbef352e24814e337d6935ec9eeb7b68",
+      "sha256": "c18936a41ae08196c456939fb6e903007a7eaed8330a65f61706f6c8b5de9d20",
       "shard_policy_role": [
         "context_only"
       ],
@@ -20,7 +20,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "decisive",
-      "sha256": "ef5690371232a561b053c5e2dc64b76981028b88d365172dcbe396cdc1b31f3b",
+      "sha256": "714bcd2a0c53fb97d37fc503ebfe751599d573297d70fb0b432e2c5831bf5131",
       "shard_policy_role": [
         "requires_live_authority"
       ],
@@ -797,7 +797,7 @@
   "composite_release": {
     "profile_id": "offline-agronomy",
     "active_store": "data/derived/rag/offline_agronomy/active/store_manifest.json",
-    "active_store_sha256": "47871da06e26b7f2eb99b0b4d550ba9cb94aa087b758556cc20e685cba7f4edb",
+    "active_store_sha256": "30c397a670b53f8c57edddb23c327f5a539824433a69e2b960c94b1e28591bd7",
     "us_reference_store": "data/derived/rag/offline_agronomy/us_nrcs/store_manifest.json",
     "us_reference_store_sha256": "03db2d31b97f2cdef876b7f87a6500b3bf10bb36af1d930067fa0fc4edec2ead",
     "canadian_authority_priority": true,

@@ -331,6 +331,7 @@ def test_overhauled_active_canadian_corpus_buckets_policy_and_provenance() -> No
         "Open Government Licence - Alberta",
         "OpenMB Information and Data Use Licence",
         "Open Government Licence - Canada",
+        "Open Government Licence - Ontario; Statistics Canada Open Licence for referenced source data",
     }
     ctx_rows = [
         json.loads(line)
@@ -381,9 +382,12 @@ def test_overhauled_active_canadian_corpus_buckets_policy_and_provenance() -> No
         assert ctx_counts[source_id] >= 3, (source_id, ctx_counts[source_id])
     assert live_counts["mb_2026_canola_insect_scouting"] == 2
 
-    # Retired text shards & mangled Ontario workbook
+    # Retired text shards & cleanly parsed Ontario workbook tables
     assert not (active / "shards/soilwise_context-0001.jsonl").exists()
-    assert "on_field_crop_production_current" not in ctx_counts
+    ontario_rows = [row for row in ctx_rows if row["source_id"] == "on_field_crop_production_current"]
+    assert len(ontario_rows) == 27
+    assert all(row["source_locator"]["precision"] == "table_cells" for row in ontario_rows)
+    assert all("column_2:" not in row["text"] and "column_3:" not in row["text"] for row in ontario_rows)
     rag = yaml.safe_load((ROOT / "configs/rag.yaml").read_text(encoding="utf-8"))
     assert not any("soilwise_context" in p for p in rag["retrieval"]["corpus_paths"])
     assert "data/derived/rag/soilwise_knowledge_graph.json" in rag["retrieval"]["graph_paths"]
@@ -412,10 +416,10 @@ def test_overhauled_active_canadian_corpus_buckets_policy_and_provenance() -> No
         hits = sum(1 for row in ctx_rows if rx.search(f"{row['title']} {row['text']}"))
         assert hits >= 8, f"insufficient coverage for {name}: {hits}"
 
-    # Zero raw PDF/HTML binaries committed under data/raw/canada_agronomy
+    # Zero raw PDF/HTML/XLSX binaries committed under data/raw/canada_agronomy
     binaries = [
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "data/raw/canada_agronomy").rglob("*")
-        if path.is_file() and path.suffix.lower() in {".pdf", ".html", ".htm"}
+        if path.is_file() and path.suffix.lower() in {".pdf", ".html", ".htm", ".xlsx"}
     ]
     assert binaries == []
