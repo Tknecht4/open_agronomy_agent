@@ -418,7 +418,7 @@ def test_editor_word_ceiling_preserves_supported_record_on_accepted_rewrite(ceil
     assert result.rewrite_accepted
     assert result.answer == _SAFE_ANSWER
     assert '71 kg/ha' not in result.answer
-    expected = ceiling if ceiling is not None else max(60, min(160, len(draft.split()) + 40))
+    expected = ceiling if ceiling is not None else max(60, min(360, len(draft.split()) + 100))
     assert f'in at most {expected} words.' in editor.messages[-1]['content']
     assert result.editor_context_budget['reserved_output_tokens'] == 1024
     assert result.editor_context_budget['editor_max_words'] == expected

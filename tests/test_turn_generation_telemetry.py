@@ -218,7 +218,7 @@ def test_editor_word_config_forwarded_without_changing_draft_or_token_caps(tmp_p
 
     def verify(answer, *, editor_max_words, editor_max_tokens, **kwargs):
         observed.append((editor_max_words, editor_max_tokens))
-        assert kwargs['editor'].max_tokens == 220
+        assert kwargs['editor'].max_tokens == 512
         return _VerificationOutcome(answer, None)
 
     monkeypatch.setattr(chat_service, 'load_model_config', load)
@@ -230,7 +230,7 @@ def test_editor_word_config_forwarded_without_changing_draft_or_token_caps(tmp_p
     for _ in range(3):
         _turn(tmp_path, store, settings, draft, 'Explain soil structure and erosion.', **controls)
         assert draft.max_tokens == 100
-    assert observed == [(512, 220), (None, 220), (None, 220)]
+    assert observed == [(512, 512), (None, 512), (None, 512)]
     assert draft.calls == 3 and editor.calls == 0
 
 
@@ -365,12 +365,12 @@ def test_editor_observation_actual_service_captures_own_native_shaped_call_befor
         observed = sink.read()["observation"]
         metadata = result.turn["trace"]["metadata"]
         assert [event.read()["observation"]["state"] for event in sink.events] == ["dispatch_intent", "returned"]
-        assert len(calls) == draft.calls == 1 and editor.max_tokens == 220
+        assert len(calls) == draft.calls == 1 and editor.max_tokens == 512
         assert observed["identity_status"] == "observed_native_call"  # Stub contract QA only.
         assert observed["raw_output"] == " \n" + safe + "\n "
         assert observed["normalized_output_sha256"] == stable_sha256(safe)
         assert observed["model_identity"]["model_config_sha256"] == hashlib.sha256(model.read_bytes()).hexdigest()
-        assert observed["editor_context_budget"]["reserved_output_tokens"] == 220
+        assert observed["editor_context_budget"]["reserved_output_tokens"] == 512
         assert observed["editor_context_budget"]["context_limit_tokens"] == 8192
         assert observed["native_observation"]["context_window_tokens"] == 32768
         summary = metadata["answer_verification"]["editor_observation"]

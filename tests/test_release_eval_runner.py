@@ -1432,7 +1432,7 @@ def test_editor_observation_frozen_contract_matches_current_producer_config():
     assert observed == {"model_config_sha256": "c" * 64,
         "model_id": config["answer_verification"]["model_id"],
         "model_revision": config["answer_verification"]["model_revision"],
-        "max_tokens": 220, "context_limit_tokens": 8192}
+        "max_tokens": 512, "context_limit_tokens": 8192}
     assert config["max_tokens"] == 640 and config["prompt_cache_enabled"] is False
 
 

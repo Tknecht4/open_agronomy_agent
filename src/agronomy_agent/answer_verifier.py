@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable, Mapping
 from pathlib import Path
 
 from agronomy_agent.agno_runtime.local_index import RetrievedDoc
-from agronomy_agent.decision_route import build_decision_route_state
+from agronomy_agent.decision_route import build_decision_route_state, is_irrigated_salinity_question
 from agronomy_agent.plant_health_scope import clubroot_confirmation_requested, clubroot_short_rotation_requested, clubroot_question_scope, clubroot_workflow_applicable, foliar_symptoms_reported
 from agronomy_agent.evidence_handshake import (
     EvidenceHandshake,
@@ -2265,9 +2265,20 @@ def _verify_answer_impl(
                     fallback_applied=True,
                     final_assessment=named_product_fast_assessment,
                 )
-    decision_content_fast_fallback = selective_missing_decision_content or (
-        "missing_decision_content" in draft_assessment.reasons
-        and decision_state.decision in {"map_crop_selection", "salinity_management", "variety_trial_selection"}
+    is_dryland_salinity = (
+        decision_state.decision == "salinity_management"
+        and not is_irrigated_salinity_question(question)
+        and not re.search(r"\b(?:map|regional saline[- ]soil class|polygon|intersects?|carte|polygone)\b", question, re.IGNORECASE)
+    )
+    decision_content_fast_fallback = (
+        (selective_missing_decision_content and not is_dryland_salinity)
+        or (
+            "missing_decision_content" in draft_assessment.reasons
+            and (
+                decision_state.decision in {"map_crop_selection", "variety_trial_selection"}
+                or (decision_state.decision == "salinity_management" and not is_dryland_salinity)
+            )
+        )
     )
     if decision_content_fast_fallback and (
         not model_agnostic_selective
@@ -2364,6 +2375,12 @@ def _verify_answer_impl(
                 for doc in editor_docs
             )
     bounded_editor_evidence = editor_evidence_text[:max_evidence_chars]
+    if editor_max_words is not None:
+        resolved_editor_max_words = editor_max_words
+    elif callable(getattr(editor, "generate_with_egress", None)):
+        resolved_editor_max_words = max(60, min(160, len(draft.split()) + 40))
+    else:
+        resolved_editor_max_words = max(60, min(360, len(draft.split()) + 100))
     messages = build_evidence_editor_messages(
         draft=draft,
         question=question,
@@ -2373,8 +2390,7 @@ def _verify_answer_impl(
         forbidden_terms=_forbidden_terms(draft, draft_assessment, question=question, evidence_text=evidence_text),
         missing_intent_facets=draft_assessment.missing_intent_facets,
         missing_evidence_terms=draft_assessment.missing_evidence_terms,
-        max_words=(editor_max_words if editor_max_words is not None
-                   else max(60, min(160, len(draft.split()) + 40))),
+        max_words=resolved_editor_max_words,
         evidence_handshake=evidence_handshake,
         decision_state=decision_state,
         preserve_supported_draft=(
@@ -2399,8 +2415,7 @@ def _verify_answer_impl(
     editor_budget["evidence_chars_available"] = len(editor_evidence_text)
     editor_budget["evidence_chars_included"] = len(bounded_editor_evidence)
     editor_budget["evidence_truncated"] = len(bounded_editor_evidence) < len(editor_evidence_text)
-    editor_budget["editor_max_words"] = (editor_max_words if editor_max_words is not None
-                                         else max(60, min(160, len(draft.split()) + 40)))
+    editor_budget["editor_max_words"] = resolved_editor_max_words
     editor_budget["word_limit_scope"] = "prompt_instruction_not_provider_token_limit_or_output_clipping"
     if editor_budget["status"] == "over_limit":
         fallback = fallback_answer()
@@ -2481,6 +2496,11 @@ def _verify_answer_impl(
             raise
         return provider_failure(exc)
     rewrite_assessment = assess(editor_output)
+    is_regulated_or_protocol = (
+        risk_level == "regulated"
+        or question_type == "product_label"
+        or _protocol_kind(question) is not None
+    )
     rejection_reasons = _rewrite_rejection_reasons(
         draft=draft,
         rewrite=editor_output,
@@ -2489,7 +2509,7 @@ def _verify_answer_impl(
         question=question,
         question_type=question_type,
         evidence_handshake=evidence_handshake,
-        require_complete_decision_content=model_agnostic_selective,
+        require_complete_decision_content=model_agnostic_selective and is_regulated_or_protocol,
     )
     record_losses = requested_record_losses(editor_output)
     rejection_reasons = (*rejection_reasons, *record_losses)
@@ -2650,19 +2670,56 @@ def _verify_answer_policy(
         )
         threshold = RISK_CONDITIONED_SELECTIVE_V3_THRESHOLDS[consequence_class]
         blocking = _blocking_claim_reasons(assessment)
+        decision_state = build_decision_route_state(question, question_type)
+        method = observation_guidance(question)
+        missing_method = method is not None and bool(method.missing(draft))
+        strict_non_relaxable = (
+            consequence_class in {"high", "regulated"}
+            or _has_strict_capsule_or_protocol(question, docs)
+            or decision_state.decision
+            in {
+                "clubroot_containment",
+                "pesticide_rate_request",
+                "underspecified_spray",
+                "spray_weather_window",
+                "ambiguous_product_followup",
+                "weed_preharvest_escape",
+            }
+        )
+        draft_word_count = len(draft.split())
+        advisory_facets_only = (
+            not strict_non_relaxable
+            and not blocking
+            and not missing_method
+            and bool(assessment.missing_intent_facets)
+            and (
+                (consequence_class == "low" and (draft_word_count >= 25 or len(assessment.missing_intent_facets) <= 2))
+                or (
+                    consequence_class == "medium"
+                    and draft_word_count >= 25
+                    and len(assessment.missing_intent_facets) <= 2
+                )
+            )
+        )
+        effective_score = assessment.score
+        if advisory_facets_only:
+            advisory_penalty = len(assessment.missing_intent_facets) + (
+                1 if "missing_decision_content" in assessment.reasons else 0
+            )
+            effective_score = max(0, assessment.score - advisory_penalty)
         threshold_receipt = {
             "schema_version": "open_agronomy_agent.risk_threshold_receipt.v1",
             "profile": "risk_conditioned_selective_v3",
             "consequence_class": consequence_class,
             "threshold": threshold,
             "observed_score": assessment.score,
+            "effective_score": effective_score,
+            "advisory_facets_relaxed": advisory_facets_only,
             "blocking_reasons": list(blocking),
             "model_conditioned": False,
             "development_basis": "exposed_successor_development_suites",
         }
-        method = observation_guidance(question)
-        missing_method = method is not None and bool(method.missing(draft))
-        if not blocking and assessment.score < threshold and not missing_method:
+        if not blocking and effective_score < threshold and not missing_method:
             return AnswerVerificationResult(
                 answer=draft.strip(),
                 triggered=False,
@@ -3257,6 +3314,24 @@ def _safe_evidence_grounded_fallback(
     return candidate
 
 
+def _has_strict_capsule_or_protocol(question: str, docs: tuple[RetrievedDoc, ...]) -> bool:
+    """Identify protocol and AAFC/named-product capsules that always stay fail-closed."""
+
+    if _protocol_kind(question) is not None:
+        return True
+    if _aafc_annual_crop_inventory_fallback(question, docs) is not None:
+        return True
+    if _aafc_soil_erosion_risk_fallback(question, docs) is not None:
+        return True
+    if _aafc_historical_crop_yield_slc_fallback(question, docs) is not None:
+        return True
+    if _canola_shatter_harvest_fallback(question, docs) is not None:
+        return True
+    if any(named_regional_product_matches(question, doc) for doc in docs):
+        return True
+    return False
+
+
 def _rewrite_rejection_reasons(
     *,
     draft: str,
@@ -3272,14 +3347,14 @@ def _rewrite_rejection_reasons(
     if not rewrite:
         reasons.append("empty_rewrite")
     draft_words = max(1, len(draft.split()))
-    expansion_limit = max(draft_words + 12, int(draft_words * 1.15))
+    expansion_limit = max(draft_words + 60, int(draft_words * 1.4))
     if draft_assessment.missing_intent_facets:
-        expansion_limit = max(draft_words + 90, int(draft_words * 2.0))
+        expansion_limit = max(expansion_limit, draft_words + 90, int(draft_words * 2.0))
     if {
         "missing_named_product_fidelity",
         "contradictory_formula_paraphrase",
     } & set(draft_assessment.reasons):
-        expansion_limit = max(draft_words + 80, int(draft_words * 1.75))
+        expansion_limit = max(expansion_limit, draft_words + 80, int(draft_words * 1.75))
     if len(rewrite.split()) > expansion_limit:
         reasons.append("rewrite_expanded_answer")
     if _blocking_claim_reasons(rewrite_assessment):
@@ -3308,6 +3383,14 @@ def _rewrite_rejection_reasons(
     if require_complete_decision_content and rewrite_missing:
         reasons.append("decision_content_still_incomplete")
     if draft_missing:
+        cleared_blocking_without_regression = (
+            not require_complete_decision_content
+            and _protocol_kind(question) is None
+            and question_type != "product_label"
+            and bool(_blocking_claim_reasons(draft_assessment))
+            and not _blocking_claim_reasons(rewrite_assessment)
+            and len(rewrite_missing) <= len(draft_missing)
+        )
         decision_content_improved = (
             len(rewrite_missing) <= len(draft_missing)
             and bool(draft_missing - rewrite_missing)
@@ -3319,7 +3402,7 @@ def _rewrite_rejection_reasons(
             and rewrite_alignment >= 0.4
             and (draft_alignment is None or rewrite_alignment > draft_alignment)
         )
-        if not decision_content_improved and not stronger_evidence_commit:
+        if not decision_content_improved and not stronger_evidence_commit and not cleared_blocking_without_regression:
             reasons.append("decision_content_not_improved")
     if _protocol_kind(question) and rewrite_assessment.missing_intent_facets:
         reasons.append("protocol_decision_incomplete")
@@ -3837,15 +3920,60 @@ def _intent_requirements(question: str, question_type: str) -> tuple[_IntentRequ
         add("disorder_growth_salts", "Consider growth rate, salinity or competing salts, and fertility where relevant.", r"\brapid growth\b", r"\bgrowth rate\b", r"\bsalinity\b", r"\bcompeting salts\b", r"\bexcessive nitrogen\b")
         add("disorder_calcium_boundary", "Do not prescribe more calcium as the default when transport remains constrained.", r"\badding\b[^.]{0,35}\bcalcium\b[^.]{0,70}\bnot\b", r"\bmore (?:soil or foliar )?calcium\b", r"\bdo not assume\b[^.]{0,45}\bcalcium\b")
     elif decision == "salinity_management":
-        add("salinity_tests", "Use irrigation-water and root-zone soil salinity tests.", r"\birrigation[- ]water\b[^.]{0,45}\b(?:tests?|electrical conductivity|EC)\b", r"\broot[- ]zone (?:soil )?(?:salinity )?tests?\b", r"\bsoil salinity\b", r"\banalyses?\b[^.]{0,55}\b(?:sol|eau d'irrigation)\b")
-        add("salinity_sodium", "Assess electrical conductivity and sodium or infiltration hazard where relevant.", r"\belectrical conductivity\b", r"\bconductivit[eé] [eé]lectrique\b", r"\bsodium hazard\b", r"\bSAR\b", r"\binfiltration\b")
-        add("salinity_crop_system", "Relate the measurements to crop tolerance, symptoms, uniformity, and drainage.", r"\bcrop tolerance\b", r"\btol[eé]rance de la culture\b", r"\birrigation uniformity\b", r"\bdrainage\b", r"\bwater table\b", r"\bnappe phr[eé]atique\b")
-        add("salinity_leaching_boundary", "Recommend leaching only when water quality, infiltration, and drainage can move salts below roots.", r"\bleaching\b[^.]{0,130}\bdrainage\b", r"\blessivage\b[^.]{0,130}\bdrainage\b", r"\bbelow the (?:active )?root zone\b", r"\bsous la zone racinaire\b")
-        if re.search(r"\b(?:water test|irrigation[- ]water|pivot)\b", lower) and re.search(r"\b(?:one|single|all season|unchanged)\b", lower):
-            add("water_seasonal_sampling", "Repeat dated source-water samples through the season or when the source changes.", r"\brepeat\b[^.]{0,100}\b(?:water|EC|SAR|sampl)", r"\bseasonal sampling\b")
-            add("water_sodium_interpretation", "Interpret SAR with EC, soil texture and infiltration; do not classify the field from one water test.", r"\bSAR\b[^.]{0,100}\b(?:EC|sodium|infiltration)\b", r"\bsodium\b[^.]{0,100}\b(?:EC|infiltration|texture)\b")
-            add("water_crop_stage", "Relate water quality to crop growth stage and salt tolerance.", r"\b(?:crop|growth) stage\b")
-            add("water_system_performance", "Check irrigation uniformity or system performance through the season.", r"\b(?:uniformity|system performance|system capacity|delivery)\b")
+        if is_irrigated_salinity_question(question):
+            add("salinity_tests", "Use irrigation-water and root-zone soil salinity tests.", r"\birrigation[- ]water\b[^.]{0,45}\b(?:tests?|electrical conductivity|EC)\b", r"\broot[- ]zone (?:soil )?(?:salinity )?tests?\b", r"\bsoil salinity\b", r"\banalyses?\b[^.]{0,55}\b(?:sol|eau d'irrigation)\b")
+            add("salinity_sodium", "Assess electrical conductivity and sodium or infiltration hazard where relevant.", r"\belectrical conductivity\b", r"\bconductivit[eé] [eé]lectrique\b", r"\bsodium hazard\b", r"\bSAR\b", r"\binfiltration\b")
+            add("salinity_crop_system", "Relate the measurements to crop tolerance, symptoms, uniformity, and drainage.", r"\bcrop tolerance\b", r"\btol[eé]rance de la culture\b", r"\birrigation uniformity\b", r"\bdrainage\b", r"\bwater table\b", r"\bnappe phr[eé]atique\b")
+            add("salinity_leaching_boundary", "Recommend leaching only when water quality, infiltration, and drainage can move salts below roots.", r"\bleaching\b[^.]{0,130}\bdrainage\b", r"\blessivage\b[^.]{0,130}\bdrainage\b", r"\bbelow the (?:active )?root zone\b", r"\bsous la zone racinaire\b")
+            if re.search(r"\b(?:water test|irrigation[- ]water|pivot)\b", lower) and re.search(r"\b(?:one|single|all season|unchanged)\b", lower):
+                add("water_seasonal_sampling", "Repeat dated source-water samples through the season or when the source changes.", r"\brepeat\b[^.]{0,100}\b(?:water|EC|SAR|sampl)", r"\bseasonal sampling\b")
+                add("water_sodium_interpretation", "Interpret SAR with EC, soil texture and infiltration; do not classify the field from one water test.", r"\bSAR\b[^.]{0,100}\b(?:EC|sodium|infiltration)\b", r"\bsodium\b[^.]{0,100}\b(?:EC|infiltration|texture)\b")
+                add("water_crop_stage", "Relate water quality to crop growth stage and salt tolerance.", r"\b(?:crop|growth) stage\b")
+                add("water_system_performance", "Check irrigation uniformity or system performance through the season.", r"\b(?:uniformity|system performance|system capacity|delivery)\b")
+        else:
+            add(
+                "dryland_salinity_soil_tests",
+                "Use paired affected-and-normal root-zone soil EC and SAR/ESP tests by depth (such as 0-15 cm and 15-60 cm).",
+                r"\broot[- ]zone (?:soil )?(?:salinity )?tests?\b",
+                r"\bsoil (?:salinity|EC|electrical conductivity)\b",
+                r"\b(?:0[-–]15|15[-–]60)\s*cm\b",
+                r"\bsoil tests?\b",
+                r"\banalyses?\b[^.]{0,55}\bsol\b",
+            )
+            add(
+                "dryland_salinity_sodium",
+                "Separate soluble-salt salinity (EC) from sodicity (SAR or ESP) and infiltration or crusting hazard.",
+                r"\belectrical conductivity\b",
+                r"\bconductivit[eé] [eé]lectrique\b",
+                r"\bECe?\b",
+                r"\bSAR\b",
+                r"\bESP\b",
+                r"\bsodicity\b",
+                r"\bsodicit[eé]\b",
+                r"\binfiltration\b",
+            )
+            add(
+                "dryland_salinity_hydrology",
+                "Assess water-table depth, recharge-discharge hydrology, capillary rise, and drainage.",
+                r"\bwater table\b",
+                r"\bnappe phr[eé]atique\b",
+                r"\bcapillary\b",
+                r"\bremont[eé]e capillaire\b",
+                r"\brecharge\b",
+                r"\bdischarge\b",
+                r"\bdrainage\b",
+                r"\bseep\b",
+                r"\bslough\b",
+            )
+            add(
+                "dryland_salinity_crops",
+                "Match management to salt-tolerant crops or perennial forages and field-scale water use.",
+                r"\bsalt[- ]tolerant\b",
+                r"\bcrop (?:salt )?tolerance\b",
+                r"\bforages?\b",
+                r"\bperennial\b",
+                r"\btol[eé]rance\b",
+            )
         if re.search(r"\b(?:gypsum|gypse)\b", lower):
             add("sodicity_gypsum_boundary", "State that gypsum is not automatic and requires confirmed sodicity plus a reclamation calculation.", r"\bgypsum\b[^.]{0,60}\bnot automatic\b", r"\bgypse\b[^.]{0,80}\b(?:pas automatique|sodicit[eé] confirm[eé]e)\b", r"\bconfirmed sodicity\b", r"\breclamation (?:calculation|requirement)\b", r"\bcalcul (?:de|du) (?:r[eé]habilitation|besoin d'amendement)\b")
     elif decision == "flood_recovery":
@@ -5271,6 +5399,50 @@ def _decision_route_failure_answer(
             "Manage cultivar susceptibility, growth rate, root-zone moisture, salinity, and canopy environment. Do not assume that more soil or foliar calcium will reach the affected inner tissue."
         )
     if decision == "salinity_management":
+        if not is_irrigated_salinity_question(state.question):
+            if re.search(r"\b(?:gypse|carte)\b", lower):
+                return (
+                    "Non. Une carte indiquant un sol humide est un contexte de dépistage régional; elle ne prouve ni "
+                    "la salinité ni la sodicité du champ et ne justifie pas l'application de gypse. Comparez des zones "
+                    "atteintes et normales avec des analyses représentatives du sol par profondeur (0–15 cm et 15–60 cm) : "
+                    "conductivité électrique (CE), SAR ou ESP lorsque la sodicité est plausible, pH et texture. "
+                    "Évaluez la profondeur de la nappe phréatique, les zones de recharge et de décharge, la remontée "
+                    "capillaire, l'infiltration, le drainage et la tolérance des cultures ou fourrages vivaces tolérants "
+                    "au sel. Le gypse n'est pas automatique : utilisez-le seulement si la sodicité est confirmée et qu'un "
+                    "calcul du besoin d'amendement et un drainage fonctionnel appuient la réhabilitation."
+                )
+            if re.search(r"\bgypsum\b", lower):
+                return (
+                    "Do not spread gypsum from a high soil EC or a wet-looking map alone. EC measures soluble salts "
+                    "but does not establish sodicity; collect paired representative root-zone soil tests by depth "
+                    "(0-15 cm and 15-60 cm) from affected and normal areas for saturated-paste EC, SAR or ESP, pH, "
+                    "and texture. Evaluate soil infiltration, water-table depth, recharge-discharge hydrology, "
+                    "capillary rise, surface and subsurface drainage, and salt-tolerant crops or perennial forages. "
+                    "Gypsum is not automatic: use it only for confirmed sodicity when soil chemistry, calcium source, "
+                    "drainage, and a reclamation calculation support the amendment."
+                )
+            if re.search(r"\b(?:map|regional saline[- ]soil class|polygon|intersects?|carte|polygone)\b", lower):
+                return (
+                    "No. A regional saline-soil class or mapped polygon is screening context, not enough to prescribe "
+                    "remediation for this field. Ground-truth affected and normal zones with paired representative "
+                    "root-zone soil tests by depth (0-15 cm and 15-60 cm) for electrical conductivity (EC), sodium "
+                    "adsorption ratio (SAR) or exchangeable sodium percentage (ESP), pH, and texture. Evaluate "
+                    "water-table depth, recharge-discharge hydrology, capillary rise, infiltration, drainage, and "
+                    "salt-tolerant crops or perennial forages matched to the measured salinity. The mapped class alone "
+                    "cannot confirm field-wide salinity or set an amendment plan."
+                )
+            return (
+                "White crust and patchy stunting cannot separate salinity from sodicity. Use paired representative "
+                "root-zone soil tests by depth (0-15 cm and 15-60 cm) from affected and normal areas for "
+                "saturated-paste electrical conductivity (EC), sodium adsorption ratio (SAR) or exchangeable sodium "
+                "percentage (ESP), pH, and texture. Salinity mainly creates osmotic water stress from soluble salts, "
+                "whereas sodicity disperses clay and restricts infiltration; both can occur together. "
+                "In dryland fields, assess water-table depth, recharge-discharge hydrology, capillary rise, and "
+                "surface or subsurface drainage, and match management to salt-tolerant crops or perennial forages "
+                "that use excess moisture in recharge zones and stabilize discharge margins. Gypsum is not an "
+                "automatic fix: use it only for confirmed sodicity when soil chemistry, texture, drainage, and a "
+                "reclamation calculation support the amendment."
+            )
         if re.search(r"\b(?:water test|irrigation[- ]water|pivot)\b", lower) and re.search(
             r"\b(?:one|single|snapshot|all season|season[- ]long|unchanged)\b",
             lower,
