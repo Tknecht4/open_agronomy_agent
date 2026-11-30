@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
+from urllib.parse import urlparse
 
 from agronomy_agent.agno_runtime.local_index import RetrievedDoc, tokenize
 from agronomy_agent.decision_route import DecisionRouteState, build_decision_route_state
@@ -88,6 +89,98 @@ _PHRASE_ANCHOR_STOPWORDS = {
     "should",
     "source",
 }
+_CANADIAN_OFFICIAL_AUTHORITY_DOMAINS: tuple[str, ...] = (
+    "gc.ca",
+    "canada.ca",
+    "agriculture.canada.ca",
+    "open.alberta.ca",
+    "alberta.ca",
+    "gov.ab.ca",
+    "gov.mb.ca",
+    "manitoba.ca",
+    "gov.sk.ca",
+    "saskatchewan.ca",
+    "ontario.ca",
+    "gov.bc.ca",
+    "gov.ns.ca",
+    "gov.nb.ca",
+    "gov.nl.ca",
+    "gov.pe.ca",
+    "gouv.qc.ca",
+)
+_CANADIAN_PROVINCE_JURISDICTIONS = frozenset(
+    {
+        "ab",
+        "alberta",
+        "bc",
+        "british columbia",
+        "mb",
+        "manitoba",
+        "nb",
+        "new brunswick",
+        "nl",
+        "newfoundland and labrador",
+        "ns",
+        "nova scotia",
+        "nt",
+        "northwest territories",
+        "nu",
+        "nunavut",
+        "on",
+        "ontario",
+        "pe",
+        "pei",
+        "prince edward island",
+        "qc",
+        "quebec",
+        "québec",
+        "sk",
+        "saskatchewan",
+        "yt",
+        "yukon",
+    }
+)
+_AUTHORITY_URL_RE = re.compile(r"https?://[^\s;,)\]]+", re.IGNORECASE)
+_AUTHORITY_BARE_HOST_RE = re.compile(
+    r"(?<![a-z0-9.-])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=$|[\s/:)?#;,])",
+    re.IGNORECASE,
+)
+_OFFICIAL_AUTHORITY_TEXT_RE = re.compile(
+    r"(?:extension|university|\.edu|\.gov|canolacouncil|"
+    r"agriculture and agri-food canada|agriculture et agroalimentaire canada|"
+    r"government of (?:alberta|manitoba|saskatchewan|ontario|british columbia|canada))",
+    re.IGNORECASE,
+)
+
+
+def _host_matches_canadian_official_domain(host: str) -> bool:
+    cleaned = host.strip().lower().rstrip(".")
+    if not cleaned:
+        return False
+    return any(
+        cleaned == domain or cleaned.endswith("." + domain)
+        for domain in _CANADIAN_OFFICIAL_AUTHORITY_DOMAINS
+    )
+
+
+def _has_official_authority_source(source: str) -> bool:
+    text = str(source or "").strip()
+    if not text:
+        return False
+    if _OFFICIAL_AUTHORITY_TEXT_RE.search(text):
+        return True
+    urls = _AUTHORITY_URL_RE.findall(text)
+    if urls:
+        return any(
+            _host_matches_canadian_official_domain((urlparse(url).hostname or "").lower())
+            for url in urls
+        )
+    for match in _AUTHORITY_BARE_HOST_RE.finditer(text):
+        if _host_matches_canadian_official_domain(match.group(1)):
+            return True
+    return False
+
+
 _BOUNDARY_TYPES = {"boundary", "ontology", "regional_environment_profile", "regional_environment"}
 _STRONG_PRIMARY_MIN_SCORE = 4.2
 _DECISIVE_EVIDENCE_REQUIRED = {"fungicide_decision"}
@@ -291,7 +384,7 @@ def rerank_evidence_docs(
             source_bonus = 0.8
         else:
             source_bonus = 0.2
-        authority_bonus = 0.35 if re.search(r"(?:extension|university|\.edu|\.gov|canolacouncil)", doc.source, re.I) else 0.0
+        authority_bonus = 0.35 if _has_official_authority_source(doc.source) else 0.0
         original_score = min(2.0, max(0.0, float(doc.score))) * 0.15
         raw_rank = int((raw_query_ranks or {}).get(doc.doc_id, 0))
         raw_query_bonus = 2.4 / raw_rank if raw_rank > 0 else 0.0
@@ -305,6 +398,7 @@ def rerank_evidence_docs(
             str(value).strip().casefold()
             for value in doc.jurisdictions
             if str(value).strip()
+            and str(value).strip().casefold() not in {"not_jurisdiction_specific", "global", "general", "universal"}
         }
         jurisdiction_bonus = 0.0
         if jurisdiction_set and doc_jurisdictions:
@@ -312,6 +406,10 @@ def rerank_evidence_docs(
                 jurisdiction_bonus = 1.5
             elif doc_jurisdictions <= {"canada", "canadian", "federal"}:
                 jurisdiction_bonus = 0.35
+            elif jurisdiction_set <= {"canada", "canadian", "federal"} and (
+                doc_jurisdictions & _CANADIAN_PROVINCE_JURISDICTIONS
+            ):
+                jurisdiction_bonus = 0.25
             else:
                 jurisdiction_bonus = -1.5
         scoped_explanation = bool(
@@ -340,7 +438,7 @@ def rerank_evidence_docs(
         policy = str(doc.retrieval_policy or "standard").strip().casefold()
         authority_fit_bonus = 0.0
         if obligation_matches:
-            if policy == "standard" and doc.source_type == "applied_guidance":
+            if policy in {"decisive", "standard"} and doc.source_type == "applied_guidance":
                 authority_fit_bonus = 0.75
             elif policy == "context_only":
                 authority_fit_bonus = -0.5
