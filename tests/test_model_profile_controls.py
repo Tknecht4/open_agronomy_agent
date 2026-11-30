@@ -139,6 +139,8 @@ def test_pre_demo_profile_pins_every_selectable_local_model() -> None:
     assert config["assistant_verifier_model_id"] == config["assistant_model_id"]
     assert config["serving_quality_gate"] == "open_agronomy_system_interface_v2"
     assert config["answer_verification"]["mode"] == "risk_conditioned_selective_v3"
+    assert config["answer_verification"]["max_tokens"] == 512
+    assert config["prompt_cache_enabled"] is False
 
 
 def test_live_readiness_and_model_decision_defaults_use_release_profile(tmp_path: Any) -> None:

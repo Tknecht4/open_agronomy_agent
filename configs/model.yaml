@@ -45,5 +45,5 @@ answer_verification:
   mode: risk_conditioned_selective_v3
   model_id: mlx-community/gemma-4-e2b-it-4bit
   model_revision: 238767527555cb75a05732a84dff5d6ba0dd6809
-  max_tokens: 220
+  max_tokens: 512
   max_evidence_chars: 9000

@@ -35,6 +35,26 @@ _DISEASE_ENTITY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DRYLAND_EXPLICIT_RE = re.compile(
+    r"\b(?:dryland|non[- ]irrigated|rainfed|rain[- ]fed|no irrigation|without irrigation)\b",
+    re.IGNORECASE,
+)
+
+_IRRIGATED_SALINITY_CUE_RE = re.compile(
+    r"\b(?:irrigat\w*|pivot|sprinkler|furrow|drip|fertigat\w*|chemigat\w*|"
+    r"water test|irrigation[- ]water|salty water|saline water|leaching fraction|eau d'irrigation)\b",
+    re.IGNORECASE,
+)
+
+
+def is_irrigated_salinity_question(question: str) -> bool:
+    """Return True only when explicit irrigation cues appear without dryland/non-irrigated negation."""
+
+    lower = str(question or "").lower()
+    if _DRYLAND_EXPLICIT_RE.search(lower):
+        return False
+    return bool(_IRRIGATED_SALINITY_CUE_RE.search(lower))
+
 _CAPSULE_OVERRIDEABLE_DECISIONS = {
     "agronomic_advice",
     "conceptual",
@@ -73,24 +93,24 @@ class DecisionRouteState:
     capsule: DecisionCapsule | None = None
 
     def prompt_block(self) -> str:
-        lines = [f"Decision control state: {self.decision}."]
+        header = f"Decision brief: {self.decision}"
         if self.crop:
-            lines.append(f"Crop frame: {self.crop}.")
+            header += f" ({self.crop})"
+        lines = [header + "."]
         if simple_definition_subject(self.question):
-            lines.append("Explanation task: give a bounded general explanation of the named concept without requiring field measurements.")
+            lines.append("Task: give a bounded general explanation of the named concept without requiring field measurements.")
         elif self.decisive_evidence:
-            lines.append("Decision evidence requirements: not observations; " + "; ".join(self.decisive_evidence) + ".")
+            lines.append("Evidence requirements (not observations): " + "; ".join(self.decisive_evidence) + ".")
         if self.constraints:
             lines.append("Constraints: " + "; ".join(self.constraints) + ".")
         if self.premise_anchors:
             lines.append(
-                "Must preserve: "
+                "Preserve: "
                 + "; ".join(anchor.description for anchor in self.premise_anchors)
                 + "."
             )
         if self.capsule and self.capsule.is_specific:
             lines.append(self.capsule.prompt_block())
-        lines.append("Answer the decision directly. Do not expose this control state or turn it into a checklist.")
         return "\n".join(lines)
 
     def missing_premise_anchors(self, answer: str) -> tuple[str, ...]:
@@ -523,9 +543,22 @@ class DecisionRouteState:
         ):
             map_boundary = bool(re.search(r"\b(?:screening|prior|does not prove|cannot prescribe|not enough)\b", lower))
             ambiguous_permission = bool(re.search(r"\byou can prescribe\b", lower))
-            root_zone = bool(re.search(r"\b(?:root[- ]zone|sampling depth|crop tolerance|infiltration|outlet)\b", lower))
+            root_zone = bool(re.search(r"\b(?:root[- ]zone|sampling depth|crop tolerance|infiltration|outlet|water table|drainage)\b", lower))
             if not map_boundary or ambiguous_permission or not root_zone:
                 violations.append("mapped_salinity_prescription_boundary_missing")
+        if (
+            self.decision == "salinity_management"
+            and _DRYLAND_EXPLICIT_RE.search(self.question)
+            and re.search(
+                r"\b(?:irrigation[- ]water test|test (?:the )?irrigation water|irrigation uniformity)\b",
+                lower,
+            )
+            and not re.search(
+                r"\b(?:do not|not|never|no|without|rather than|if irrigation)\b[^.]{0,60}\b(?:irrigation[- ]water|irrigation uniformity)\b",
+                lower,
+            )
+        ):
+            violations.append("irrigated_template_substituted_for_dryland_salinity")
         if self.decision == "planting_window" and re.search(
             r"\b(?:plant now|proceed with planting|the planting window is (?:open|suitable|acceptable))\b", lower
         ):
@@ -749,12 +782,12 @@ def build_decision_route_state(question: str, question_type: str = "") -> Decisi
         decision = {
             "planting_establishment": "planting_window",
         }.get(capsule.domain, capsule.domain)
-    decisive = _decisive_evidence(decision, crop)
+    decisive = _decisive_evidence(decision, crop, question)
     premise_anchors = _premise_anchors(decision)
     if decision == "clubroot_containment" and not clubroot_confirmation_requested(question):
         decisive = ("reported clubroot soil risk, history and affected-area records", *decisive[1:])
         premise_anchors = tuple(anchor for anchor in premise_anchors if anchor.name != "clubroot_confirmation")
-    constraints = [f"Use only field conditions stated in the question: {question.strip()}"]
+    constraints: list[str] = []
     if sample_event_roles_stated(question):
         constraints.append(
             "Keep stated event dates distinct: use the actual sample collection date for sampling comparisons; "
@@ -901,6 +934,12 @@ def build_decision_route_state(question: str, question_type: str = "") -> Decisi
         constraints.append("Answer the biological treatment decision before product-label and application-weather constraints")
     if decision in {"soil_crusting", "compaction_tillage", "flood_recovery", "freeze_recovery"}:
         constraints.append("Give the field assessment and recovery or operation boundary, not a generic request for more data")
+    if decision == "salinity_management" and not is_irrigated_salinity_question(question):
+        constraints.append(
+            "Use dryland salinity hydrology (paired root-zone soil EC and SAR/ESP by depth, water-table/capillary rise, "
+            "drainage, and salt-tolerant crops or forages); do not prescribe irrigation-water tests, irrigation uniformity, "
+            "or artificial leaching"
+        )
     if decision in {
         "cold_wet_purple_corn",
         "fruit_set_diagnostic",
@@ -1362,7 +1401,7 @@ def _decision_name(lower: str, question_type: str) -> str:
     return question_type or "agronomic_advice"
 
 
-def _decisive_evidence(decision: str, crop: str | None) -> tuple[str, ...]:
+def _decisive_evidence(decision: str, crop: str | None, question: str = "") -> tuple[str, ...]:
     if decision == "pesticide_rate_request":
         return ("exact product name and registration", "crop and target weed, pest or disease plus crop and target stage", "jurisdiction and current PMRA product label", "on-site conditions, prior application, efficacy and resistance history")
     if decision == "slc_map_interpretation":
@@ -1520,7 +1559,19 @@ def _decisive_evidence(decision: str, crop: str | None) -> tuple[str, ...]:
     if decision == "physiological_disorder":
         return ("the affected crop tissue and growth pattern", "water and calcium transport through roots and transpiration", "growth rate, salinity, fertility, and root stress", "management of the transport constraint rather than automatic calcium application")
     if decision == "salinity_management":
-        return ("irrigation-water and root-zone salinity tests", "sodium and infiltration risk", "crop tolerance and symptom pattern", "irrigation uniformity, leaching-water quality, and drainage capacity")
+        if is_irrigated_salinity_question(question):
+            return (
+                "irrigation-water and root-zone salinity tests",
+                "sodium and infiltration risk",
+                "crop tolerance and symptom pattern",
+                "irrigation uniformity, leaching-water quality, and drainage capacity",
+            )
+        return (
+            "paired affected-vs-normal root-zone soil EC and SAR or ESP tests by depth (0-15 cm and 15-60 cm)",
+            "water-table depth, recharge-discharge hydrology, and capillary rise",
+            "surface and subsurface drainage and soil infiltration",
+            "salt-tolerant crops or perennial forages matched to measured salinity",
+        )
     if decision == "flood_recovery":
         return ("crop stage and growing-point position", "depth and duration of submergence", "water and air temperature plus oxygen stress", "new growth, root health, disease, and surviving stand after drainage")
     if decision == "freeze_recovery":
