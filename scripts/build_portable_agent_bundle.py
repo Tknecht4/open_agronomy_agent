@@ -825,7 +825,7 @@ def build_bundle(
             "offline USDA NASS and Statistics Canada snapshots. When requested, it also carries the frozen canonical internal and external benchmark databases and receipts for offline review. It excludes model weights, raw geospatial downloads, secrets, user data, mutable session/trace databases, caches, and non-canonical historical outputs. "
             "Historical plan archives, retired evaluation suites, and quarantined or rights-unresolved corpora are excluded; governed corpus exclusions remain named in lineage. "
             "The external conference release authority is published beside the archive rather than embedded, because it records the completed archive's SHA-256 and Git reference. "
-            "Apple Metal inference must run on the macOS host; Linux Docker containers cannot expose MLX Metal acceleration."
+            "Host GPU inference (Metal/Vulkan/CUDA) runs natively via managed llama-server on the host rather than inside Linux Docker containers."
         ),
         "entries": entries,
     }

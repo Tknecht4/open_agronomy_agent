@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import hashlib
+import inspect
 from copy import deepcopy
 from collections import Counter
 from dataclasses import dataclass
@@ -116,30 +117,64 @@ class _EditorObservation:
         self._publish("dispatch_intent")
 
     def returned(self, raw: Any) -> None:
-        from agronomy_agent.agent import MLXGenerator
+        from agronomy_agent.inference import OpenAICompatibleGenerator
         stats = getattr(self.editor, "last_generation_stats", None)
         marker = getattr(self.editor, "generation_stats_call_id", None)
         marked = (type(self.previous_marker) is int and self.previous_marker >= 0
                   and type(marker) is int and marker > self.previous_marker
                   and isinstance(stats, Mapping) and type(stats.get("generation_stats_call_id")) is int
                   and stats["generation_stats_call_id"] == marker)
-        native = type(self.editor) is MLXGenerator
-        fresh = marked or native and self.cleared
+        native = type(self.editor) is OpenAICompatibleGenerator
+        fresh = marked or (native and self.cleared)
         stats = deepcopy(dict(stats)) if fresh and isinstance(stats, Mapping) else None
         identity = getattr(self.editor, "model_identity", None)
-        snapshot = getattr(self.editor, "_resolved_model_snapshot", None)
-        actual = {"model_id": (stats or {}).get("generation_lock_model_id"),
-                  "model_revision": (stats or {}).get("generation_lock_model_revision"),
-                  "snapshot_revision": Path(snapshot).name if isinstance(snapshot, (str, Path)) else None,
-                  "snapshot_path_sha256": stable_sha256(str(snapshot)) if isinstance(snapshot, (str, Path)) else None,
+        runtime = identity.get("runtime") if isinstance(identity, Mapping) and isinstance(identity.get("runtime"), Mapping) else None
+        gguf_path = runtime.get("gguf_path") if runtime is not None else None
+        gguf_sha256 = runtime.get("gguf_sha256") if runtime is not None else None
+        binary_sha256 = runtime.get("binary_sha256") if runtime is not None else None
+        artifact_manifest_sha256 = runtime.get("model_artifact_manifest_sha256") if runtime is not None else None
+        runtime_revision = runtime.get("model_revision") if runtime is not None else None
+        actual = {"model_id": (stats or {}).get("generation_lock_model_id") or (runtime.get("model_id") if runtime is not None else None),
+                  "model_revision": (stats or {}).get("generation_lock_model_revision") or runtime_revision,
+                  "gguf_sha256": gguf_sha256,
+                  "binary_sha256": binary_sha256,
+                  "model_artifact_manifest_sha256": artifact_manifest_sha256,
+                  "snapshot_revision": runtime_revision,
+                  "snapshot_path_sha256": stable_sha256(str(gguf_path)) if isinstance(gguf_path, str) and gguf_path else None,
                   "context_window_tokens": getattr(self.editor, "context_window_tokens", None)}
-        verified = (native and fresh and isinstance(identity, Mapping)
-                    and identity.get("schema_version") == "open_agronomy_agent.model_identity_contract.v1"
-                    and identity.get("status") == "verified_direct_loader" and identity.get("backend") == "mlx_local"
-                    and bool(identity.get("model_config_sha256"))
-                    and bool(actual["model_revision"])
-                    and actual["model_id"] == identity.get("configured_model_id")
-                    and actual["model_revision"] == identity.get("configured_model_revision") == actual["snapshot_revision"])
+        configured_revision = identity.get("configured_model_revision") if isinstance(identity, Mapping) else None
+        revision_matches = (not configured_revision) or (actual["model_revision"] == configured_revision)
+        identity_call_matches = (
+            isinstance(identity, Mapping)
+            and (identity.get("generation_stats_call_id") is None or identity.get("generation_stats_call_id") == marker)
+        )
+        verified_managed = (
+            native and marked and isinstance(identity, Mapping)
+            and identity.get("schema_version") == "open_agronomy_agent.model_identity_contract.v1"
+            and identity.get("backend") == "llama_server_local"
+            and identity.get("status") == "verified_managed_sidecar"
+            and identity_call_matches
+            and bool(identity.get("model_config_sha256"))
+            and runtime is not None
+            and runtime.get("status") == "ready"
+            and bool(gguf_sha256)
+            and bool(binary_sha256)
+            and actual["model_id"] == identity.get("configured_model_id")
+            and revision_matches
+        )
+        verified_http_receipt = (
+            native and marked and isinstance(identity, Mapping)
+            and identity.get("schema_version") == "open_agronomy_agent.model_identity_contract.v1"
+            and identity.get("backend") == "openai_compatible_http"
+            and identity.get("status") == "verified_runtime_receipt"
+            and identity_call_matches
+            and bool(identity.get("model_config_sha256"))
+            and runtime is not None
+            and bool(artifact_manifest_sha256 or (gguf_sha256 and binary_sha256))
+            and actual["model_id"] == identity.get("configured_model_id")
+            and revision_matches
+        )
+        verified = verified_managed or verified_http_receipt
         provider = None
         if isinstance(raw,str) and marked and not native and isinstance(stats,Mapping) and stats.get("backend")=="codex_app_server_chatgpt_auth":
             receipt=stats.get("app_server_receipt") or {}
@@ -149,7 +184,7 @@ class _EditorObservation:
                           "model_revision":None,"effective_reasoning_effort":None,"finish_reason":None,"hard_output_cap_supported":False}
         self._publish("returned", **({"provider_observation":provider} if provider is not None else {}), raw_output_sha256=stable_sha256(raw) if isinstance(raw, str) else None,
                       raw_output=raw if isinstance(raw, str) else None,
-                      resolved_snapshot=str(snapshot) if isinstance(snapshot, (str, Path)) else None,
+                      resolved_snapshot=str(gguf_path) if isinstance(gguf_path, str) and gguf_path else None,
                       normalized_output_sha256=stable_sha256(raw.strip()) if isinstance(raw, str) else None,
                       generation_stats=stats, model_identity=deepcopy(dict(identity)) if verified else None,
                       identity_status="observed_native_call" if verified else "unknown",
@@ -1688,6 +1723,7 @@ def _verify_answer_impl(
     editor_context_management: dict[str, Any] | None = None,
     editor_max_tokens: int | None = None,
     editor_max_words: int | None = None,
+    on_token: Callable[[dict[str, Any]], None] | None = None,
     _editor_observation: _EditorObservation | None = None,
 ) -> AnswerVerificationResult:
     editor_max_words = validate_editor_max_words(editor_max_words)
@@ -2447,6 +2483,7 @@ def _verify_answer_impl(
         )
 
     try:
+        call_kwargs: dict[str, Any] = {}
         generate_with_egress = getattr(editor, "generate_with_egress", None)
         if callable(generate_with_egress):
             if not callable(egress_envelope_factory):
@@ -2459,6 +2496,15 @@ def _verify_answer_impl(
             if bool(getattr(editor, "transport_control_active", False)):
                 raise ValueError("transport-controlled verification requires callable generate_with_egress")
             call, arguments = editor.generate, (messages,)
+            if on_token is not None:
+                try:
+                    params = inspect.signature(call).parameters
+                    if "on_token" in params or any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+                    ):
+                        call_kwargs["on_token"] = on_token
+                except (TypeError, ValueError):
+                    pass
     except LocalModelSnapshotUnavailable:
         raise
     except (RuntimeError, ValueError) as exc:
@@ -2469,7 +2515,7 @@ def _verify_answer_impl(
     if _editor_observation is not None:
         _editor_observation.enter(messages, editor_budget)
     try:
-        raw_editor_output = call(*arguments)
+        raw_editor_output = call(*arguments, **call_kwargs)
     except BaseException as exc:
         observer_failed = False
         if _editor_observation is not None:
@@ -2584,6 +2630,7 @@ def _verify_answer_policy(
     editor_context_management: dict[str, Any] | None = None,
     editor_max_tokens: int | None = None,
     editor_max_words: int | None = None,
+    on_token: Callable[[dict[str, Any]], None] | None = None,
     _editor_observation: _EditorObservation | None = None,
 ) -> AnswerVerificationResult:
     """Apply model-independent consequence thresholds before editing."""
@@ -2747,6 +2794,7 @@ def _verify_answer_policy(
             editor_context_management=editor_context_management,
             editor_max_tokens=editor_max_tokens,
             editor_max_words=editor_max_words,
+            on_token=on_token,
             _editor_observation=_editor_observation,
         )
         return AnswerVerificationResult(
@@ -2773,6 +2821,7 @@ def _verify_answer_policy(
         editor_context_management=editor_context_management,
         editor_max_tokens=editor_max_tokens,
         editor_max_words=editor_max_words,
+        on_token=on_token,
         _editor_observation=_editor_observation,
     )
 
@@ -2785,6 +2834,7 @@ def verify_answer(
     jurisdiction: str | None = None, egress_envelope_factory: Any | None = None,
     editor_context_management: dict[str, Any] | None = None,
     editor_max_tokens: int | None = None, editor_max_words: int | None = None,
+    on_token: Callable[[dict[str, Any]], None] | None = None,
     editor_observation_hook: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> AnswerVerificationResult:
     """Verify normally; an optional detached local observer records actual editor boundaries."""
@@ -2798,7 +2848,7 @@ def verify_answer(
         required_entities=required_entities, review_mode=review_mode, jurisdiction=jurisdiction,
         egress_envelope_factory=egress_envelope_factory,
         editor_context_management=editor_context_management, editor_max_tokens=editor_max_tokens,
-        editor_max_words=editor_max_words, _editor_observation=observation,
+        editor_max_words=editor_max_words, on_token=on_token, _editor_observation=observation,
     )
     return observation.finish(result) if observation is not None else result
 

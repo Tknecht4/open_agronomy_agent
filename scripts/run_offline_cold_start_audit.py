@@ -184,8 +184,8 @@ def build_report(*, base_url: str, container_name: str, runtime_manifest_path: P
         ),
         "runtime_corpus_load_policy_enforced": corpus_load_passed,
         "container_image_digest_present": str(container_identity.get("image_digest") or "").startswith("sha256:"),
-        "model_identity_verified": model_identity.get("status") == "verified_runtime_receipt",
-        "model_response_identity_bound": model_identity.get("response_model_id") == "default_model",
+        "model_identity_verified": model_identity.get("status") in {"verified_runtime_receipt", "verified_managed_sidecar"},
+        "model_response_identity_bound": bool(model_identity.get("response_model_id")),
         "model_base_only_adaptation_verified": (
             (model_identity.get("runtime") or {})
             .get("parametric_adaptation", {})

@@ -18,6 +18,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field as RequestField
 
 from agronomy_agent.agent import local_model_snapshot_status
+from agronomy_agent.inference import (
+    discover_drop_in_ggufs,
+    find_catalog_model,
+    load_model_catalog,
+)
 from agronomy_agent.knowledge_updates import read_activation, validate_activation_freshness
 from agronomy_agent.model_assets import pinned_model_assets
 from agronomy_agent.server.auth import issue_pairing_session_response
@@ -239,6 +244,10 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
             raise HTTPException(409, "Connect to download a model.")
         model_id = payload.model_id
         revision = ctx.answer_model_revisions.get(model_id)
+        if not revision and ctx.settings.allow_local_dev_auth:
+            catalog_spec = find_catalog_model(model_id)
+            if catalog_spec is not None:
+                revision = catalog_spec.revision
         if not revision or not pinned_model_assets(model_id, revision):
             raise HTTPException(404, "This model is unavailable for download.")
         try:
@@ -256,19 +265,27 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
             else [ctx.settings.default_rag_config]
         )
         model_config = ctx.runtime_model_config
-        model_ids = [
-            ctx.serving_model_id,
-            model_config.get("model_id"),
-            model_config.get("assistant_model_id"),
-            model_config.get("draft_model_id"),
+        app_data_dir = ctx.settings.resolved_app_data_dir
+        model_ids: list[str] = [
+            value
+            for value in (
+                ctx.serving_model_id,
+                model_config.get("model_id"),
+                model_config.get("assistant_model_id"),
+            )
+            if value
         ]
-        serving_readiness = local_model_snapshot_status(ctx.serving_model_id, revision=ctx.serving_revision)
-        model_profiles = [
+        serving_readiness = local_model_snapshot_status(
+            ctx.serving_model_id,
+            revision=ctx.serving_revision,
+            app_data_dir=app_data_dir,
+        )
+        model_profiles: list[dict[str, Any]] = [
             {
                 "id": ctx.serving_model_id,
                 "label": str(model_config.get("serving_label") or ctx.serving_model_id),
                 "role": str(model_config.get("serving_role") or "default"),
-                "max_tokens": int(model_config.get("serving_max_tokens") or 140),
+                "max_tokens": int(model_config.get("serving_max_tokens") or 640),
                 "quality_gate": str(model_config.get("serving_quality_gate") or "answer_default"),
                 "local_ready": bool(serving_readiness["ready"]),
                 "local_status": str(serving_readiness["status"]),
@@ -276,21 +293,78 @@ def register_system_routes(app: FastAPI, ctx: AppContext) -> None:
                 **ctx.installation_profile(ctx.serving_model_id, ctx.serving_revision),
             }
         ]
-        if ctx.assistant_model_id:
-            assistant_readiness = local_model_snapshot_status(ctx.assistant_model_id, revision=ctx.assistant_revision)
+        seen_profile_ids = {ctx.serving_model_id}
+        if ctx.assistant_model_id and ctx.assistant_model_id not in seen_profile_ids:
+            assistant_readiness = local_model_snapshot_status(
+                ctx.assistant_model_id,
+                revision=ctx.assistant_revision,
+                app_data_dir=app_data_dir,
+            )
             model_profiles.append(
                 {
                     "id": ctx.assistant_model_id,
                     "label": str(model_config.get("assistant_label") or ctx.assistant_model_id),
-                    "role": str(model_config.get("assistant_role") or "fast"),
-                    "max_tokens": int(model_config.get("assistant_max_tokens") or 35),
-                    "quality_gate": str(model_config.get("assistant_quality_gate") or "fast_repaired"),
+                    "role": str(model_config.get("assistant_role") or "optional"),
+                    "max_tokens": int(model_config.get("assistant_max_tokens") or 640),
+                    "quality_gate": str(model_config.get("assistant_quality_gate") or "benchmark_reference"),
                     "local_ready": bool(assistant_readiness["ready"]),
                     "local_status": str(assistant_readiness["status"]),
                     "local_detail": str(assistant_readiness["detail"]),
                     **ctx.installation_profile(ctx.assistant_model_id, ctx.assistant_revision),
                 }
             )
+            seen_profile_ids.add(ctx.assistant_model_id)
+
+        if ctx.settings.allow_local_dev_auth:
+            try:
+                _, catalog_specs = load_model_catalog()
+            except (OSError, ValueError):
+                catalog_specs = ()
+            for spec in catalog_specs:
+                if spec.model_id in seen_profile_ids:
+                    continue
+                readiness = local_model_snapshot_status(
+                    spec.model_id,
+                    revision=spec.revision,
+                    app_data_dir=app_data_dir,
+                )
+                model_profiles.append(
+                    {
+                        "id": spec.model_id,
+                        "label": spec.label,
+                        "role": spec.role,
+                        "max_tokens": int(spec.default_max_tokens),
+                        "quality_gate": spec.quality_gate,
+                        "local_ready": bool(readiness["ready"]),
+                        "local_status": str(readiness["status"]),
+                        "local_detail": str(readiness["detail"]),
+                        **ctx.installation_profile(spec.model_id, spec.revision),
+                    }
+                )
+                seen_profile_ids.add(spec.model_id)
+                model_ids.append(spec.model_id)
+
+            for drop_in in discover_drop_in_ggufs(app_data_dir=app_data_dir):
+                if drop_in.model_id in seen_profile_ids:
+                    continue
+                readiness = local_model_snapshot_status(
+                    drop_in.model_id,
+                    app_data_dir=app_data_dir,
+                )
+                model_profiles.append(
+                    {
+                        "id": drop_in.model_id,
+                        "label": drop_in.label,
+                        "role": "custom_local",
+                        "max_tokens": int(model_config.get("max_tokens") or 640),
+                        "quality_gate": "uncalibrated_custom",
+                        "local_ready": bool(readiness["ready"]),
+                        "local_status": str(readiness["status"]),
+                        "local_detail": str(readiness["detail"]),
+                    }
+                )
+                seen_profile_ids.add(drop_in.model_id)
+                model_ids.append(drop_in.model_id)
         knowledge_activation = (
             read_activation(ctx.settings.knowledge_update_root)
             if ctx.settings.knowledge_update_root is not None

@@ -1,18 +1,20 @@
-# Pre-demo local-runtime profile. Both selectable models are revision pinned and
-# can be installed from the Answer model picker.
-model_id: mlx-community/gemma-4-e2b-it-4bit
-serving_model_id: mlx-community/gemma-4-e2b-it-4bit
+# Active local-runtime profile backed by managed cross-platform llama-server (GGUF).
+# Pinned GGUF files, SHA-256 digests, and optional mmproj projectors live in
+# configs/model_catalog.json and can be installed from Answer model settings.
+backend: llama_server
+model_catalog: configs/model_catalog.json
+model_id: gemma-4-e2b-it
+serving_model_id: gemma-4-e2b-it
 serving_label: Gemma 4 E2B · offline reference
 serving_role: active_release
 serving_quality_gate: open_agronomy_system_interface_v2
-assistant_model_id: mlx-community/gemma-4-e4b-it-4bit
-assistant_model_revision: 475b9088d29754a3379866cf5aeb6b41acd313c2
+assistant_model_id: gemma-4-e4b-it
+assistant_model_revision: 8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265
 assistant_label: Gemma 4 E4B
 assistant_role: optional
 assistant_quality_gate: benchmark_reference
-assistant_verifier_model_id: mlx-community/gemma-4-e4b-it-4bit
-vlm_model_id: mlx-community/gemma-4-e2b-it-4bit
-model_revision: 238767527555cb75a05732a84dff5d6ba0dd6809
+assistant_verifier_model_id: gemma-4-e4b-it
+model_revision: 66a399f68ddd113b06dff02fca9523e55465d11d
 license: apache-2.0
 max_tokens: 640
 serving_max_tokens: 640
@@ -23,17 +25,12 @@ top_k: 0
 intervention_profile: balanced
 seed: 42
 use_stream_generate: true
-prompt_cache_enabled: false
-prompt_cache_entries: 8
-prompt_cache_max_bytes_mb: 256
-prompt_cache_min_prefix_tokens: 64
-prefill_step_size: 2048
-kv_bits:
-kv_group_size: 64
-quantized_kv_start: 0
-max_kv_size:
-draft_model_id:
-num_draft_tokens: 4
+# Interactive cockpit default; evaluation harness overrides cache_prompt: false
+# and launches llama-server with --no-cache-prompt -sps 0.0.
+prompt_cache_enabled: true
+kv_cache_type: f16
+flash_attention: true
+vlm_mmproj_enabled: false
 # Inclusive operational context budget, clamped to a smaller declared model limit.
 # Saved transcript size is independent of the active model window.
 context_management:
@@ -43,7 +40,7 @@ context_management:
 answer_verification:
   enabled: true
   mode: risk_conditioned_selective_v3
-  model_id: mlx-community/gemma-4-e2b-it-4bit
-  model_revision: 238767527555cb75a05732a84dff5d6ba0dd6809
+  model_id: gemma-4-e2b-it
+  model_revision: 66a399f68ddd113b06dff02fca9523e55465d11d
   max_tokens: 512
   max_evidence_chars: 9000

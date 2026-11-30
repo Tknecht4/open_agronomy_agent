@@ -1,27 +1,28 @@
 from __future__ import annotations
 
-import gc
 import hashlib
 import inspect
 import json
 import os
 import pickle
 import re
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
-from threading import RLock, current_thread
+from threading import RLock
 from time import perf_counter
 from typing import Any, Callable, Mapping
 
-import httpx
 import yaml
 
+from agronomy_agent.inference import (
+    LLMBackend,
+    LlamaServerManager,
+    OpenAICompatibleGenerator,
+)
 from agronomy_agent.model_errors import LocalModelSnapshotUnavailable
 
 from agronomy_agent.advisor_plan import answer_coverage_checklist
@@ -333,92 +334,41 @@ def resolve_local_model_snapshot(
     model_id: str,
     *,
     revision: str | None = None,
+    app_data_dir: str | Path | None = None,
+    require_binary: bool = True,
 ) -> Path:
-    """Resolve a complete local model snapshot without permitting a download."""
+    """Resolve and SHA-256 verify a local GGUF model (and optional ``llama-server`` binary)."""
 
-    direct_path = Path(model_id).expanduser()
-    if direct_path.exists():
-        snapshot = direct_path.resolve()
-    else:
-        from huggingface_hub import snapshot_download
+    from agronomy_agent.inference.binary_installer import resolve_llama_server_binary
+    from agronomy_agent.model_assets import resolve_catalog_or_dropin_model
 
-        cache_dir = Path(
-            os.environ.get("HF_HUB_CACHE") or repo_path(".hf_cache/hub")
-        ).expanduser()
-        try:
-            snapshot = Path(
-                snapshot_download(
-                    repo_id=model_id,
-                    revision=revision,
-                    cache_dir=str(cache_dir),
-                    local_files_only=True,
-                )
-            ).resolve()
-        except Exception as exc:
-            revision_label = revision or "the configured default revision"
-            raise LocalModelSnapshotUnavailable(
-                f"Local model snapshot unavailable for {model_id}@{revision_label}. "
-                "Download the model from Answer model settings."
-            ) from exc
-
-    from agronomy_agent.model_assets import pinned_model_assets, verified_model_asset
-
-    try:
-        assets = pinned_model_assets(model_id, revision)
-        if assets and any(not verified_model_asset(snapshot / asset.name, snapshot.parents[1], asset) for asset in assets):
-            raise ValueError("Snapshot files failed verification.")
-    except (OSError, ValueError, KeyError) as exc:
-        raise LocalModelSnapshotUnavailable(
-            f"Local model snapshot is incomplete or invalid for {model_id}. Download it from Answer model settings."
-        ) from exc
-
-    names = {path.name for path in snapshot.rglob("*") if path.is_file()}
-    has_tokenizer = "tokenizer.json" in names or "tokenizer.model" in names
-    weights = [
-        path
-        for path in snapshot.rglob("*")
-        if path.is_file() and path.name.endswith((".safetensors", ".gguf", ".npz"))
-    ]
-    if not (
-        snapshot.is_dir()
-        and "config.json" in names
-        and "tokenizer_config.json" in names
-        and has_tokenizer
-        and weights
-        and all(path.stat().st_size > 0 for path in weights)
-    ):
-        raise LocalModelSnapshotUnavailable(
-            f"Local model snapshot is incomplete for {model_id}@{revision or 'configured default'}. "
-            "Download the model from Answer model settings."
-        )
-    return snapshot
+    spec = resolve_catalog_or_dropin_model(
+        model_id,
+        revision=revision,
+        app_data_dir=app_data_dir,
+    )
+    if require_binary:
+        resolve_llama_server_binary(app_data_dir=app_data_dir)
+    return spec.gguf_path
 
 
 def local_model_snapshot_status(
     model_id: str,
     *,
     revision: str | None = None,
+    app_data_dir: str | Path | None = None,
+    require_binary: bool = True,
 ) -> dict[str, Any]:
-    """Return operator-facing local readiness without changing cache state."""
+    """Return operator-facing local readiness without downloading or changing cache state."""
 
-    try:
-        snapshot = resolve_local_model_snapshot(model_id, revision=revision)
-    except RuntimeError as exc:
-        return {
-            "ready": False,
-            "status": "not_installed",
-            "model_id": model_id,
-            "revision": revision,
-            "detail": str(exc),
-        }
-    return {
-        "ready": True,
-        "status": "ready",
-        "model_id": model_id,
-        "revision": revision,
-        "snapshot": str(snapshot),
-        "detail": "Pinned model weights and tokenizer are available locally.",
-    }
+    from agronomy_agent.model_assets import local_model_readiness
+
+    return local_model_readiness(
+        model_id,
+        revision=revision,
+        app_data_dir=app_data_dir,
+        require_binary=require_binary,
+    )
 
 
 @dataclass
@@ -468,17 +418,6 @@ _AGNO_SEARCH_CACHE: Phase5LRUCache[Any] = Phase5LRUCache(max_entries=256)
 _AGNO_CONTEXT_CACHE: Phase5LRUCache[AgentContext] = Phase5LRUCache(max_entries=128)
 _COVERAGE_CHECKLIST_CACHE: Phase5LRUCache[tuple[str, ...]] = Phase5LRUCache(max_entries=512)
 _AGNO_KNOWLEDGE_CACHE: dict[str, Any] = {}
-_MLX_MODEL_LOCK = RLock()
-# One complete target/draft pair is retained between serialized MLX operations.
-# A model-count bound limits Python ownership, not device allocation or byte fit.
-_MLX_MODEL_CACHE: dict[tuple[str, str | None], tuple[Any, Any, Any | None]] = {}
-_MLX_ACTIVE_MODEL_USES = 0
-_MLX_GENERATION_LOCK = RLock()
-_MLX_PREFIX_CACHES: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
-_MLX_PREFIX_CACHE_MAX_NAMESPACES = 16
-_MLX_PREFIX_CACHE_MAX_TOTAL_BYTES = 512 * 1024 * 1024
-_MLX_EXECUTOR_THREAD_PREFIX = "agronomy-mlx"
-_MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix=_MLX_EXECUTOR_THREAD_PREFIX)
 
 RETRIEVAL_COMPONENT_RECEIPT_SCHEMA_VERSION = (
     "open_agronomy_agent.retrieval_component_receipt.v1"
@@ -492,44 +431,6 @@ _DOCUMENT_CONTEXT_SLOTS = frozenset(
         "ontology_reference",
     }
 )
-
-
-def _run_on_mlx_thread(operation: Any) -> Any:
-    """Keep model loading and Metal evaluation on one thread-local MLX stream."""
-
-    if current_thread().name.startswith(_MLX_EXECUTOR_THREAD_PREFIX):
-        return operation()
-    return _MLX_EXECUTOR.submit(operation).result()
-
-
-def reset_mlx_prompt_caches() -> None:
-    """Clear reusable inference prefixes without unloading model weights."""
-
-    with _MLX_MODEL_LOCK:
-        _MLX_PREFIX_CACHES.clear()
-
-
-def mlx_prompt_cache_stats() -> dict[str, Any]:
-    with _MLX_MODEL_LOCK:
-        caches = list(_MLX_PREFIX_CACHES.items())
-    return {
-        "cache_count": len(caches),
-        "entries": sum(len(cache) for _, cache in caches),
-        "nbytes": sum(int(cache.nbytes) for _, cache in caches),
-        "models": sorted({key[0] for key, _ in caches}),
-    }
-
-
-def _prune_mlx_prefix_caches() -> None:
-    """Bound aggregate KV storage across scopes and runtime configurations."""
-
-    with _MLX_MODEL_LOCK:
-        while _MLX_PREFIX_CACHES and (
-            len(_MLX_PREFIX_CACHES) > _MLX_PREFIX_CACHE_MAX_NAMESPACES
-            or sum(int(cache.nbytes) for cache in _MLX_PREFIX_CACHES.values())
-            > _MLX_PREFIX_CACHE_MAX_TOTAL_BYTES
-        ):
-            _MLX_PREFIX_CACHES.popitem(last=False)
 
 
 def load_yaml(path: str | Path) -> dict[str, Any]:
@@ -3063,732 +2964,6 @@ def build_messages(
     return [{"role": "system", "content": selected_system_prompt}, {"role": "user", "content": user}], context
 
 
-class MLXGenerator:
-    def __init__(
-        self,
-        model_id: str,
-        max_tokens: int = 360,
-        temperature: float = 0.0,
-        top_p: float = 0.9,
-        top_k: int = 0,
-        *,
-        seed: int | None = None,
-        model_revision: str | None = None,
-        draft_model_id: str | None = None,
-        num_draft_tokens: int = 4,
-        use_stream_generate: bool = True,
-        prompt_cache_enabled: bool = False,
-        prompt_cache_entries: int = 8,
-        prompt_cache_max_bytes: int = 256 * 1024 * 1024,
-        prompt_cache_min_prefix_tokens: int = 64,
-        prefill_step_size: int = 2048,
-        kv_bits: int | None = None,
-        kv_group_size: int = 64,
-        quantized_kv_start: int = 0,
-        max_kv_size: int | None = None,
-    ) -> None:
-        self.model_id = model_id
-        self.max_tokens = max_tokens
-        self.temperature = temperature
-        self.top_p = top_p
-        self.top_k = top_k
-        self.seed = int(seed) if seed is not None else None
-        self.model_revision = str(model_revision or "").strip() or None
-        self.draft_model_id = draft_model_id
-        self.num_draft_tokens = max(1, num_draft_tokens)
-        self.use_stream_generate = use_stream_generate
-        self.prompt_cache_enabled = bool(prompt_cache_enabled)
-        self.prompt_cache_entries = max(1, int(prompt_cache_entries))
-        self.prompt_cache_max_bytes = max(1, int(prompt_cache_max_bytes))
-        self.prompt_cache_min_prefix_tokens = max(1, int(prompt_cache_min_prefix_tokens))
-        self.prefill_step_size = max(1, int(prefill_step_size))
-        self.kv_bits = int(kv_bits) if kv_bits is not None else None
-        self.kv_group_size = max(1, int(kv_group_size))
-        self.quantized_kv_start = max(0, int(quantized_kv_start))
-        self.max_kv_size = int(max_kv_size) if max_kv_size is not None else None
-        self._model = None
-        self._tokenizer = None
-        self._draft_model = None
-        self._managed_model = False
-        self._resolved_model_snapshot: Path | None = None
-        self._context_window_tokens: int | None = None
-        self._cache_scope = "unscoped"
-        self._pending_model_load_ms: float | None = None
-        self.last_generation_stats: dict[str, Any] = {}
-        os.environ.setdefault("HF_HOME", str(repo_path(".hf_cache")))
-        os.environ.setdefault("HF_HUB_CACHE", str(repo_path(".hf_cache/hub")))
-
-    def _load(self) -> bool:
-        """Acquire the current model pair; return whether weights were loaded."""
-
-        global _MLX_ACTIVE_MODEL_USES
-        if self._model is not None:
-            return False
-        from mlx_lm import load
-
-        resolved_model = resolve_local_model_snapshot(
-            self.model_id,
-            revision=self.model_revision,
-        )
-        self._resolved_model_snapshot = resolved_model
-        try:
-            model_config = json.loads((resolved_model / "config.json").read_text(encoding="utf-8"))
-            text_config = model_config.get("text_config", model_config)
-            native_limit = text_config.get("max_position_embeddings")
-            self._context_window_tokens = (
-                native_limit if type(native_limit) is int and native_limit > 0 else None
-            )
-        except (OSError, ValueError, TypeError, AttributeError):
-            self._context_window_tokens = None
-        target_key = f"{self.model_id}@{self.model_revision or 'main'}#{resolved_model}"
-        resolved_draft = None
-        draft_key = None
-        if self.draft_model_id:
-            resolved_draft = resolve_local_model_snapshot(self.draft_model_id)
-            draft_key = f"{self.draft_model_id}@main#{resolved_draft}"
-        pair_key = (target_key, draft_key)
-        with _MLX_MODEL_LOCK:
-            cached = _MLX_MODEL_CACHE.get(pair_key)
-            loaded_now = cached is None
-            if cached is None:
-                if _MLX_ACTIVE_MODEL_USES:
-                    raise RuntimeError("Cannot replace an MLX model pair during an active operation")
-                # Drop old weights and KV namespaces before loading another pair.
-                # The public load/count/generate paths run on one MLX executor.
-                replacing_pair = bool(_MLX_MODEL_CACHE)
-                _MLX_MODEL_CACHE.clear()
-                _MLX_PREFIX_CACHES.clear()
-                if replacing_pair:
-                    gc.collect()
-                target, tokenizer = load(str(resolved_model))
-                draft = load(str(resolved_draft))[0] if resolved_draft is not None else None
-                cached = (target, tokenizer, draft)
-                _MLX_MODEL_CACHE[pair_key] = cached
-            self._model, self._tokenizer, self._draft_model = cached
-            self._managed_model = True
-            _MLX_ACTIVE_MODEL_USES += 1
-            return loaded_now
-
-    def _release_model(self) -> None:
-        """A reusable generator must not pin an evicted pair."""
-
-        global _MLX_ACTIVE_MODEL_USES
-        with _MLX_MODEL_LOCK:
-            if self._managed_model:
-                self._model = None
-                self._tokenizer = None
-                self._draft_model = None
-                self._managed_model = False
-                _MLX_ACTIVE_MODEL_USES -= 1
-
-    def warmup(self) -> None:
-        """Load model weights without generating user-visible text."""
-
-        def warm() -> None:
-            try:
-                self._load()
-            finally:
-                self._pending_model_load_ms = None
-                self._release_model()
-
-        _run_on_mlx_thread(warm)
-
-    @property
-    def context_window_tokens(self) -> int | None:
-        """Native limit only when explicitly declared by the loaded snapshot."""
-
-        return self._context_window_tokens
-
-    def count_prompt_tokens(self, messages: list[dict[str, str]]) -> int | None:
-        """Count the exact MLX chat-template input on the generation thread."""
-
-        def count() -> int:
-            load_started = perf_counter()
-            try:
-                loaded_now = self._load()
-                if loaded_now:
-                    self._pending_model_load_ms = round(
-                        (perf_counter() - load_started) * 1000.0, 3
-                    )
-                assert self._tokenizer is not None
-                return len(self._tokenizer.apply_chat_template(
-                    messages, tokenize=True, add_generation_prompt=True,
-                    enable_thinking=False,
-                ))
-            except BaseException:
-                self._pending_model_load_ms = None
-                raise
-            finally:
-                self._release_model()
-
-        return int(_run_on_mlx_thread(count))
-
-    def set_cache_scope(self, scope: str) -> None:
-        """Bind subsequent requests to one session and verifier role."""
-
-        if not isinstance(scope, str) or not scope.strip():
-            raise ValueError("cache scope must be a non-empty string")
-        self._cache_scope = scope
-
-    def _generation_lock(self) -> RLock:
-        return _MLX_GENERATION_LOCK
-
-    def _prefix_cache(self, scope: str | None = None) -> Any:
-        from mlx_lm.models.cache import LRUPromptCache
-
-        key = (
-            f"{self.model_id}@{self.model_revision or 'main'}",
-            str(self._resolved_model_snapshot or ""),
-            scope if scope is not None else self._cache_scope,
-            self.prefill_step_size,
-            self.kv_bits,
-            self.kv_group_size,
-            self.quantized_kv_start,
-            self.max_kv_size,
-            self.prompt_cache_entries,
-            self.prompt_cache_max_bytes,
-        )
-        with _MLX_MODEL_LOCK:
-            cached = _MLX_PREFIX_CACHES.get(key)
-            if cached is None:
-                cached = LRUPromptCache(
-                    max_size=self.prompt_cache_entries,
-                    max_bytes=self.prompt_cache_max_bytes,
-                )
-                _MLX_PREFIX_CACHES[key] = cached
-                _prune_mlx_prefix_caches()
-            else:
-                _MLX_PREFIX_CACHES.move_to_end(key)
-            return cached
-
-    @staticmethod
-    def _longest_common_prefix(left: list[int], right: list[int]) -> int:
-        size = min(len(left), len(right))
-        index = 0
-        while index < size and left[index] == right[index]:
-            index += 1
-        return index
-
-    def _stable_prefix_tokens(
-        self,
-        messages: list[dict[str, str]],
-        prompt_text: str,
-        prompt_tokens: list[int],
-    ) -> list[int]:
-        if not messages or len(prompt_tokens) < self.prompt_cache_min_prefix_tokens + 1:
-            return []
-
-        candidates: list[str] = []
-        if len(messages) >= 2 and messages[-1].get("role") == "user":
-            user_content = str(messages[-1].get("content") or "")
-            stable_user_prefix, separator, _ = user_content.partition("\n\n")
-            if separator and stable_user_prefix:
-                position = prompt_text.find(stable_user_prefix)
-                if position >= 0:
-                    candidates.append(prompt_text[: position + len(stable_user_prefix)])
-        best = 0
-        for candidate in candidates:
-            for add_special_tokens in (False, True):
-                try:
-                    candidate_tokens = list(
-                        self._tokenizer.encode(candidate, add_special_tokens=add_special_tokens)
-                    )
-                except (TypeError, ValueError):
-                    continue
-                best = max(best, self._longest_common_prefix(prompt_tokens, candidate_tokens))
-        best = min(best, len(prompt_tokens) - 1)
-        if best < self.prompt_cache_min_prefix_tokens:
-            return []
-        return prompt_tokens[:best]
-
-    def _prepare_prompt_cache(
-        self,
-        messages: list[dict[str, str]],
-        prompt_text: str,
-        prompt_tokens: list[int],
-        *,
-        scope: str | None = None,
-    ) -> tuple[Any | None, list[int], int, str]:
-        if not self.prompt_cache_enabled or self._draft_model is not None:
-            return None, prompt_tokens, 0, "disabled"
-
-        from mlx_lm.generate import generate_step
-        from mlx_lm.models.cache import make_prompt_cache
-        import mlx.core as mx
-
-        prefix_cache = self._prefix_cache(scope)
-        cache, rest = prefix_cache.fetch_nearest_cache(self.model_id, prompt_tokens)
-        cached_tokens = len(prompt_tokens) - len(rest)
-        if cache is not None and rest and cached_tokens >= self.prompt_cache_min_prefix_tokens:
-            return cache, rest, cached_tokens, "reused_saved_prefix"
-
-        stable_prefix = self._stable_prefix_tokens(messages, prompt_text, prompt_tokens)
-        if not stable_prefix:
-            return None, prompt_tokens, 0, "miss"
-        cache = make_prompt_cache(self._model, max_kv_size=self.max_kv_size)
-        for _ in generate_step(
-            mx.array(stable_prefix),
-            self._model,
-            max_tokens=0,
-            prompt_cache=cache,
-            prefill_step_size=self.prefill_step_size,
-            kv_bits=self.kv_bits,
-            kv_group_size=self.kv_group_size,
-            quantized_kv_start=self.quantized_kv_start,
-            sampler=lambda logits: mx.argmax(logits, axis=-1),
-        ):
-            pass
-        prefix_cache.insert_cache(self.model_id, stable_prefix, cache, cache_type="system")
-        cache, rest = prefix_cache.fetch_nearest_cache(self.model_id, prompt_tokens)
-        _prune_mlx_prefix_caches()
-        cached_tokens = len(prompt_tokens) - len(rest)
-        if cache is not None and rest and cached_tokens >= self.prompt_cache_min_prefix_tokens:
-            return cache, rest, cached_tokens, "prepared_this_request"
-        return None, prompt_tokens, 0, "miss"
-
-    def generate(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        on_token: Callable[[dict[str, Any]], None] | None = None,
-    ) -> str:
-        queued_at = perf_counter()
-        scope = self._cache_scope
-        return str(_run_on_mlx_thread(
-            lambda: self._generate_on_mlx_thread(
-                messages, cache_scope=scope,
-                queue_wait_ms=round((perf_counter() - queued_at) * 1000.0, 3),
-                request_started_at=queued_at,
-                on_token=on_token,
-            )
-        ))
-
-    def _generate_on_mlx_thread(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        cache_scope: str | None = None,
-        queue_wait_ms: float | None = None,
-        request_started_at: float | None = None,
-        on_token: Callable[[dict[str, Any]], None] | None = None,
-    ) -> str:
-        request_started_at = request_started_at or perf_counter()
-        # A failed/reused call must not expose the preceding call's terminal data.
-        self.last_generation_stats = {"finish_reason": None}
-        load_started = perf_counter()
-        try:
-            loaded_now = self._load()
-            model_load_ms = (
-                round((perf_counter() - load_started) * 1000.0, 3)
-                if loaded_now else None
-            )
-            wait_started = perf_counter()
-            with self._generation_lock():
-                lock_wait_ms = round((perf_counter() - wait_started) * 1000.0, 3)
-                output = self._generate_locked(
-                    messages, cache_scope=cache_scope,
-                    request_started_at=request_started_at,
-                    on_token=on_token,
-                )
-                if not loaded_now and self._pending_model_load_ms is not None:
-                    model_load_ms = self._pending_model_load_ms
-                    load_status = "loaded_during_prompt_count"
-                else:
-                    load_status = "loaded_during_generation" if loaded_now else "already_loaded"
-                self._pending_model_load_ms = None
-                self.last_generation_stats["model_load_ms"] = model_load_ms
-                self.last_generation_stats["model_load_status"] = load_status
-                if queue_wait_ms is not None:
-                    self.last_generation_stats["queue_wait_ms"] = queue_wait_ms
-                self.last_generation_stats["generation_lock_wait_ms"] = lock_wait_ms
-                self.last_generation_stats["generation_lock_model_id"] = self.model_id
-                self.last_generation_stats["generation_lock_model_revision"] = self.model_revision
-                return output
-        finally:
-            self._pending_model_load_ms = None
-            self._release_model()
-
-    def _generate_locked(
-        self, messages: list[dict[str, str]], *,
-        cache_scope: str | None = None,
-        request_started_at: float | None = None,
-        on_token: Callable[[dict[str, Any]], None] | None = None,
-    ) -> str:
-        from mlx_lm import generate, stream_generate
-        from mlx_lm.sample_utils import make_sampler
-        import mlx.core as mx
-
-        assert self._model is not None and self._tokenizer is not None
-        seed_application = {
-            "schema_version": "open_agronomy_agent.mlx_seed_application.v1",
-            "requested_seed": self.seed,
-            "applied_seed": None,
-            "status": "not_configured",
-            "backend": "mlx_local",
-            "application_point": "serialized_generation_lock_before_sampler",
-            "implementation": "mlx.core.random.seed",
-            "sampler": {
-                "factory": "mlx_lm.sample_utils.make_sampler",
-                "temperature": self.temperature,
-                "top_p": self.top_p,
-                "top_k": self.top_k,
-                "sampling_mode": "argmax" if self.temperature == 0 else "stochastic",
-            },
-            "application_count": 0,
-        }
-        if self.seed is not None:
-            # MLX exposes one process-global RNG state.  Applying the requested
-            # seed before acquiring this lock would permit a concurrent request
-            # to replace it between seeding and the first sampled token.
-            mx.random.seed(self.seed)
-            seed_application.update(
-                {
-                    "applied_seed": self.seed,
-                    "status": "applied",
-                    "application_count": 1,
-                }
-            )
-        tokenization_started = perf_counter()
-        sampler = make_sampler(temp=self.temperature, top_p=self.top_p, top_k=self.top_k)
-        if not self.use_stream_generate and self._draft_model is None:
-            prompt = self._tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
-            )
-            template_ms = round((perf_counter() - tokenization_started) * 1000.0, 3)
-            generation_started = perf_counter()
-            output = str(
-                generate(
-                    self._model,
-                    self._tokenizer,
-                    prompt=prompt,
-                    max_tokens=self.max_tokens,
-                    sampler=sampler,
-                    verbose=False,
-                    prefill_step_size=self.prefill_step_size,
-                    kv_bits=self.kv_bits,
-                    kv_group_size=self.kv_group_size,
-                    quantized_kv_start=self.quantized_kv_start,
-                    max_kv_size=self.max_kv_size,
-                )
-            ).strip()
-            self.last_generation_stats = {
-                "streamed": False,
-                "finish_reason": None,
-                "draft_model_id": None,
-                "prompt_cache_enabled": False,
-                "prompt_cache_hit": False,
-                "prompt_cache_status": "disabled",
-                "prompt_cache_reason": "stream_generation_required",
-                "chat_template_ms": template_ms,
-                "generation_elapsed_ms": round((perf_counter() - generation_started) * 1000.0, 3),
-                "seed_application": seed_application,
-            }
-            return output
-
-        prompt_tokens = list(
-            self._tokenizer.apply_chat_template(
-                messages,
-                tokenize=True,
-                add_generation_prompt=True,
-                enable_thinking=False,
-            )
-        )
-        prompt_text = (
-            str(
-                self._tokenizer.apply_chat_template(
-                    messages,
-                    tokenize=False,
-                    add_generation_prompt=True,
-                    enable_thinking=False,
-                )
-            )
-            if self.prompt_cache_enabled and self._draft_model is None
-            else ""
-        )
-        tokenization_ms = round((perf_counter() - tokenization_started) * 1000.0, 3)
-        cache_started = perf_counter()
-        prompt_cache, generation_prompt, cached_prompt_tokens, prompt_cache_status = self._prepare_prompt_cache(
-            messages,
-            prompt_text,
-            prompt_tokens,
-            scope=cache_scope,
-        )
-        cache_prepare_ms = round((perf_counter() - cache_started) * 1000.0, 3)
-
-        chunks: list[str] = []
-        final_response: Any | None = None
-        from_draft = 0
-        total_tokens = 0
-        draft_fallback_reason: str | None = None
-        first_token_at: float | None = None
-        stream_started = perf_counter()
-
-        def _notify_token(token_text: str, tokens_so_far: int, response_obj: Any) -> None:
-            if on_token is None:
-                return
-            tps_val = getattr(response_obj, "generation_tps", None)
-            try:
-                on_token(
-                    {
-                        "text": token_text,
-                        "generation_tokens": tokens_so_far,
-                        "generation_tps": float(tps_val) if tps_val is not None else None,
-                    }
-                )
-            except Exception:
-                pass
-
-        try:
-            token_stream = stream_generate(
-                self._model,
-                self._tokenizer,
-                prompt=generation_prompt,
-                max_tokens=self.max_tokens,
-                sampler=sampler,
-                draft_model=self._draft_model,
-                num_draft_tokens=self.num_draft_tokens,
-                prompt_cache=prompt_cache,
-                prefill_step_size=self.prefill_step_size,
-                kv_bits=self.kv_bits,
-                kv_group_size=self.kv_group_size,
-                quantized_kv_start=self.quantized_kv_start,
-                max_kv_size=self.max_kv_size,
-            )
-            for response in token_stream:
-                if first_token_at is None:
-                    first_token_at = perf_counter()
-                token_text = str(response.text or "")
-                chunks.append(token_text)
-                final_response = response
-                total_tokens = int(getattr(response, "generation_tokens", total_tokens) or total_tokens)
-                if getattr(response, "from_draft", False):
-                    from_draft += 1
-                _notify_token(token_text, total_tokens, response)
-        except ValueError as exc:
-            if self._draft_model is None or "Speculative decoding" not in str(exc):
-                raise
-            draft_fallback_reason = str(exc)[:240]
-            chunks = []
-            final_response = None
-            from_draft = 0
-            total_tokens = 0
-            first_token_at = None
-            if self.seed is not None:
-                # The failed speculative attempt may have advanced the global
-                # RNG.  Reset it before the non-speculative retry so the
-                # fallback has its own explicit, replayable sampling boundary.
-                mx.random.seed(self.seed)
-                seed_application["application_count"] = 2
-            for response in stream_generate(
-                self._model,
-                self._tokenizer,
-                prompt=generation_prompt,
-                max_tokens=self.max_tokens,
-                sampler=sampler,
-                prompt_cache=prompt_cache,
-                prefill_step_size=self.prefill_step_size,
-                kv_bits=self.kv_bits,
-                kv_group_size=self.kv_group_size,
-                quantized_kv_start=self.quantized_kv_start,
-                max_kv_size=self.max_kv_size,
-            ):
-                if first_token_at is None:
-                    first_token_at = perf_counter()
-                token_text = str(response.text or "")
-                chunks.append(token_text)
-                final_response = response
-                total_tokens = int(getattr(response, "generation_tokens", total_tokens) or total_tokens)
-                _notify_token(token_text, total_tokens, response)
-        stream_ended = perf_counter()
-        self.last_generation_stats = {
-            "streamed": True,
-            "finish_reason": getattr(final_response, "finish_reason", None),
-            "draft_model_id": self.draft_model_id,
-            "num_draft_tokens": self.num_draft_tokens if self._draft_model is not None else None,
-            "generation_tokens": total_tokens,
-            "draft_accept_tokens": from_draft if self._draft_model is not None else None,
-            "draft_fallback_reason": draft_fallback_reason,
-            "generation_tps": (
-                round(float(final_response.generation_tps), 4)
-                if final_response is not None and getattr(final_response, "generation_tps", None) is not None
-                else None
-            ),
-            "prompt_tps": (
-                round(float(final_response.prompt_tps), 4)
-                if final_response is not None and getattr(final_response, "prompt_tps", None) is not None
-                else None
-            ),
-            "prompt_tps_basis": "mlx_lm_stream_response_uncached_input" if final_response else None,
-            "generation_tps_basis": "mlx_lm_stream_response" if final_response else None,
-            "prompt_tokens": len(prompt_tokens),
-            "cached_prompt_tokens": cached_prompt_tokens,
-            "uncached_prompt_tokens": len(generation_prompt),
-            "tokenization_ms": tokenization_ms,
-            "cache_prepare_ms": cache_prepare_ms,
-            "time_to_first_token_ms": (
-                round((first_token_at - request_started_at) * 1000.0, 3)
-                if first_token_at is not None and request_started_at is not None else None
-            ),
-            "stream_time_to_first_token_ms": (
-                round((first_token_at - stream_started) * 1000.0, 3)
-                if first_token_at is not None else None
-            ),
-            "generation_elapsed_ms": round((stream_ended - stream_started) * 1000.0, 3),
-            "decode_ms": (
-                round((stream_ended - first_token_at) * 1000.0, 3)
-                if first_token_at is not None and total_tokens > 1 else None
-            ),
-            "prompt_cache_enabled": self.prompt_cache_enabled,
-            "prompt_cache_hit": prompt_cache_status == "reused_saved_prefix",
-            "prompt_cache_status": prompt_cache_status,
-            "prefill_step_size": self.prefill_step_size,
-            "kv_bits": self.kv_bits,
-            "kv_group_size": self.kv_group_size if self.kv_bits is not None else None,
-            "quantized_kv_start": self.quantized_kv_start if self.kv_bits is not None else None,
-            "max_kv_size": self.max_kv_size,
-            "seed_application": seed_application,
-        }
-        return "".join(chunks).strip()
-
-
-class OpenAICompatibleGenerator:
-    """Generate through a host-native OpenAI-compatible model service."""
-
-    def __init__(
-        self,
-        model_id: str,
-        *,
-        base_url: str,
-        request_model_id: str = "default_model",
-        api_key: str | None = None,
-        timeout_seconds: float = 180.0,
-        max_tokens: int = 360,
-        temperature: float = 0.0,
-        top_p: float = 0.9,
-        top_k: int = 0,
-        model_revision: str | None = None,
-        model_config_path: str | Path | None = None,
-        identity_receipt_path: str | Path | None = None,
-        identity_required: bool = False,
-    ) -> None:
-        normalized_url = base_url.strip().rstrip("/")
-        if not normalized_url:
-            raise ValueError("base_url must be non-empty")
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be greater than 0")
-        self.model_id = model_id
-        self.request_model_id = request_model_id.strip() or "default_model"
-        self.base_url = normalized_url
-        self.api_key = api_key
-        self.timeout_seconds = float(timeout_seconds)
-        self.max_tokens = int(max_tokens)
-        self.temperature = float(temperature)
-        self.top_p = float(top_p)
-        self.top_k = int(top_k)
-        from agronomy_agent.model_identity import model_identity_contract
-
-        self.model_identity = model_identity_contract(
-            model_id=self.model_id,
-            model_revision=model_revision,
-            backend="openai_compatible_http",
-            model_config_path=model_config_path,
-            request_model_id=self.request_model_id,
-            endpoint=self.endpoint,
-            receipt_path=identity_receipt_path,
-            identity_required=identity_required,
-        )
-        self.last_generation_stats: dict[str, Any] = {}
-
-    @property
-    def context_window_tokens(self) -> None:
-        """The compatible HTTP contract does not advertise a native limit."""
-
-        return None
-
-    def count_prompt_tokens(self, messages: list[dict[str, str]]) -> None:
-        """The server owns tokenization; no exact local count is available."""
-
-        return None
-
-    def set_cache_scope(self, scope: str) -> None:
-        """The HTTP backend owns any KV lifecycle outside this process."""
-
-        if not isinstance(scope, str) or not scope.strip():
-            raise ValueError("cache scope must be a non-empty string")
-
-    @property
-    def endpoint(self) -> str:
-        if self.base_url.endswith("/chat/completions"):
-            return self.base_url
-        return f"{self.base_url}/chat/completions"
-
-    def warmup(self) -> None:
-        """The host launcher owns model loading and readiness verification."""
-
-    def generate(self, messages: list[dict[str, str]]) -> str:
-        if self.model_identity.get("identity_required") and self.model_identity.get("status") != "verified_runtime_receipt":
-            errors = "; ".join(str(value) for value in self.model_identity.get("verification_errors") or [])
-            raise RuntimeError(f"host model identity is not verified: {errors or 'unknown identity error'}")
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        payload = {
-            "model": self.request_model_id,
-            "messages": messages,
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "top_k": self.top_k,
-            "stream": False,
-        }
-        started = perf_counter()
-        try:
-            response = httpx.post(
-                self.endpoint,
-                headers=headers,
-                json=payload,
-                timeout=self.timeout_seconds,
-            )
-            response.raise_for_status()
-            body = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise RuntimeError(f"host model service unavailable at {self.endpoint}: {exc}") from exc
-
-        try:
-            choice = body["choices"][0]
-            content = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise RuntimeError("host model service returned an invalid chat completion payload") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise RuntimeError("host model service returned an empty chat completion")
-
-        usage = body.get("usage") if isinstance(body, dict) else {}
-        usage = usage if isinstance(usage, dict) else {}
-        prompt_details = usage.get("prompt_tokens_details")
-        prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
-        from agronomy_agent.model_identity import bind_response_identity
-
-        bound_identity = bind_response_identity(
-            self.model_identity,
-            body.get("model") if isinstance(body, dict) else None,
-        )
-        self.model_identity = bound_identity
-        self.last_generation_stats = {
-            "backend": "openai_compatible_http",
-            "endpoint": self.endpoint,
-            "request_model_id": self.request_model_id,
-            "response_model_id": body.get("model") if isinstance(body, dict) else None,
-            "generation_tokens": usage.get("completion_tokens"),
-            "prompt_tokens": usage.get("prompt_tokens"),
-            "cached_prompt_tokens": prompt_details.get("cached_tokens"),
-            "total_tokens": usage.get("total_tokens"),
-            "finish_reason": choice.get("finish_reason"),
-            "elapsed_ms": round((perf_counter() - started) * 1000.0, 3),
-            "model_identity": bound_identity,
-        }
-        return content.strip()
-
-
 class MockGenerator:
     def generate(self, messages: list[dict[str, str]]) -> str:
         text = messages[-1]["content"]
@@ -5656,7 +4831,7 @@ def generate_answer(
 
 
 def config_model_id(config_path: str | Path = DEFAULT_MODEL_CONFIG) -> str:
-    return str(load_yaml(config_path).get("model_id", "mlx-community/gemma-4-e2b-it-4bit"))
+    return str(load_yaml(config_path).get("model_id", "gemma-4-e2b-it"))
 
 
 def load_model_config(config_path: str | Path = DEFAULT_MODEL_CONFIG) -> dict[str, Any]:

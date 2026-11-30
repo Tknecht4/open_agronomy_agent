@@ -1,98 +1,213 @@
-"""Asset identities and integrity checks for the two local answer-model downloads."""
+"""Catalog-backed GGUF model assets, verification, and readiness checks."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
-import hashlib
-import json
 from pathlib import Path
-import re
+from typing import Any
 
-from agronomy_agent.paths import repo_path
-
-_MANIFESTS = {
-    ("mlx-community/gemma-4-e2b-it-4bit", "238767527555cb75a05732a84dff5d6ba0dd6809"): (
-        "configs/model_assets_gemma4_e2b_mlx.json",
-        "20eb23b66581b7d61ea66cb9d79f84a9f18de95844b96089a64ff814b06ee238",
-    ),
-    ("mlx-community/gemma-4-e4b-it-4bit", "475b9088d29754a3379866cf5aeb6b41acd313c2"): (
-        "configs/model_assets_gemma4_e4b_mlx.json",
-        "f3df6a52323995800a9aeb78948a2074d080521b5b15146a3352dc4965b737af",
-    ),
-}
+from agronomy_agent.inference.binary_installer import (
+    DEFAULT_MODEL_CATALOG,
+    DEFAULT_RELEASES_MANIFEST,
+    find_catalog_model,
+    models_dir,
+    resolve_llama_server_binary,
+    resolve_local_gguf,
+    sha256_file_verified,
+)
+from agronomy_agent.inference.llama_server_manager import resolve_external_llm_base_url
+from agronomy_agent.inference.protocol import LlamaServerModelSpec
+from agronomy_agent.model_errors import LocalModelSnapshotUnavailable
 
 
 @dataclass(frozen=True)
 class ModelAsset:
+    """Pinned local model file identity backed by ``configs/model_catalog.json``."""
+
     name: str
     size: int
     sha256: str
     blob_id: str
 
 
-@lru_cache(maxsize=4)
-def _assets(path: Path, digest: str, model_id: str, revision: str) -> tuple[ModelAsset, ...]:
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError("Model asset manifest failed verification.")
-    manifest = json.loads(data)
-    if (manifest["schema_version"], manifest["repo_id"], manifest["revision"]) != (
-        "open_agronomy_agent.pinned_model_assets.v1", model_id, revision,
-    ):
-        raise ValueError("Model asset manifest does not match the configured model.")
-    assets = tuple(ModelAsset(row["path"], row["bytes"], row["sha256"], row.get("lfs_sha256") or row["git_blob_id"])
-                   for row in manifest["files"])
-    if not assets or len({asset.name for asset in assets}) != len(assets) or any(
-        not re.fullmatch(r"[A-Za-z0-9_.-]+", asset.name) or asset.name in {".", ".."}
-        or type(asset.size) is not int or asset.size <= 0
-        or not re.fullmatch(r"[0-9a-f]{64}", asset.sha256)
-        or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", asset.blob_id)
-        for asset in assets
-    ):
-        raise ValueError("Model asset manifest contains invalid files.")
-    return assets
+def pinned_model_assets(
+    model_id: str,
+    revision: str | None = None,
+    *,
+    catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
+    include_mmproj: bool = False,
+) -> tuple[ModelAsset, ...]:
+    """Return pinned GGUF asset descriptors for a catalog model."""
 
-
-def pinned_model_assets(model_id: str, revision: str | None) -> tuple[ModelAsset, ...]:
-    spec = _MANIFESTS.get((model_id, revision))
-    return _assets(repo_path(spec[0]), spec[1], model_id, revision) if spec and revision else ()
-
-
-@lru_cache(maxsize=128)
-def _digest(path: Path, identity: tuple[int, int, int, int, int]) -> str:
-    # Cache by file identity as well as path, so atomically replacing a blob
-    # or modifying it triggers verification before the snapshot serves again.
-    with path.open("rb") as handle:
-        result = hashlib.file_digest(handle, "sha256").hexdigest()
-    stat = path.stat()
-    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != identity:
-        raise OSError("A model asset changed during verification.")
-    return result
+    spec = find_catalog_model(model_id, catalog_path=catalog_path)
+    if spec is None:
+        return ()
+    if revision is not None and str(revision).strip() and str(revision).strip() != spec.revision:
+        return ()
+    assets = [
+        ModelAsset(
+            name=spec.filename,
+            size=spec.bytes,
+            sha256=spec.sha256,
+            blob_id=spec.sha256,
+        )
+    ]
+    if include_mmproj and spec.mmproj is not None:
+        assets.append(
+            ModelAsset(
+                name=spec.mmproj.filename,
+                size=spec.mmproj.bytes,
+                sha256=spec.mmproj.sha256,
+                blob_id=spec.mmproj.sha256,
+            )
+        )
+    return tuple(assets)
 
 
 def verified_model_asset(path: Path, root: Path, asset: ModelAsset) -> bool:
+    """Verify a local file stays inside ``root`` and matches exact size and SHA-256."""
+
     try:
+        resolved_root = root.resolve(strict=True)
         target = path.resolve(strict=True)
-        if not target.is_relative_to(root) and not _shared_asset(target, root, asset):
+        if not target.is_relative_to(resolved_root) or not target.is_file():
             return False
-        if not target.is_file():
+        if target.stat().st_size != asset.size:
             return False
-        stat = target.stat()
-        return stat.st_size == asset.size and _digest(
-            target, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns),
-        ) == asset.sha256
+        return sha256_file_verified(target) == asset.sha256
     except (OSError, RuntimeError):
         return False
 
 
-def _shared_asset(target: Path, root: Path, asset: ModelAsset) -> bool:
-    # Recent Hub clients may link the repository blob into the cache-wide
-    # Xet store. Limit that exception to the canonical two-level blob layout.
-    shared = root.parent / "blobs"
-    if not target.is_relative_to(shared):
-        return False
-    parts = target.relative_to(shared).parts
-    if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[1]) or parts[0] != parts[1][:2]:
-        return False
-    blob = root / "blobs" / asset.blob_id
-    return blob.is_symlink() and blob.resolve(strict=True) == target
+def resolve_catalog_or_dropin_model(
+    model_id: str,
+    *,
+    revision: str | None = None,
+    app_data_dir: str | Path | None = None,
+    catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
+    require_mmproj: bool = False,
+) -> LlamaServerModelSpec:
+    """Resolve and SHA-256 verify a catalog model, ``local:<stem>`` drop-in, or GGUF path."""
+
+    raw = str(model_id or "").strip()
+    if not raw:
+        raise LocalModelSnapshotUnavailable("Model identifier or GGUF path must be non-empty.")
+
+    if raw.startswith("local:"):
+        stem = raw[len("local:") :].strip()
+        if not stem:
+            raise LocalModelSnapshotUnavailable("Drop-in GGUF model identifier must be non-empty.")
+        candidate = models_dir(app_data_dir) / (stem if stem.endswith(".gguf") else f"{stem}.gguf")
+        spec = resolve_local_gguf(
+            candidate,
+            app_data_dir=app_data_dir,
+            catalog_path=catalog_path,
+            require_mmproj=require_mmproj,
+        )
+        return LlamaServerModelSpec(
+            model_id=raw,
+            gguf_path=spec.gguf_path,
+            expected_sha256=spec.expected_sha256,
+            expected_bytes=spec.expected_bytes,
+            model_revision=spec.model_revision,
+            family=spec.family,
+            mmproj_path=spec.mmproj_path,
+            mmproj_expected_sha256=spec.mmproj_expected_sha256,
+            mmproj_expected_bytes=spec.mmproj_expected_bytes,
+            context_size=spec.context_size,
+            kv_cache_type=spec.kv_cache_type,
+            flash_attention=spec.flash_attention,
+            reasoning_budget=spec.reasoning_budget,
+            reasoning_format=spec.reasoning_format,
+        )
+
+    catalog_spec = find_catalog_model(raw, catalog_path=catalog_path)
+    if catalog_spec is not None and revision is not None:
+        cleaned_rev = str(revision).strip()
+        if cleaned_rev and cleaned_rev != catalog_spec.revision:
+            raise LocalModelSnapshotUnavailable(
+                f"Configured revision {cleaned_rev} does not match pinned catalog revision "
+                f"{catalog_spec.revision} for {catalog_spec.model_id}."
+            )
+
+    return resolve_local_gguf(
+        raw,
+        app_data_dir=app_data_dir,
+        catalog_path=catalog_path,
+        require_mmproj=require_mmproj,
+    )
+
+
+def local_model_readiness(
+    model_id: str,
+    *,
+    revision: str | None = None,
+    app_data_dir: str | Path | None = None,
+    catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
+    releases_manifest_path: str | Path = DEFAULT_RELEASES_MANIFEST,
+    require_binary: bool = True,
+) -> dict[str, Any]:
+    """Return local readiness for a GGUF model and managed ``llama-server`` runtime."""
+
+    external_url = resolve_external_llm_base_url()
+    if external_url:
+        return {
+            "ready": True,
+            "status": "external_override",
+            "model_id": model_id,
+            "revision": revision,
+            "endpoint": external_url,
+            "detail": f"Using external OpenAI-compatible inference endpoint ({external_url}).",
+        }
+
+    try:
+        spec = resolve_catalog_or_dropin_model(
+            model_id,
+            revision=revision,
+            app_data_dir=app_data_dir,
+            catalog_path=catalog_path,
+        )
+    except (LocalModelSnapshotUnavailable, RuntimeError, ValueError) as exc:
+        return {
+            "ready": False,
+            "status": "not_installed",
+            "model_id": model_id,
+            "revision": revision,
+            "detail": str(exc),
+        }
+
+    binary_info: dict[str, Any] = {}
+    if require_binary:
+        try:
+            binary = resolve_llama_server_binary(
+                app_data_dir=app_data_dir,
+                manifest_path=releases_manifest_path,
+            )
+            binary_info = {
+                "binary_path": str(binary.path),
+                "binary_sha256": binary.sha256,
+                "release_tag": binary.release_tag,
+                "gpu_backend": binary.gpu_backend,
+            }
+        except (LocalModelSnapshotUnavailable, RuntimeError, ValueError) as exc:
+            return {
+                "ready": False,
+                "status": "not_installed",
+                "model_id": model_id,
+                "revision": spec.model_revision or revision,
+                "snapshot": str(spec.gguf_path),
+                "gguf_path": str(spec.gguf_path),
+                "gguf_sha256": spec.expected_sha256,
+                "detail": str(exc),
+            }
+
+    return {
+        "ready": True,
+        "status": "ready",
+        "model_id": model_id,
+        "revision": spec.model_revision or revision,
+        "snapshot": str(spec.gguf_path),
+        "gguf_path": str(spec.gguf_path),
+        "gguf_sha256": spec.expected_sha256,
+        **binary_info,
+        "detail": "Verified GGUF model and llama-server runtime are available locally.",
+    }
