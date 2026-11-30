@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from agronomy_agent import local_tools
 from agronomy_agent.agent import LocalModelSnapshotUnavailable
 from agronomy_agent.server.deps import AppContext, answer_time_knowledge_coverage, hash_payload
 from agronomy_agent.server.routers.fields import authorize_turn_field_context, field_metadata
@@ -109,6 +110,12 @@ STREAM_PROGRESS_STAGE_COPY: dict[str, dict[str, Any]] = {
         "progress": 84,
         "category": "model",
     },
+    "model.evidence_verification": {
+        "label": "Verifying safety and evidence",
+        "detail": "Checked the draft answer against retrieved evidence and agronomy safety boundaries.",
+        "progress": 87,
+        "category": "verification",
+    },
     "agent.answer.postprocess": {
         "label": "Formatting evidence",
         "detail": "Converted the draft into the public answer contract with evidence cards and missing-data prompts.",
@@ -138,6 +145,29 @@ def _chunk_text_for_stream(value: str, *, chunk_size: int = 120) -> list[str]:
     return [value[index : index + chunk_size] for index in range(0, len(value), chunk_size)]
 
 
+_LIVE_STREAM_ALLOWED_RISK_LEVELS = frozenset({"low", "medium"})
+_LIVE_STREAM_HOLDBACK_RISK_LEVELS = frozenset({"high", "regulated"})
+_LIVE_STREAM_HOLDBACK_QUESTION_TYPES = frozenset({"product_label"})
+
+
+def _allows_live_token_stream(message: str) -> tuple[bool, dict[str, Any]]:
+    """Classify risk early so high/regulated/product_label turns keep strict pre-display holdback."""
+    try:
+        route_payload = local_tools.route_question(message)
+    except Exception:
+        return False, {}
+    route = route_payload.get("route") if isinstance(route_payload, dict) else {}
+    if not isinstance(route, dict):
+        return False, {}
+    risk_level = str(route.get("risk_level") or "").strip().lower()
+    question_type = str(route.get("question_type") or "").strip().lower()
+    if risk_level in _LIVE_STREAM_HOLDBACK_RISK_LEVELS or question_type in _LIVE_STREAM_HOLDBACK_QUESTION_TYPES:
+        return False, route
+    if risk_level in _LIVE_STREAM_ALLOWED_RISK_LEVELS:
+        return True, route
+    return False, route
+
+
 def _stream_progress_event_from_span(
     span: dict[str, Any],
     *,
@@ -145,6 +175,9 @@ def _stream_progress_event_from_span(
     emitted_stages: set[str],
 ) -> dict[str, Any] | None:
     stage = str(span.get("stage") or "")
+    metadata = span.get("metadata") if isinstance(span.get("metadata"), dict) else {}
+    if stage == "model.decode_stream" and metadata.get("phase") == "evidence_verification":
+        stage = "model.evidence_verification"
     copy = STREAM_PROGRESS_STAGE_COPY.get(stage)
     if not copy or stage in emitted_stages:
         return None
@@ -546,6 +579,7 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                     trace_options=payload.trace_options.model_dump(),
                 )
         model_id = None if payload.mode == "mock" else selected_model_id
+        allow_live_token_stream, _ = _allows_live_token_stream(payload.message)
 
         async def event_stream() -> Any:
             def sse(event_name: str, data: dict[str, Any]) -> str:
@@ -566,12 +600,27 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
 
             def on_token_progress(token_event: dict[str, Any]) -> None:
                 nonlocal last_token_emit_count, last_token_emit_at, decode_started_at
-                tokens = int(token_event.get("generation_tokens") or 0)
-                if tokens <= 0:
-                    return
                 now = time.perf_counter()
                 if decode_started_at is None:
                     decode_started_at = now
+                raw_text = token_event.get("text")
+                if raw_text is None:
+                    raw_text = token_event.get("token")
+                delta_text = raw_text if isinstance(raw_text, str) else ""
+                if allow_live_token_stream and delta_text:
+                    loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {
+                            "_live_token": True,
+                            "token": delta_text,
+                            "elapsed_ms": int((now - started) * 1000),
+                        },
+                    )
+                tokens = int(token_event.get("generation_tokens") or 0)
+                if tokens <= 0:
+                    return
+                if tokens < last_token_emit_count:
+                    last_token_emit_count = 0
                 if (
                     last_token_emit_count > 0
                     and (tokens - last_token_emit_count) < 15
@@ -590,10 +639,15 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                     label = f"Generating answer locally ({tokens} tokens · {tps:.1f} tok/s)"
                 else:
                     label = f"Generating answer locally ({tokens} tokens)"
+                detail = (
+                    "Streaming draft tokens from the local model."
+                    if allow_live_token_stream
+                    else "Generating draft tokens on the local model before safety verification."
+                )
                 payload_event: dict[str, Any] = {
                     "_live_progress": True,
                     "label": label,
-                    "detail": "Generating draft tokens on the local model before safety verification.",
+                    "detail": detail,
                     "progress": min(86, 78 + min(8, tokens // 30)),
                     "elapsed_ms": int((now - started) * 1000),
                     "stage_id": "model.decode_stream",
@@ -645,11 +699,26 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                     operation_request_sha256=operation_hash,
                 )
             )
+            task.add_done_callback(lambda _done: progress_queue.put_nowait({"_task_done": True}))
             heartbeat_count = 0
+            streamed_live_chunks: list[str] = []
             while not task.done():
                 try:
                     queued_item = await asyncio.wait_for(progress_queue.get(), timeout=0.8)
-                    if queued_item.get("_live_progress"):
+                    if queued_item.get("_task_done"):
+                        break
+                    if queued_item.get("_live_token"):
+                        token_chunk = str(queued_item.get("token") or "")
+                        if token_chunk:
+                            streamed_live_chunks.append(token_chunk)
+                            yield sse(
+                                "generation.token",
+                                {
+                                    "token": token_chunk,
+                                    "elapsed_ms": int(queued_item.get("elapsed_ms") or 0),
+                                },
+                            )
+                    elif queued_item.get("_live_progress"):
                         live_event = {k: v for k, v in queued_item.items() if k != "_live_progress"}
                         yield sse("progress.step", live_event)
                     else:
@@ -658,6 +727,23 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                         )
                         if progress_event:
                             yield sse("progress.step", progress_event)
+                            if (
+                                not allow_live_token_stream
+                                and progress_event.get("stage_id") == "model.decode_stream"
+                                and progress_event.get("stage_status") == "ok"
+                            ):
+                                yield sse(
+                                    "progress.step",
+                                    {
+                                        "label": "Verifying safety and evidence...",
+                                        "detail": "Holding the draft until safety and evidence verification finishes.",
+                                        "progress": 86,
+                                        "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                                        "stage_id": "model.evidence_verification",
+                                        "stage_status": "running",
+                                        "category": "verification",
+                                    },
+                                )
                 except TimeoutError:
                     elapsed = time.perf_counter() - started
                     heartbeat_count += 1
@@ -746,9 +832,16 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
             turn["knowledge_coverage"] = answer_time_knowledge_coverage(turn.get("trace"))
 
             await asyncio.sleep(0)
+            trailing_tokens: list[str] = []
             while not progress_queue.empty():
                 queued_item = progress_queue.get_nowait()
-                if queued_item.get("_live_progress"):
+                if queued_item.get("_task_done"):
+                    continue
+                if queued_item.get("_live_token"):
+                    token_chunk = str(queued_item.get("token") or "")
+                    if token_chunk:
+                        trailing_tokens.append(token_chunk)
+                elif queued_item.get("_live_progress"):
                     live_event = {k: v for k, v in queued_item.items() if k != "_live_progress"}
                     yield sse("progress.step", live_event)
                 else:
@@ -758,21 +851,35 @@ def register_session_routes(app: FastAPI, ctx: AppContext) -> None:
                     if progress_event:
                         yield sse("progress.step", progress_event)
 
+            streamed_live_text = "".join(streamed_live_chunks)
+            total_live_text = streamed_live_text + "".join(trailing_tokens)
             elapsed_ms = int((time.perf_counter() - started) * 1000)
-            yield sse(
-                "progress.step",
-                {
-                    "label": "Writing answer",
-                    "detail": "Streaming the final answer into the chat panel.",
-                    "progress": 92,
-                    "elapsed_ms": elapsed_ms,
-                    "stage_id": "ui.stream_response",
-                    "stage_status": "ok",
-                    "category": "answer",
-                },
-            )
-            for chunk in _chunk_text_for_stream(answer, chunk_size=64):
-                yield sse("generation.token", {"token": chunk, "turn_id": turn_id, "elapsed_ms": elapsed_ms})
+            if total_live_text and answer == total_live_text:
+                for token_chunk in trailing_tokens:
+                    yield sse(
+                        "generation.token",
+                        {"token": token_chunk, "turn_id": turn_id, "elapsed_ms": elapsed_ms},
+                    )
+            elif streamed_live_chunks:
+                yield sse(
+                    "answer.replaced",
+                    {"answer": answer, "turn_id": turn_id, "elapsed_ms": elapsed_ms},
+                )
+            else:
+                yield sse(
+                    "progress.step",
+                    {
+                        "label": "Writing answer",
+                        "detail": "Streaming the final answer into the chat panel.",
+                        "progress": 92,
+                        "elapsed_ms": elapsed_ms,
+                        "stage_id": "ui.stream_response",
+                        "stage_status": "ok",
+                        "category": "answer",
+                    },
+                )
+                for chunk in _chunk_text_for_stream(answer, chunk_size=64):
+                    yield sse("generation.token", {"token": chunk, "turn_id": turn_id, "elapsed_ms": elapsed_ms})
             yield sse(
                 "progress.step",
                 {
