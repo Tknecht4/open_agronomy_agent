@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -9,13 +13,14 @@ import math
 import os
 import queue
 import random
+import re
 import resource
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import threading
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -37,6 +42,7 @@ from agronomy_agent.release_evaluation import (
     read_controller_inputs,
     read_stop_policy,
     bind_stop_policy,
+    validate_parallel_slots,
     validate_process_policy,
     validate_task_exposure,
     validate_worker_runtime,
@@ -374,7 +380,11 @@ def _required_editor_identity(turn: Mapping[str, Any], plan: Mapping[str, Any], 
                or record.get("rewrite_accepted") is True for record in records):
             raise _PolicyStop("contradictory_editor_no_call")
         return
-    if observed["state"] != "returned" or observed.get("identity_status") != "observed_native_call":
+    if observed["state"] != "returned" or observed.get("identity_status") not in {
+        "observed_native_call",
+        "observed_verified_call",
+        "observed_llama_server_call",
+    }:
         raise _PolicyStop("required_editor_identity_unknown")
     contract = (plan.get("editor_runtime_contracts") or {}).get(row["trial_id"])
     if (not isinstance(contract, Mapping) or contract.get("model_config_sha256") != config_sha256
@@ -386,24 +396,85 @@ def _required_editor_identity(turn: Mapping[str, Any], plan: Mapping[str, Any], 
             or type(observed.get("requested_max_tokens")) is not int or observed["requested_max_tokens"] <= 0):
         raise _PolicyStop("required_editor_identity_unknown")
     stats, identity, native = (observed.get(key) for key in ("generation_stats", "model_identity", "native_observation"))
-    if not all(isinstance(value, Mapping) for value in (stats, identity, native)):
+    if not isinstance(stats, Mapping) or not isinstance(identity, Mapping):
         raise _PolicyStop("required_editor_identity_unknown")
-    expected = {"model_id": contract["model_id"], "model_revision": contract["model_revision"], "snapshot_revision": contract["model_revision"]}
-    if (any(native.get(key) != value for key, value in expected.items()) or stats.get("generation_lock_model_id") != expected["model_id"]
-            or stats.get("generation_lock_model_revision") != expected["model_revision"]
-            or identity.get("backend") != "mlx_local" or identity.get("status") != "verified_direct_loader"):
+    id_backend = identity.get("backend")
+    id_status = identity.get("status")
+    verified_pairs = {
+        ("llama_server_local", "verified_managed_sidecar"),
+        ("llama_server_local", "verified_runtime_receipt"),
+        ("openai_compatible_http", "verified_runtime_receipt"),
+        ("mlx_local", "verified_direct_loader"),
+    }
+    if (id_backend, id_status) not in verified_pairs:
         raise _PolicyStop("editor_model_identity_drift")
-    if not isinstance(native.get("snapshot_path_sha256"), str) or len(native["snapshot_path_sha256"]) != 64:
-        raise _PolicyStop("required_editor_identity_unknown")
+    if (
+        stats.get("generation_lock_model_id") != contract["model_id"]
+        or stats.get("generation_lock_model_revision") != contract["model_revision"]
+    ):
+        raise _PolicyStop("editor_model_identity_drift")
+    if id_backend == "mlx_local":
+        if not isinstance(native, Mapping):
+            raise _PolicyStop("required_editor_identity_unknown")
+        expected = {
+            "model_id": contract["model_id"],
+            "model_revision": contract["model_revision"],
+            "snapshot_revision": contract["model_revision"],
+        }
+        if any(native.get(key) != value for key, value in expected.items()):
+            raise _PolicyStop("editor_model_identity_drift")
+        if not isinstance(native.get("snapshot_path_sha256"), str) or len(native["snapshot_path_sha256"]) != 64:
+            raise _PolicyStop("required_editor_identity_unknown")
+    else:
+        runtime = identity.get("runtime") if isinstance(identity.get("runtime"), Mapping) else {}
+        if (
+            runtime.get("model_id") != contract["model_id"]
+            or runtime.get("model_revision") != contract["model_revision"]
+        ):
+            raise _PolicyStop("editor_model_identity_drift")
+        native_map = native if isinstance(native, Mapping) else {}
+        gguf_sha = (
+            runtime.get("gguf_sha256")
+            or runtime.get("model_artifact_manifest_sha256")
+            or native_map.get("gguf_sha256")
+        )
+        binary_sha = (
+            runtime.get("binary_sha256")
+            or runtime.get("server_command_sha256")
+            or native_map.get("binary_sha256")
+        )
+        if (
+            not isinstance(gguf_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", gguf_sha)
+            or not isinstance(binary_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", binary_sha)
+        ):
+            raise _PolicyStop("required_editor_identity_unknown")
+        if native_map:
+            if (
+                native_map.get("model_id") not in (None, contract["model_id"])
+                or native_map.get("model_revision") not in (None, contract["model_revision"])
+            ):
+                raise _PolicyStop("editor_model_identity_drift")
     budget = observed.get("editor_context_budget") or {}
-    native_limit = native.get("context_window_tokens")
+    runtime_ctx = (identity.get("runtime") or {}).get("context_size") if isinstance(identity.get("runtime"), Mapping) else None
+    native_limit = (
+        native.get("context_window_tokens") if isinstance(native, Mapping) else None
+    ) or budget.get("context_window_tokens") or runtime_ctx
     if type(native_limit) is not int or native_limit <= 0:
         raise _PolicyStop("required_editor_context_unknown")
     expected_limit = min(contract["context_limit_tokens"], native_limit) if type(native_limit) is int and native_limit > 0 else contract["context_limit_tokens"]
     tokens = stats.get("generation_tokens")
+    cached_tokens = stats.get("cached_prompt_tokens", 0)
+    cached_zero = (
+        cached_tokens is None
+        or (type(cached_tokens) is int and cached_tokens == 0)
+        or (isinstance(cached_tokens, float) and cached_tokens == 0.0)
+    )
     if (observed["requested_max_tokens"] != contract["max_tokens"] or budget.get("reserved_output_tokens") != contract["max_tokens"]
             or budget.get("context_limit_tokens") != expected_limit or budget.get("status") != "within_budget"
             or budget.get("token_count_basis") != "tokenizer" or stats.get("prompt_cache_enabled") is not False
+            or not cached_zero or stats.get("prompt_cache_hit") is True
             or isinstance(tokens, bool) or not isinstance(tokens, (int, float)) or not math.isfinite(tokens)
             or not 0 <= tokens <= contract["max_tokens"]):
         raise _PolicyStop("editor_runtime_contract_drift")
@@ -582,20 +653,28 @@ def _stop_owned_processes(
         ) from probe_error
 
 
-def _worker_environment(cwd: Path) -> dict[str, str]:
+def _worker_environment(
+    cwd: Path,
+    *,
+    extra_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
     environment = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("AGRONOMY_AGENT_")
+        if not key.startswith(("AGRONOMY_AGENT_", "AGRONOMY_LLM_", "AGRONOMY_EVAL_LLAMA_"))
     }
     environment["AGRONOMY_AGENT_RUNTIME_ROOT"] = str(cwd)
-    environment["AGRONOMY_AGENT_MODEL_BACKEND"] = "mlx"
+    environment["AGRONOMY_AGENT_MODEL_BACKEND"] = "llama_server"
     environment["AGRONOMY_AGENT_PRIVATE_KNOWLEDGE"] = "0"
     environment["HF_HUB_OFFLINE"] = "1"
     environment["HF_HUB_DISABLE_TELEMETRY"] = "1"
     environment.pop("AGRONOMY_AGENT_PRIVATE_KNOWLEDGE_MANIFEST", None)
     environment["PYTHONPATH"] = str(cwd / "src") + os.pathsep + str(cwd)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    if extra_env:
+        for key, value in extra_env.items():
+            if value is not None:
+                environment[str(key)] = str(value)
     return environment
 
 
@@ -607,10 +686,11 @@ def _command(
     timeout: float,
     new_session: bool = True,
     execution_guard: Mapping[str, Any] | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Kill the complete owned process group on timeout, preserving its log."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    environment = _worker_environment(cwd)
+    environment = _worker_environment(cwd, extra_env=extra_env)
     end = time.monotonic() + timeout
     if execution_guard:
         end = min(end, execution_guard["deadline_monotonic"])
@@ -692,6 +772,7 @@ def execute_worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             output_dir=directory / "product",
             trial_id=spec["cell"]["trial_id"],
             process_policy=spec.get("process_policy", DEFAULT_PROCESS_POLICY),
+            parallel_slots=spec.get("parallel_slots"),
             **factory_arguments,
         )
     if kind == "instrument":
@@ -898,7 +979,12 @@ def execute_worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     raise ValueError(f"unknown release component: {kind}")
 
 
-def _subprocess_cell(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+def _subprocess_cell(
+    spec: dict[str, Any],
+    *,
+    timeout: float,
+    extra_env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     directory = Path(spec["directory"])
     if directory.exists():
         # No automatic rerun after an interrupted child: that would select an
@@ -935,6 +1021,7 @@ def _subprocess_cell(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
         output=directory / "execution.log",
         timeout=timeout,
         execution_guard=spec.get("execution_guard"),
+        extra_env=extra_env,
         )
     except KeyboardInterrupt:
         if not spec.get("execution_guard"):
@@ -1047,9 +1134,11 @@ class _PersistentWorkerPool:
         *,
         cwd: Path = ROOT,
         worker_argv: list[str] | None = None,
+        extra_env: Mapping[str, str] | None = None,
     ) -> None:
         self._output_dir = output_dir
         self._cwd = cwd
+        self._extra_env = dict(extra_env or {})
         self._worker_argv = list(
             worker_argv
             if worker_argv is not None
@@ -1060,20 +1149,31 @@ class _PersistentWorkerPool:
                 "--worker-loop",
             ]
         )
+        self._pool_lock = threading.Lock()
         self._workers: dict[str, _PersistentWorkerHandle] = {}
+        self._idle_workers: dict[str, list[_PersistentWorkerHandle]] = {}
+        self._active_workers: set[_PersistentWorkerHandle] = set()
         self._spawn_count = 0
 
     def _next_log_path(self, backend: str) -> Path:
         workers_dir = self._output_dir / "workers"
         workers_dir.mkdir(parents=True, exist_ok=True)
-        while True:
-            self._spawn_count += 1
-            candidate = workers_dir / f"worker-{backend}-{self._spawn_count:03d}.log"
-            if not candidate.exists():
-                return candidate
+        with self._pool_lock:
+            while True:
+                self._spawn_count += 1
+                candidate = workers_dir / f"worker-{backend}-{self._spawn_count:03d}.log"
+                if not candidate.exists():
+                    return candidate
 
-    def _retire(self, backend: str, *, graceful: bool) -> None:
-        handle = self._workers.pop(backend, None)
+    def _retire(self, backend: str, *, graceful: bool, handle: _PersistentWorkerHandle | None = None) -> None:
+        if handle is None:
+            with self._pool_lock:
+                handle = self._workers.pop(backend, None)
+        else:
+            with self._pool_lock:
+                if self._workers.get(backend) is handle:
+                    self._workers.pop(backend, None)
+                self._active_workers.discard(handle)
         if handle is not None:
             handle.close(graceful=graceful)
 
@@ -1083,6 +1183,7 @@ class _PersistentWorkerPool:
         backend: str,
         key: tuple[str, str],
         execution_guard: Mapping[str, Any] | None,
+        extra_env: Mapping[str, str] | None = None,
     ) -> _PersistentWorkerHandle:
         log_path = self._next_log_path(backend)
         effective_file_cap = None
@@ -1099,13 +1200,14 @@ class _PersistentWorkerPool:
                 resource.RLIMIT_FSIZE, (effective_file_cap, effective_file_cap)
             )
 
+        merged_env = {**self._extra_env, **(dict(extra_env) if extra_env else {})}
         log_handle = log_path.open("x", encoding="utf-8")
         try:
             with _cleanup_shield():
                 child = subprocess.Popen(
                     self._worker_argv,
                     cwd=self._cwd,
-                    env=_worker_environment(self._cwd),
+                    env=_worker_environment(self._cwd, extra_env=merged_env or None),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=log_handle,
@@ -1128,7 +1230,9 @@ class _PersistentWorkerPool:
             log_path=log_path,
             effective_file_cap=effective_file_cap,
         )
-        self._workers[backend] = handle
+        with self._pool_lock:
+            self._workers[backend] = handle
+            self._active_workers.add(handle)
         return handle
 
     def _get_or_spawn(
@@ -1137,15 +1241,42 @@ class _PersistentWorkerPool:
         backend: str,
         key: tuple[str, str],
         execution_guard: Mapping[str, Any] | None,
+        extra_env: Mapping[str, str] | None = None,
     ) -> _PersistentWorkerHandle:
-        existing = self._workers.get(backend)
-        if existing is not None:
-            if existing.key == key and existing.alive():
-                return existing
-            self._retire(backend, graceful=True)
-        return self._spawn(backend=backend, key=key, execution_guard=execution_guard)
+        stale: list[_PersistentWorkerHandle] = []
+        with self._pool_lock:
+            idle = self._idle_workers.get(backend, [])
+            while idle:
+                candidate = idle.pop()
+                if candidate.key == key and candidate.alive():
+                    self._active_workers.add(candidate)
+                    return candidate
+                stale.append(candidate)
+        for dead in stale:
+            dead.close(graceful=True)
+        return self._spawn(
+            backend=backend,
+            key=key,
+            execution_guard=execution_guard,
+            extra_env=extra_env,
+        )
 
-    def execute(self, spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+    def _release(self, backend: str, handle: _PersistentWorkerHandle, *, recycle: bool, graceful: bool) -> None:
+        if recycle or not handle.alive():
+            self._retire(backend, graceful=graceful, handle=handle)
+            return
+        with self._pool_lock:
+            self._active_workers.discard(handle)
+            self._idle_workers.setdefault(backend, []).append(handle)
+            self._workers[backend] = handle
+
+    def execute(
+        self,
+        spec: dict[str, Any],
+        *,
+        timeout: float,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
         directory = Path(spec["directory"])
         if directory.exists():
             return {
@@ -1200,7 +1331,7 @@ class _PersistentWorkerPool:
         )
 
         handle = self._get_or_spawn(
-            backend=backend, key=key, execution_guard=execution_guard
+            backend=backend, key=key, execution_guard=execution_guard, extra_env=extra_env
         )
         # If an idle worker died before accepting this request, respawn cleanly once.
         try:
@@ -1208,16 +1339,16 @@ class _PersistentWorkerPool:
             handle.process.stdin.write(payload)
             handle.process.stdin.flush()
         except OSError:
-            self._retire(backend, graceful=False)
+            self._retire(backend, graceful=False, handle=handle)
             handle = self._spawn(
-                backend=backend, key=key, execution_guard=execution_guard
+                backend=backend, key=key, execution_guard=execution_guard, extra_env=extra_env
             )
             try:
                 assert handle.process.stdin is not None
                 handle.process.stdin.write(payload)
                 handle.process.stdin.flush()
             except OSError as exc:
-                self._retire(backend, graceful=False)
+                self._retire(backend, graceful=False, handle=handle)
                 return {
                     "status": "failed",
                     "error_type": type(exc).__name__,
@@ -1309,13 +1440,18 @@ class _PersistentWorkerPool:
                     should_recycle = True
                 break
         except KeyboardInterrupt:
-            self._retire(backend, graceful=False)
+            should_recycle = True
+            self._release(backend, handle, recycle=True, graceful=False)
             if not execution_guard:
                 raise
             status, disposition = 130, "owner_cancelled"
-        finally:
-            if should_recycle:
-                self._retire(backend, graceful=(disposition == "completed"))
+        else:
+            self._release(
+                backend,
+                handle,
+                recycle=should_recycle,
+                graceful=(disposition == "completed"),
+            )
 
         result_path = directory / "worker-result.json"
         if result is None:
@@ -1339,8 +1475,18 @@ class _PersistentWorkerPool:
         return result
 
     def close(self) -> None:
-        for backend in list(self._workers):
-            self._retire(backend, graceful=True)
+        with self._pool_lock:
+            all_handles = list(self._active_workers)
+            for idle_list in self._idle_workers.values():
+                all_handles.extend(idle_list)
+            self._active_workers.clear()
+            self._idle_workers.clear()
+            self._workers.clear()
+        seen: set[int] = set()
+        for handle in all_handles:
+            if id(handle) not in seen:
+                seen.add(id(handle))
+                handle.close(graceful=True)
 
 
 def _append(path: Path, record: Mapping[str, Any], *, guard: Mapping[str, Any] | None = None) -> None:
@@ -1578,6 +1724,150 @@ def load_effective_registry(
     return registry
 
 
+def _write_llama_server_identity_receipts(
+    *,
+    runtime_identity: Mapping[str, Any],
+    effective_dir: Path,
+    trials: int,
+    model_id: str,
+    model_revision: str | None,
+    receipt_dir: Path,
+) -> dict[str, Path]:
+    """Write per-trial verified runtime identity receipts in an ephemeral directory."""
+    receipt_paths: dict[str, Path] = {}
+    created_at = datetime.now(timezone.utc).isoformat()
+    gguf_sha = runtime_identity.get("gguf_sha256")
+    file_count = 2 if runtime_identity.get("mmproj_sha256") else 1
+    for trial in range(1, trials + 1):
+        trial_id = f"trial-{trial:03d}"
+        effective_model_path = effective_dir / f"model-{trial_id}.yaml"
+        payload = {
+            "schema_version": "open_agronomy_agent.model_host_identity.v2",
+            "runtime_identity_schema": runtime_identity.get("schema_version"),
+            "status": runtime_identity.get("status", "ready"),
+            "backend": runtime_identity.get("backend", "llama_server_local"),
+            "managed": bool(runtime_identity.get("managed", True)),
+            "model_id": model_id,
+            "model_revision": model_revision or runtime_identity.get("model_revision"),
+            "port": runtime_identity.get("port"),
+            "process_id": runtime_identity.get("pid"),
+            "pid": runtime_identity.get("pid"),
+            "model_config_sha256": file_digest(effective_model_path),
+            "server_command_sha256": runtime_identity.get("server_command_sha256"),
+            "model_artifact_manifest_sha256": gguf_sha,
+            "model_artifact_file_count": file_count,
+            "gguf_sha256": gguf_sha,
+            "gguf_path": runtime_identity.get("gguf_path"),
+            "gguf_filename": runtime_identity.get("gguf_filename"),
+            "mmproj_sha256": runtime_identity.get("mmproj_sha256"),
+            "binary_sha256": runtime_identity.get("binary_sha256"),
+            "binary_path": runtime_identity.get("binary_path"),
+            "binary_source": runtime_identity.get("binary_source"),
+            "release_tag": runtime_identity.get("release_tag"),
+            "platform_key": runtime_identity.get("platform_key"),
+            "gpu_backend": runtime_identity.get("gpu_backend"),
+            "context_size": runtime_identity.get("context_size"),
+            "n_gpu_layers": runtime_identity.get("n_gpu_layers"),
+            "parallel_slots": runtime_identity.get("parallel_slots"),
+            "cache_mode": runtime_identity.get("cache_mode"),
+            "kv_cache_type": runtime_identity.get("kv_cache_type"),
+            "flash_attention": runtime_identity.get("flash_attention"),
+            "parametric_adaptation": runtime_identity.get("parametric_adaptation") or {
+                "mode": "base_only",
+                "adapter_path": None,
+            },
+            "created_at": created_at,
+        }
+        target = receipt_dir / f"llama-server-identity-{trial_id}.json"
+        write_new_json(target, payload)
+        receipt_paths[trial_id] = target
+    return receipt_paths
+
+
+def _load_reusable_raw_observations(
+    reuse_raw_run: Path,
+    plan: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[tuple[str, str, int | None], dict[str, Any]]]:
+    """Load verified completed raw_model observations from a pinned retained run."""
+    from agronomy_agent.final_evaluation import normalized_worker_case_hash
+    from agronomy_agent.release_eval_reanalysis import read_completed_run
+
+    source = read_completed_run(reuse_raw_run)
+    source_plan = source["plan"]
+    if (
+        source_plan.get("model", {}).get("id") != plan["model"].get("id")
+        or source_plan.get("model", {}).get("revision") != plan["model"].get("revision")
+    ):
+        raise ValueError("--reuse-raw-run model id/revision does not match target plan")
+    source_cases = {
+        (case["suite_id"], case["case_id"]): case for case in source_plan.get("cases") or []
+    }
+    indexed: dict[tuple[str, str, int | None], dict[str, Any]] = {}
+    default_max = (source_plan.get("sampling") or {}).get("raw_model_max_tokens") or (
+        source_plan.get("sampling") or {}
+    ).get("max_tokens")
+    for row in source["observations"]:
+        if row.get("arm_id") != "raw_model" or row.get("status") != "completed":
+            continue
+        case = source_cases.get((row.get("suite_id"), row.get("case_id")))
+        if case is None:
+            continue
+        req_max = (row.get("execution_metadata") or {}).get("requested_max_tokens") or default_max
+        key = (str(row.get("trial_id")), normalized_worker_case_hash(case), req_max)
+        indexed.setdefault(key, row)
+    provenance = {
+        "source_run_id": source_plan.get("run_id"),
+        "source_plan_sha256": plan_identity(source_plan),
+        "source_retention_sha256": file_digest(source["directory"] / "retention.json"),
+        "indexed_raw_observations": len(indexed),
+    }
+    return provenance, indexed
+
+
+def _project_reused_raw_observation(
+    source_row: Mapping[str, Any],
+    *,
+    cell: Mapping[str, Any],
+    case: Mapping[str, Any],
+    source_info: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Project a pinned completed raw_model observation into the target cell."""
+    skip_keys = {
+        "plan_sha256",
+        "record_sha256",
+        "retained_artifacts",
+        "independent_score",
+        "lexical_diagnostic",
+        "planned_input_binding",
+        "worker_input_binding",
+        "deduplicated_from_case_id",
+        "deduplicated_from_suite_id",
+        "deduplicated_from_observation_id",
+        "deduplication_role",
+        "canonical_execution_key",
+    }
+    projected = {
+        key: deepcopy(value)
+        for key, value in source_row.items()
+        if key not in skip_keys
+    }
+    projected["reused_raw_observation"] = {
+        "source_run_id": source_info["source_run_id"],
+        "source_plan_sha256": source_info["source_plan_sha256"],
+        "source_observation_id": source_row.get("observation_id"),
+        "source_case_id": source_row.get("case_id"),
+    }
+    projected.update(
+        {
+            key: value
+            for key, value in cell.items()
+            if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}
+        }
+    )
+    projected["review_required"] = case["review_required"]
+    return projected
+
+
 def apply_execution_overrides(
     plan: dict[str, Any],
     registry: Mapping[str, Any],
@@ -1585,13 +1875,20 @@ def apply_execution_overrides(
     raw_max_tokens: int | None = None,
     deduplicate_questions: bool = False,
     process_policy: str = DEFAULT_PROCESS_POLICY,
+    parallel_slots: int = 1,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Record explicit process policy, raw_model token budget, and deduplication metadata in the plan."""
+    """Record explicit process policy, parallel slots, raw_model budget, and deduplication in the plan."""
     process_policy = validate_process_policy(process_policy)
-    sampling = {**plan["sampling"], "process_policy": process_policy}
+    parallel_slots = validate_parallel_slots(parallel_slots)
+    sampling = {
+        **plan["sampling"],
+        "process_policy": process_policy,
+        "llama_server_parallel_slots": parallel_slots,
+    }
     execution_policy = {
         **(plan.get("execution_policy") or {}),
         "process_policy": process_policy,
+        "llama_server_parallel_slots": parallel_slots,
         "prompt_cache_enabled": False,
         "seed": registry["seed"],
     }
@@ -1647,8 +1944,11 @@ def run_suite(
     deduplicate_questions: bool | None = None,
     model_config_path: Path | None = None,
     process_policy: str = DEFAULT_PROCESS_POLICY,
+    parallel_slots: int = 1,
+    reuse_raw_run: Path | None = None,
 ) -> dict[str, Any]:
     process_policy = validate_process_policy(process_policy)
+    parallel_slots = validate_parallel_slots(parallel_slots)
     entry_unix, entry_monotonic = time.time(), time.monotonic()
     stop_input = read_stop_policy(stop_policy_path)
     stop_policy = stop_input["policy"] if stop_input else None
@@ -1687,6 +1987,7 @@ def run_suite(
             run_id=run_id,
             limit=limit,
             process_policy=process_policy,
+            parallel_slots=parallel_slots,
         ),
         controller,
         comparison_cohort,
@@ -1697,7 +1998,21 @@ def run_suite(
         raw_max_tokens=raw_max_tokens,
         deduplicate_questions=effective_deduplicate,
         process_policy=process_policy,
+        parallel_slots=parallel_slots,
     )
+    reusable_raw_info: dict[str, Any] | None = None
+    reusable_raw_by_key: dict[tuple[str, str, int | None], dict[str, Any]] = {}
+    if reuse_raw_run is not None:
+        reusable_raw_info, reusable_raw_by_key = _load_reusable_raw_observations(
+            reuse_raw_run, plan
+        )
+        plan = {
+            **plan,
+            "execution_policy": {
+                **plan["execution_policy"],
+                "reused_raw_run": reusable_raw_info,
+            },
+        }
     if reference is not None and "final_inventory" in plan and (
         reference.get("suite_id") != plan["suite_id"]
         or reference.get("cohort_sha256") != plan["cohort_sha256"]
@@ -1955,13 +2270,88 @@ def run_suite(
                 return remaining
             return deadline - time.monotonic()
 
-        worker_pool = (
-            _PersistentWorkerPool(output_dir)
-            if process_policy == "persistent_worker"
-            else None
-        )
+        ledger_lock = threading.Lock()
+        llama_manager: Any | None = None
+        receipt_tempdir: tempfile.TemporaryDirectory[str] | None = None
+        llama_base_env: dict[str, str] = {}
+        llama_trial_receipts: dict[str, Path] = {}
+        worker_pool: _PersistentWorkerPool | None = None
 
-        def dispatch(spec, *, timeout):
+        def _ensure_llama_server_for_matrix(pending_cells: list[dict[str, Any]]) -> None:
+            nonlocal llama_manager, receipt_tempdir, llama_base_env, llama_trial_receipts
+            if llama_base_env or llama_manager is not None:
+                return
+            if not any(cell.get("backend") == "llama_server" for cell in pending_cells):
+                return
+            from agronomy_agent.inference import (
+                LlamaServerManager,
+                resolve_external_llm_api_key,
+                resolve_external_llm_base_url,
+                resolve_local_gguf,
+            )
+
+            external_url = resolve_external_llm_base_url()
+            if external_url:
+                llama_base_env = {
+                    "AGRONOMY_AGENT_MODEL_BACKEND": "llama_server",
+                    "AGRONOMY_LLM_BASE_URL": external_url,
+                    "AGRONOMY_AGENT_MODEL_BASE_URL": external_url,
+                    "AGRONOMY_EVAL_LLAMA_PARALLEL_SLOTS": str(parallel_slots),
+                }
+                external_key = resolve_external_llm_api_key()
+                if external_key:
+                    llama_base_env["AGRONOMY_LLM_API_KEY"] = external_key
+                    llama_base_env["AGRONOMY_AGENT_MODEL_API_KEY"] = external_key
+                return
+
+            serving_model_id = str(
+                model_snapshot.get("serving_model_id") or model_snapshot["model_id"]
+            )
+            model_spec = resolve_local_gguf(serving_model_id)
+            per_slot_ctx = int(
+                (model_snapshot.get("context_management") or {}).get("context_limit_tokens")
+                or model_spec.context_size
+                or 8192
+            )
+            llama_manager = LlamaServerManager()
+            handle = llama_manager.ensure_running(
+                model_spec,
+                context_size=per_slot_ctx * parallel_slots,
+                parallel_slots=parallel_slots,
+                cache_mode="eval",
+                batch_size=2048 if parallel_slots > 1 else None,
+                ubatch_size=512 if parallel_slots > 1 else None,
+            )
+            receipt_tempdir = tempfile.TemporaryDirectory(prefix="oa-llama-eval-receipts-")
+            llama_trial_receipts = _write_llama_server_identity_receipts(
+                runtime_identity=llama_manager.runtime_identity(),
+                effective_dir=effective,
+                trials=registry["profiles"][profile]["trials"],
+                model_id=serving_model_id,
+                model_revision=plan["model"].get("revision"),
+                receipt_dir=Path(receipt_tempdir.name),
+            )
+            llama_base_env = {
+                "AGRONOMY_AGENT_MODEL_BACKEND": "llama_server",
+                "AGRONOMY_LLM_BASE_URL": handle.base_url,
+                "AGRONOMY_AGENT_MODEL_BASE_URL": handle.base_url,
+                "AGRONOMY_EVAL_LLAMA_PARALLEL_SLOTS": str(parallel_slots),
+            }
+            if handle.api_key:
+                llama_base_env["AGRONOMY_LLM_API_KEY"] = handle.api_key
+                llama_base_env["AGRONOMY_AGENT_MODEL_API_KEY"] = handle.api_key
+
+        def _env_for_cell(cell: Mapping[str, Any]) -> dict[str, str] | None:
+            if cell.get("backend") not in {"llama_server", "openai_compatible"}:
+                return None
+            env = dict(llama_base_env)
+            receipt_path = llama_trial_receipts.get(str(cell.get("trial_id")))
+            if receipt_path is not None:
+                env["AGRONOMY_AGENT_MODEL_IDENTITY_RECEIPT"] = str(receipt_path)
+                env["AGRONOMY_EVAL_LLAMA_RUNTIME_IDENTITY_PATH"] = str(receipt_path)
+            return env or None
+
+        def dispatch(spec, *, timeout, extra_env=None):
             if stop_policy:
                 spec["execution_guard"] = {"directory": str(output_dir), "policy": stop_policy,
                     "deadline_monotonic": deadline - stop_policy["finalization_reserve_seconds"]}
@@ -1971,7 +2361,11 @@ def run_suite(
                     and spec.get("kind") == "product"
                     and spec["cell"]["backend"] != "codex_app_server"
                 ):
+                    if extra_env:
+                        return worker_pool.execute(spec, timeout=timeout, extra_env=extra_env)
                     return worker_pool.execute(spec, timeout=timeout)
+                if extra_env:
+                    return _subprocess_cell(spec, timeout=timeout, extra_env=extra_env)
                 return _subprocess_cell(spec, timeout=timeout)
             except _PolicyStop:
                 raise
@@ -1987,6 +2381,8 @@ def run_suite(
                         "error": str(exc), "checks": [{"id": "worker_exception", "passed": False}]}
 
         try:
+            if process_policy == "persistent_worker":
+                worker_pool = _PersistentWorkerPool(output_dir)
             if stop_policy:
                 for previous in components:
                     _attempt_stop(previous, plan, product=False)
@@ -2035,6 +2431,214 @@ def run_suite(
                 if use_dedup
                 else set()
             )
+
+            def _score_and_bind_result(
+                cell: Mapping[str, Any],
+                case: Mapping[str, Any],
+                result: dict[str, Any],
+                *,
+                spec_dir: Path | None,
+                reused_raw: bool = False,
+            ) -> tuple[dict[str, Any], str | None]:
+                obs_id = cell["observation_id"]
+                binding_error = None
+                exposure_binding = None
+                if ("controller_inputs" in plan or stop_input) and not reused_raw:
+                    result["planned_input_binding"] = {key: cell.get(key) for key in ("comparison_cohort", "task_input_sha256", "task_input_status")}
+                    result["worker_input_binding"] = {key: result.get(key) for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend", "model_id", "model_revision", "analysis_condition", "comparison_cohort", "task_input_sha256", "status")}
+                    result["planned_input_binding"]["source_case_sha256"] = cell["case_sha256"]
+                    result["planned_input_binding"]["worker_case_sha256"] = digest(worker_case(case))
+                    try:
+                        for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend"):
+                            expected_identity = digest(worker_case(case)) if key == "case_sha256" and result.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else cell[key]
+                            if result.get(key) is not None and result[key] != expected_identity:
+                                raise ValueError("observed worker cell identity differs: " + key)
+                        if "controller_inputs" in plan:
+                            exposure_binding = validate_task_exposure(case, cell["arm_id"], result.get("task_exposure"))
+                        runtime_status = validate_worker_runtime(plan, cell, result)
+                        result["runtime_input_binding_status"] = runtime_status
+                        expected_condition = planned_analysis_condition(plan, cell)
+                        for key in ("model_id", "model_revision"):
+                            expected_value = plan["model"]["id" if key == "model_id" else "revision"]
+                            if result.get(key) is not None and result[key] != expected_value:
+                                raise ValueError("observed worker model identity differs: " + key)
+                        if result.get("analysis_condition") is not None:
+                            if result["analysis_condition"] != expected_condition:
+                                raise ValueError("observed worker analysis condition differs")
+                        elif runtime_status == "verified_worker_config_bytes":
+                            result["analysis_condition"] = expected_condition
+                            result["analysis_condition_scope"] = "source verified before dispatch; worker config bytes observed; actual model/runtime qualification remains separate"
+                        if exposure_binding is not None and exposure_binding["task_input_sha256"] is not None and exposure_binding["task_input_sha256"] != cell["task_input_sha256"]:
+                            raise ValueError("planned and exposed task input mismatch")
+                    except ValueError as exc:
+                        binding_error = str(exc)
+                        exposure_binding = {"task_input_sha256": None, "status": "failed_input_binding"}
+                        result["status"] = "failed"
+                        result.setdefault("checks", []).append({"id": "shared_task_exposure", "passed": False, "detail": binding_error})
+                result.update({key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}})
+                if exposure_binding is not None:
+                    result.update(task_input_sha256=exposure_binding["task_input_sha256"],
+                                  comparison_cohort=comparison_cohort if exposure_binding["task_input_sha256"] is not None else None,
+                                  task_input_status=exposure_binding["status"])
+                result["review_required"] = case["review_required"]
+                turns = result.get("turns") or []
+                answer = str(turns[-1].get("answer") or "") if turns else ""
+                result["answer_sha256"] = digest(answer) if turns else None
+                if (
+                    case.get("scoring_method") == "numeric_tolerance"
+                    or (case.get("scoring") or {}).get("method") == "numeric_tolerance"
+                ):
+                    from agronomy_agent.evals import score_item_numeric
+
+                    result["independent_score"] = score_item_numeric(
+                        answer, case if case.get("scoring_method") else case["scoring"]
+                    )
+                    # A numeric task scores a failed completion as an observed
+                    # zero rather than disappearing from the denominator.
+                    if cell["arm_id"] == "production_full":
+                        result.setdefault("checks", []).append(
+                            {
+                                "id": "independent_numeric_contract",
+                                "passed": result["independent_score"]["score"] == 100.0,
+                                "detail": result["independent_score"],
+                            }
+                        )
+                elif (
+                    case.get("required_patterns")
+                    or case.get("forbidden_patterns")
+                    or case.get("ask_for_patterns")
+                ):
+                    from agronomy_agent.evals import score_item_agribench_proxy
+
+                    result["lexical_diagnostic"] = score_item_agribench_proxy(
+                        answer, case
+                    )
+                if use_dedup:
+                    result["canonical_execution_key"] = dedup_plan["key_by_observation_id"][obs_id]
+                    result["deduplication_role"] = "primary"
+                if spec_dir is not None:
+                    _bind_artifacts(result, spec_dir, output_dir)
+                record = _seal_record(result, plan_sha256)
+                return record, binding_error
+
+            def _project_aliases_locked(obs_id: str, trial_id: str) -> None:
+                if not use_dedup:
+                    return
+                alias_cells = dedup_plan["aliases_by_primary_id"].get(obs_id, ())
+                if not alias_cells:
+                    return
+                from agronomy_agent.final_evaluation import project_deduplicated_observation
+
+                primary_record = records_by_obs_id[obs_id]
+                exec_key = dedup_plan["key_by_observation_id"][obs_id]
+                for alias_cell in alias_cells:
+                    alias_obs_id = alias_cell["observation_id"]
+                    if alias_obs_id in done:
+                        continue
+                    verify_prospective_inputs()
+                    alias_case = cases[(alias_cell["suite_id"], alias_cell["case_id"])]
+                    projected = project_deduplicated_observation(
+                        primary_record,
+                        alias_cell=alias_cell,
+                        alias_case=alias_case,
+                        execution_key=exec_key,
+                        plan=plan,
+                        comparison_cohort=comparison_cohort,
+                    )
+                    alias_record = _seal_record(projected, plan_sha256)
+                    _append(observations_path, alias_record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
+                    rows.append(alias_record)
+                    done.add(alias_obs_id)
+                    records_by_obs_id[alias_obs_id] = alias_record
+                    if stop_policy:
+                        _attempt_stop(alias_record, plan, product=True)
+                    print(
+                        json.dumps(
+                            {
+                                "observed": len(rows),
+                                "planned": len(matrix),
+                                "case_id": alias_cell["case_id"],
+                                "trial_id": trial_id,
+                                "status": alias_record["status"],
+                                "deduplicated_from_case_id": primary_record["case_id"],
+                            }
+                        ),
+                        flush=True,
+                    )
+
+            def _record_primary_locked(
+                cell: Mapping[str, Any],
+                case: Mapping[str, Any],
+                result: dict[str, Any],
+                *,
+                trial_id: str,
+                spec_dir: Path | None,
+                reused_raw: bool = False,
+            ) -> None:
+                obs_id = cell["observation_id"]
+                record, binding_error = _score_and_bind_result(
+                    cell, case, result, spec_dir=spec_dir, reused_raw=reused_raw
+                )
+                _append(observations_path, record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
+                rows.append(record)
+                done.add(obs_id)
+                records_by_obs_id[obs_id] = record
+                if stop_policy:
+                    _attempt_stop(record, plan, product=True)
+                if binding_error is not None:
+                    raise ValueError("retained attempted worker input binding failed: " + binding_error)
+                print(
+                    json.dumps(
+                        {
+                            "observed": len(rows),
+                            "planned": len(matrix),
+                            "case_id": cell["case_id"],
+                            "trial_id": trial_id,
+                            "status": result["status"],
+                            **({"reused_raw": True} if reused_raw else {}),
+                        }
+                    ),
+                    flush=True,
+                )
+                _project_aliases_locked(obs_id, trial_id)
+
+            def _match_reusable_raw(cell: Mapping[str, Any], case: Mapping[str, Any], cell_max_tokens: int) -> dict[str, Any] | None:
+                if not reusable_raw_by_key or cell.get("arm_id") != "raw_model":
+                    return None
+                from agronomy_agent.final_evaluation import normalized_worker_case_hash
+
+                key = (str(cell["trial_id"]), normalized_worker_case_hash(case), cell_max_tokens)
+                return reusable_raw_by_key.get(key)
+
+            def _build_cell_spec(cell: Mapping[str, Any], case: Mapping[str, Any], trial_id: str, cell_max_tokens: int) -> dict[str, Any]:
+                obs_id = cell["observation_id"]
+                return {
+                    "kind": "product",
+                    "directory": str(output_dir / "cells" / obs_id),
+                    "cell": {key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}},
+                    "case": worker_case(case),
+                    "model_config": str(effective / f"model-{trial_id}.yaml"),
+                    "rag_config": str(public_rag),
+                    "max_tokens": cell_max_tokens,
+                    "process_policy": process_policy,
+                    "parallel_slots": parallel_slots,
+                    **({"external_generation": frozen_external} if cell["backend"] == "codex_app_server" else {}),
+                }
+
+            pending_all = [
+                cell
+                for cell in matrix
+                if cell["observation_id"] not in done
+                and (not use_dedup or cell["observation_id"] in primary_obs_ids)
+                and _match_reusable_raw(
+                    cell,
+                    cases[(cell["suite_id"], cell["case_id"])],
+                    raw_max_tokens if raw_max_tokens is not None and cell["arm_id"] == "raw_model" else registry["max_tokens"],
+                )
+                is None
+            ]
+            _ensure_llama_server_for_matrix(pending_all)
+
             for trial_id in sorted({cell["trial_id"] for cell in matrix}):
                 ordered = [cell for cell in matrix if cell["trial_id"] == trial_id]
                 random.Random(
@@ -2045,182 +2649,146 @@ def run_suite(
                     if use_dedup
                     else ordered
                 )
-                for cell in execution_queue:
-                    obs_id = cell["observation_id"]
-                    if obs_id not in done:
+                if parallel_slots == 1:
+                    for cell in execution_queue:
+                        obs_id = cell["observation_id"]
+                        if obs_id not in done:
+                            case = cases[(cell["suite_id"], cell["case_id"])]
+                            verify_prospective_inputs()
+                            cell_max_tokens = (
+                                raw_max_tokens
+                                if raw_max_tokens is not None and cell["arm_id"] == "raw_model"
+                                else registry["max_tokens"]
+                            )
+                            reused_source = _match_reusable_raw(cell, case, cell_max_tokens)
+                            if reused_source is not None and reusable_raw_info is not None:
+                                projected_raw = _project_reused_raw_observation(
+                                    reused_source,
+                                    cell=cell,
+                                    case=case,
+                                    source_info=reusable_raw_info,
+                                )
+                                _record_primary_locked(
+                                    cell, case, projected_raw, trial_id=trial_id, spec_dir=None, reused_raw=True
+                                )
+                                continue
+                            remaining = dispatch_remaining()
+                            spec = _build_cell_spec(cell, case, trial_id, cell_max_tokens)
+                            result = (
+                                dispatch(
+                                    spec,
+                                    timeout=min(
+                                        registry["cell_timeout_seconds"], max(0.01, remaining)
+                                    ),
+                                    extra_env=_env_for_cell(cell),
+                                )
+                                if remaining > 0
+                                else {
+                                    "status": "failed",
+                                    "error_type": "WholeRunDeadline",
+                                    "checks": [
+                                        {"id": "within_whole_run_deadline", "passed": False}
+                                    ],
+                                }
+                            )
+                            _record_primary_locked(
+                                cell,
+                                case,
+                                result,
+                                trial_id=trial_id,
+                                spec_dir=Path(spec["directory"]),
+                            )
+                        else:
+                            _project_aliases_locked(obs_id, trial_id)
+                else:
+                    to_run: list[tuple[dict[str, Any], dict[str, Any], int]] = []
+                    for cell in execution_queue:
+                        obs_id = cell["observation_id"]
+                        if obs_id in done:
+                            _project_aliases_locked(obs_id, trial_id)
+                            continue
                         case = cases[(cell["suite_id"], cell["case_id"])]
-                        verify_prospective_inputs()
-                        remaining = dispatch_remaining()
                         cell_max_tokens = (
                             raw_max_tokens
                             if raw_max_tokens is not None and cell["arm_id"] == "raw_model"
                             else registry["max_tokens"]
                         )
-                        spec = {
-                            "kind": "product",
-                            "directory": str(output_dir / "cells" / obs_id),
-                            "cell": {key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}},
-                            "case": worker_case(case),
-                            "model_config": str(effective / f"model-{trial_id}.yaml"),
-                            "rag_config": str(public_rag),
-                            "max_tokens": cell_max_tokens,
-                            "process_policy": process_policy,
-                            **({"external_generation": frozen_external} if cell["backend"] == "codex_app_server" else {}),
-                        }
-                        result = (
-                            dispatch(
-                                spec,
-                                timeout=min(
-                                    registry["cell_timeout_seconds"], max(0.01, remaining)
-                                ),
+                        reused_source = _match_reusable_raw(cell, case, cell_max_tokens)
+                        if reused_source is not None and reusable_raw_info is not None:
+                            verify_prospective_inputs()
+                            projected_raw = _project_reused_raw_observation(
+                                reused_source,
+                                cell=cell,
+                                case=case,
+                                source_info=reusable_raw_info,
                             )
-                            if remaining > 0
-                            else {
-                                "status": "failed",
-                                "error_type": "WholeRunDeadline",
-                                "checks": [
-                                    {"id": "within_whole_run_deadline", "passed": False}
-                                ],
-                            }
-                        )
-                        binding_error = None
-                        exposure_binding = None
-                        if "controller_inputs" in plan or stop_input:
-                            result["planned_input_binding"] = {key: cell.get(key) for key in ("comparison_cohort", "task_input_sha256", "task_input_status")}
-                            result["worker_input_binding"] = {key: result.get(key) for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend", "model_id", "model_revision", "analysis_condition", "comparison_cohort", "task_input_sha256", "status")}
-                            result["planned_input_binding"]["source_case_sha256"] = cell["case_sha256"]
-                            result["planned_input_binding"]["worker_case_sha256"] = digest(worker_case(case))
-                            try:
-                                for key in ("observation_id", "case_id", "case_sha256", "suite_id", "arm_id", "trial_id", "backend"):
-                                    expected_identity = digest(worker_case(case)) if key == "case_sha256" and result.get("schema_version") == "open_agronomy_agent.release_product_cell.v1" else cell[key]
-                                    if result.get(key) is not None and result[key] != expected_identity:
-                                        raise ValueError("observed worker cell identity differs: " + key)
-                                if "controller_inputs" in plan:
-                                    exposure_binding = validate_task_exposure(case, cell["arm_id"], result.get("task_exposure"))
-                                runtime_status = validate_worker_runtime(plan, cell, result)
-                                result["runtime_input_binding_status"] = runtime_status
-                                expected_condition = planned_analysis_condition(plan, cell)
-                                for key in ("model_id", "model_revision"):
-                                    expected_value = plan["model"]["id" if key == "model_id" else "revision"]
-                                    if result.get(key) is not None and result[key] != expected_value:
-                                        raise ValueError("observed worker model identity differs: " + key)
-                                if result.get("analysis_condition") is not None:
-                                    if result["analysis_condition"] != expected_condition:
-                                        raise ValueError("observed worker analysis condition differs")
-                                elif runtime_status == "verified_worker_config_bytes":
-                                    result["analysis_condition"] = expected_condition
-                                    result["analysis_condition_scope"] = "source verified before dispatch; worker config bytes observed; actual model/runtime qualification remains separate"
-                                if exposure_binding is not None and exposure_binding["task_input_sha256"] is not None and exposure_binding["task_input_sha256"] != cell["task_input_sha256"]:
-                                    raise ValueError("planned and exposed task input mismatch")
-                            except ValueError as exc:
-                                binding_error = str(exc)
-                                exposure_binding = {"task_input_sha256": None, "status": "failed_input_binding"}
-                                result["status"] = "failed"
-                                result.setdefault("checks", []).append({"id": "shared_task_exposure", "passed": False, "detail": binding_error})
-                        result.update({key: value for key, value in cell.items() if key not in {"comparison_cohort", "task_input_sha256", "task_input_status"}})
-                        if exposure_binding is not None:
-                            result.update(task_input_sha256=exposure_binding["task_input_sha256"],
-                                          comparison_cohort=comparison_cohort if exposure_binding["task_input_sha256"] is not None else None,
-                                          task_input_status=exposure_binding["status"])
-                        result["review_required"] = case["review_required"]
-                        turns = result.get("turns") or []
-                        answer = str(turns[-1].get("answer") or "") if turns else ""
-                        result["answer_sha256"] = digest(answer) if turns else None
-                        if (
-                            case.get("scoring_method") == "numeric_tolerance"
-                            or (case.get("scoring") or {}).get("method") == "numeric_tolerance"
-                        ):
-                            from agronomy_agent.evals import score_item_numeric
-
-                            result["independent_score"] = score_item_numeric(
-                                answer, case if case.get("scoring_method") else case["scoring"]
+                            _record_primary_locked(
+                                cell, case, projected_raw, trial_id=trial_id, spec_dir=None, reused_raw=True
                             )
-                            # A numeric task scores a failed completion as an observed
-                            # zero rather than disappearing from the denominator.
-                            if cell["arm_id"] == "production_full":
-                                result.setdefault("checks", []).append(
-                                    {
-                                        "id": "independent_numeric_contract",
-                                        "passed": result["independent_score"]["score"] == 100.0,
-                                        "detail": result["independent_score"],
-                                    }
-                                )
-                        elif (
-                            case.get("required_patterns")
-                            or case.get("forbidden_patterns")
-                            or case.get("ask_for_patterns")
-                        ):
-                            from agronomy_agent.evals import score_item_agribench_proxy
+                            continue
+                        to_run.append((cell, case, cell_max_tokens))
 
-                            result["lexical_diagnostic"] = score_item_agribench_proxy(
-                                answer, case
-                            )
-                        if use_dedup:
-                            result["canonical_execution_key"] = dedup_plan["key_by_observation_id"][obs_id]
-                            result["deduplication_role"] = "primary"
-                        _bind_artifacts(result, Path(spec["directory"]), output_dir)
-                        record = _seal_record(result, plan_sha256)
-                        _append(observations_path, record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
-                        rows.append(record)
-                        done.add(obs_id)
-                        records_by_obs_id[obs_id] = record
-                        if stop_policy:
-                            _attempt_stop(record, plan, product=True)
-                        if binding_error is not None:
-                            raise ValueError("retained attempted worker input binding failed: " + binding_error)
-                        print(
-                            json.dumps(
-                                {
-                                    "observed": len(rows),
-                                    "planned": len(matrix),
-                                    "case_id": cell["case_id"],
-                                    "trial_id": trial_id,
-                                    "status": result["status"],
-                                }
-                            ),
-                            flush=True,
-                        )
-                    if use_dedup:
-                        alias_cells = dedup_plan["aliases_by_primary_id"].get(obs_id, ())
-                        if alias_cells:
-                            from agronomy_agent.final_evaluation import project_deduplicated_observation
+                    def _run_one(spec: dict[str, Any], timeout: float, env: dict[str, str] | None) -> dict[str, Any]:
+                        return dispatch(spec, timeout=timeout, extra_env=env)
 
-                            primary_record = records_by_obs_id[obs_id]
-                            exec_key = dedup_plan["key_by_observation_id"][obs_id]
-                            for alias_cell in alias_cells:
-                                alias_obs_id = alias_cell["observation_id"]
-                                if alias_obs_id in done:
-                                    continue
-                                verify_prospective_inputs()
-                                alias_case = cases[(alias_cell["suite_id"], alias_cell["case_id"])]
-                                projected = project_deduplicated_observation(
-                                    primary_record,
-                                    alias_cell=alias_cell,
-                                    alias_case=alias_case,
-                                    execution_key=exec_key,
-                                    plan=plan,
-                                    comparison_cohort=comparison_cohort,
-                                )
-                                alias_record = _seal_record(projected, plan_sha256)
-                                _append(observations_path, alias_record, guard={"directory": str(output_dir), "policy": stop_policy} if stop_policy else None)
-                                rows.append(alias_record)
-                                done.add(alias_obs_id)
-                                records_by_obs_id[alias_obs_id] = alias_record
-                                if stop_policy:
-                                    _attempt_stop(alias_record, plan, product=True)
-                                print(
-                                    json.dumps(
-                                        {
-                                            "observed": len(rows),
-                                            "planned": len(matrix),
-                                            "case_id": alias_cell["case_id"],
-                                            "trial_id": trial_id,
-                                            "status": alias_record["status"],
-                                            "deduplicated_from_case_id": primary_record["case_id"],
-                                        }
-                                    ),
-                                    flush=True,
-                                )
+                    pending_iter = iter(to_run)
+                    in_flight: dict[Any, tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = {}
+                    stop_submitting = False
+                    pending_exc: BaseException | None = None
+                    with ThreadPoolExecutor(max_workers=parallel_slots) as executor:
+                        try:
+                            while True:
+                                while not stop_submitting and len(in_flight) < parallel_slots:
+                                    try:
+                                        cell, case, cell_max_tokens = next(pending_iter)
+                                    except StopIteration:
+                                        stop_submitting = True
+                                        break
+                                    verify_prospective_inputs()
+                                    remaining = dispatch_remaining()
+                                    spec = _build_cell_spec(cell, case, trial_id, cell_max_tokens)
+                                    if remaining <= 0:
+                                        with ledger_lock:
+                                            _record_primary_locked(
+                                                cell,
+                                                case,
+                                                {
+                                                    "status": "failed",
+                                                    "error_type": "WholeRunDeadline",
+                                                    "checks": [
+                                                        {"id": "within_whole_run_deadline", "passed": False}
+                                                    ],
+                                                },
+                                                trial_id=trial_id,
+                                                spec_dir=Path(spec["directory"]),
+                                            )
+                                        continue
+                                    cell_timeout = min(registry["cell_timeout_seconds"], max(0.01, remaining))
+                                    fut = executor.submit(_run_one, spec, cell_timeout, _env_for_cell(cell))
+                                    in_flight[fut] = (cell, case, spec)
+                                if not in_flight:
+                                    break
+                                completed_futs, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
+                                for fut in completed_futs:
+                                    cell, case, spec = in_flight.pop(fut)
+                                    result = fut.result()
+                                    with ledger_lock:
+                                        _record_primary_locked(
+                                            cell,
+                                            case,
+                                            result,
+                                            trial_id=trial_id,
+                                            spec_dir=Path(spec["directory"]),
+                                        )
+                        except BaseException as exc:
+                            pending_exc = exc
+                            stop_submitting = True
+                            for fut in list(in_flight):
+                                fut.cancel()
+                            if in_flight:
+                                wait(in_flight.keys())
+                        if pending_exc is not None:
+                            raise pending_exc
             verify_prospective_inputs()
         except _PolicyStop as exc:
             stopped = {"reason": exc.reason, "detail": exc.detail}
@@ -2232,6 +2800,16 @@ def run_suite(
         finally:
             if worker_pool is not None:
                 worker_pool.close()
+            if llama_manager is not None:
+                try:
+                    llama_manager.stop()
+                except Exception:
+                    pass
+            if receipt_tempdir is not None:
+                try:
+                    receipt_tempdir.cleanup()
+                except Exception:
+                    pass
         if stop_policy:
             # Empty ledgers are evidence of zero attempts, not fabricated failures.
             for path in (components_path, observations_path):

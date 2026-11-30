@@ -53,7 +53,7 @@ def main() -> int:
     parser.add_argument("--cases", type=Path, default=ROOT / "data/eval/production_foundations_development_v1.jsonl")
     parser.add_argument("--rag-config", type=Path, required=True)
     parser.add_argument("--model-config", type=Path, default=ROOT / "configs/model.yaml")
-    parser.add_argument("--model-id", default="mlx-community/gemma-4-e2b-it-4bit")
+    parser.add_argument("--model-id", default="gemma-4-e2b-it")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--case-ids", help="Comma-separated subset; otherwise run all cases")
     parser.add_argument("--max-tokens", type=int, default=160)

@@ -309,7 +309,7 @@ def _code_hashes() -> dict[str, str]:
 
 
 def _environment_receipt() -> dict[str, Any]:
-    packages = ("fastapi", "pydantic", "numpy", "openpyxl", "PyYAML", "agno", "mlx")
+    packages = ("fastapi", "pydantic", "numpy", "openpyxl", "PyYAML", "agno", "httpx")
     versions = {}
     for name in packages:
         try:

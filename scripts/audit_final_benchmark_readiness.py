@@ -398,11 +398,11 @@ def validate_plan_semantics(
             model_keys.append(model_key)
             if not SAFE_ID.fullmatch(model_key):
                 failures.append(f"model_{index}_key_unsafe")
-            if (model or {}).get("backend") not in {"mlx_local", "codex_app_server"}:
+            if (model or {}).get("backend") not in {"llama_server_local", "mlx_local", "codex_app_server"}:
                 failures.append(f"model_{index}_backend_unsupported")
             if not re.fullmatch(r"[0-9a-f]{64}", str((model or {}).get("config_sha256") or "")):
                 failures.append(f"model_{index}_config_digest_invalid")
-            if (model or {}).get("backend") == "mlx_local" and not re.fullmatch(
+            if (model or {}).get("backend") in {"llama_server_local", "mlx_local"} and not re.fullmatch(
                 r"[0-9a-f]{40}", str((model or {}).get("revision") or "")
             ):
                 failures.append(f"model_{index}_revision_not_exact")
@@ -1569,16 +1569,23 @@ def audit(
         "free disk meets the bounded benchmark-output floor",
         {"free_bytes": disk.free, "minimum_free_bytes": minimum_free},
     )
+    llama_runtime_ok = False
+    try:
+        from agronomy_agent.inference import resolve_external_llm_base_url, resolve_llama_server_binary
+
+        llama_runtime_ok = bool(resolve_external_llm_base_url()) or resolve_llama_server_binary() is not None
+    except Exception:
+        llama_runtime_ok = False
     _check(
         checks,
-        "mlx_runtime",
-        importlib.util.find_spec("mlx") is not None and importlib.util.find_spec("mlx_lm") is not None,
-        "MLX and mlx_lm are importable in the selected receipted environment",
+        "llama_server_runtime",
+        llama_runtime_ok,
+        "Pinned llama-server binary (or external AGRONOMY_LLM_BASE_URL) is ready in the selected environment",
     )
 
     model_receipts: list[dict[str, Any]] = []
     for model in plan["models"]:
-        if model["backend"] == "mlx_local":
+        if model["backend"] in {"llama_server_local", "mlx_local"}:
             receipt = verify_local_model(root, hub_cache, model)
         else:
             config_path = _relative_file(root, model["config_path"])

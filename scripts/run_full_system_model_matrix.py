@@ -25,8 +25,8 @@ from scripts.build_full_system_benchmark_database import build_database  # noqa:
 DEFAULT_MATRIX = ROOT / "configs" / "full_system_benchmark_matrix_v1.json"
 DEFAULT_OUTPUT = ROOT / "outputs" / "full_system_model_matrix_20260801"
 PYTHON = ROOT / ".venv" / "bin" / "python"
-JUDGE_MODEL = "mlx-community/Qwen3.5-4B-MLX-4bit"
-JUDGE_REVISION = "32f3e8ecf65426fc3306969496342d504bfa13f3"
+JUDGE_MODEL = "qwen-3-4b"
+JUDGE_REVISION = "bc640142c66e1fdd12af0bd68f40445458f3869b"
 
 
 def sha256(path: Path) -> str:
@@ -80,15 +80,15 @@ def _load_simple_yaml(path: Path) -> dict[str, Any]:
 
 
 def _validate_cached_snapshot(model_id: str, revision: str) -> None:
-    from huggingface_hub import snapshot_download
+    from agronomy_agent.inference import resolve_external_llm_base_url, resolve_local_gguf
 
-    snapshot = Path(snapshot_download(model_id, revision=revision, local_files_only=True))
-    required = ("config.json", "tokenizer.json")
-    missing = [name for name in required if not (snapshot / name).is_file()]
-    if not any(snapshot.glob("*.safetensors")):
-        missing.append("*.safetensors")
-    if missing:
-        raise ValueError(f"incomplete cached model snapshot {model_id}@{revision}: {missing}")
+    if resolve_external_llm_base_url():
+        return
+    spec = resolve_local_gguf(model_id)
+    if revision and spec.model_revision and spec.model_revision != revision:
+        raise ValueError(
+            f"cached GGUF model revision mismatch for {model_id}: expected {revision}, got {spec.model_revision}"
+        )
 
 
 def _completed_run(arm_root: Path, mode: str, expected_rows: int) -> Path | None:

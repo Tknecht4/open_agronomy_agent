@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the blinded semantic answer judge with an offline MLX model.
+"""Run the blinded semantic answer judge with an offline local llama-server (GGUF) model.
 
 This keeps locally restricted corpus derivatives on the device.  The review
 artifact records whether the evaluated generator and judge are the same model,
@@ -16,7 +16,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from agronomy_agent.agent import MLXGenerator
+from agronomy_agent.inference import (
+    LlamaServerManager,
+    OpenAICompatibleGenerator,
+    resolve_external_llm_api_key,
+    resolve_external_llm_base_url,
+    resolve_local_gguf,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,17 +146,53 @@ class LocalMLXRunner:
         self.schema_repair_attempts = 0
         self.generation_calls = 0
         self.seed_application_receipts: list[dict[str, Any]] = []
-        self.generator = MLXGenerator(
-            model_id,
-            model_revision=model_revision,
-            max_tokens=max_tokens,
-            temperature=0.0,
-            top_p=1.0,
-            top_k=0,
-            seed=seed,
-            use_stream_generate=False,
-            prompt_cache_enabled=False,
-        )
+        self._server_manager: LlamaServerManager | None = None
+        external_url = resolve_external_llm_base_url()
+        if external_url:
+            self.backend_name = "openai_compatible_http"
+            self.generator = OpenAICompatibleGenerator(
+                model_id,
+                base_url=external_url,
+                api_key=resolve_external_llm_api_key(),
+                model_revision=model_revision,
+                max_tokens=max_tokens,
+                temperature=0.0,
+                top_p=1.0,
+                top_k=0,
+                seed=seed,
+                use_stream_generate=False,
+                prompt_cache_enabled=False,
+                cache_mode="eval",
+            )
+        else:
+            self.backend_name = "llama_server_local"
+            self._server_manager = LlamaServerManager()
+            model_spec = resolve_local_gguf(model_id)
+            self.generator = OpenAICompatibleGenerator(
+                model_id,
+                server_manager=self._server_manager,
+                model_spec=model_spec,
+                model_revision=model_revision or model_spec.model_revision,
+                max_tokens=max_tokens,
+                temperature=0.0,
+                top_p=1.0,
+                top_k=0,
+                seed=seed,
+                use_stream_generate=False,
+                prompt_cache_enabled=False,
+                cache_mode="eval",
+            )
+
+    def close(self) -> None:
+        try:
+            self.generator.close()
+        except Exception:
+            pass
+        if self._server_manager is not None:
+            try:
+                self._server_manager.stop()
+            except Exception:
+                pass
 
     def _generate(self, messages: list[dict[str, str]]) -> str:
         output = self.generator.generate(messages)
@@ -303,17 +345,20 @@ def main() -> int:
     )
     evaluated_model, evaluated_revision = source_model_identity(args.outputs)
     relationship = judge_relationship(evaluated_model=evaluated_model, judge_model=args.model)
-    summary = BASE.run(
-        outputs_path=args.outputs,
-        output_dir=args.output_dir,
-        batch_size=args.batch_size,
-        model=args.model,
-        reasoning_effort="local_deterministic",
-        limit=args.limit,
-        overwrite=args.overwrite,
-        workers=1,
-        runner=runner,
-    )
+    try:
+        summary = BASE.run(
+            outputs_path=args.outputs,
+            output_dir=args.output_dir,
+            batch_size=args.batch_size,
+            model=args.model,
+            reasoning_effort="local_deterministic",
+            limit=args.limit,
+            overwrite=args.overwrite,
+            workers=1,
+            runner=runner,
+        )
+    finally:
+        runner.close()
     judgments_path = args.output_dir / "judgments.jsonl"
     judgments = BASE.load_jsonl(judgments_path)
     for judgment in judgments:
@@ -338,7 +383,7 @@ def main() -> int:
         "are measured against blinded independent agronomist labels; this is not field validation or an official benchmark."
     )
     summary["external_export"] = False
-    summary["judge_backend"] = "mlx_local"
+    summary["judge_backend"] = runner.backend_name
     summary["evaluated_model_id"] = evaluated_model
     summary["evaluated_model_revision"] = evaluated_revision
     summary["judge_model_revision"] = args.model_revision
@@ -360,7 +405,7 @@ def main() -> int:
     summary["judge_seed_application_receipt"] = {
         "schema_version": "open_agronomy_agent.local_judge_seed_application.v1",
         "requested_seed": args.seed,
-        "backend": "mlx_local",
+        "backend": runner.backend_name,
         "status": seed_status,
         "generation_calls": runner.generation_calls,
         "seed_application_receipts": runner.seed_application_receipts,

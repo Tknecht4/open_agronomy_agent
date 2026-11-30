@@ -25,15 +25,20 @@ from urllib.parse import urlparse
 
 from agronomy_agent.agent import (
     AGENT_KERNEL_PROMPT,
-    MLXGenerator,
     MockGenerator,
-    OpenAICompatibleGenerator,
     build_benchmark_egress_artifact_contract,
     build_benchmark_candidate_application_messages,
     benchmark_rendered_field_context_fragment,
     generate_answer,
     load_agent_resources,
     load_model_config,
+)
+from agronomy_agent.inference import (
+    LlamaServerManager,
+    OpenAICompatibleGenerator,
+    resolve_external_llm_api_key,
+    resolve_external_llm_base_url,
+    resolve_local_gguf,
 )
 from agronomy_agent.codex_app_server import (
     BENCHMARK_EGRESS_SAFE_FIELD_CONTEXT_KEYS,
@@ -1628,15 +1633,24 @@ def build_eval_generators(
             else None
         )
         return generator, verifier, model_id, "codex_app_server_chatgpt_auth", model_id
-    if model_base_url:
+    effective_prompt_cache = (
+        bool(model_cfg.get("prompt_cache_enabled", False))
+        and str(getattr(args, "cache_policy", "as_configured")) != "no_prompt_cache"
+    )
+    resolved_base_url = resolve_external_llm_base_url(model_base_url or None)
+    if resolved_base_url:
         common = {
-            "base_url": model_base_url,
+            "base_url": resolved_base_url,
             "request_model_id": request_model_id,
-            "api_key": os.getenv("AGRONOMY_AGENT_MODEL_API_KEY") or None,
+            "api_key": resolve_external_llm_api_key(),
             "timeout_seconds": float(getattr(args, "model_timeout_seconds", 360.0)),
             "temperature": temperature,
             "top_p": top_p,
             "top_k": top_k,
+            "seed": sampling["generation_seed"],
+            "use_stream_generate": bool(model_cfg.get("use_stream_generate", True)),
+            "prompt_cache_enabled": effective_prompt_cache,
+            "cache_mode": "interactive" if effective_prompt_cache else "eval",
             "model_revision": str(model_cfg.get("model_revision") or "") or None,
             "model_config_path": args.model_config,
             "identity_receipt_path": getattr(args, "model_identity_receipt", None),
@@ -1647,39 +1661,49 @@ def build_eval_generators(
             OpenAICompatibleGenerator(
                 model_id=verifier_model_id,
                 max_tokens=int(verification_cfg.get("max_tokens", 180)),
-                **{**common, "model_revision": verifier_model_revision},
+                **{
+                    **common,
+                    "seed": sampling["verification_seed"],
+                    "prompt_cache_enabled": False,
+                    "cache_mode": "eval",
+                    "model_revision": verifier_model_revision,
+                },
             )
             if verifier_enabled
             else None
         )
         return generator, verifier, model_id, "openai_compatible_http", request_model_id
 
-    generator = MLXGenerator(
+    model_spec = resolve_local_gguf(model_id)
+    server_manager = LlamaServerManager()
+    generator = OpenAICompatibleGenerator(
         model_id=model_id,
+        server_manager=server_manager,
+        model_spec=model_spec,
         model_revision=str(model_cfg.get("model_revision") or "") or None,
+        model_config_path=args.model_config,
         max_tokens=max_tokens,
         temperature=temperature,
         top_p=top_p,
         top_k=top_k,
         seed=sampling["generation_seed"],
-        draft_model_id=str(model_cfg.get("draft_model_id") or "") or None,
-        num_draft_tokens=int(model_cfg.get("num_draft_tokens", 4)),
         use_stream_generate=bool(model_cfg.get("use_stream_generate", True)),
-        prompt_cache_enabled=bool(model_cfg.get("prompt_cache_enabled", False))
-        and str(getattr(args, "cache_policy", "as_configured")) != "no_prompt_cache",
-        prompt_cache_entries=int(model_cfg.get("prompt_cache_entries", 8)),
-        prompt_cache_max_bytes=int(model_cfg.get("prompt_cache_max_bytes_mb", 256)) * 1024 * 1024,
-        prompt_cache_min_prefix_tokens=int(model_cfg.get("prompt_cache_min_prefix_tokens", 64)),
-        prefill_step_size=int(model_cfg.get("prefill_step_size", 2048)),
-        kv_bits=(int(model_cfg["kv_bits"]) if model_cfg.get("kv_bits") is not None else None),
-        kv_group_size=int(model_cfg.get("kv_group_size", 64)),
-        quantized_kv_start=int(model_cfg.get("quantized_kv_start", 0)),
-        max_kv_size=(int(model_cfg["max_kv_size"]) if model_cfg.get("max_kv_size") is not None else None),
+        prompt_cache_enabled=effective_prompt_cache,
+        cache_mode="interactive" if effective_prompt_cache else "eval",
     )
-    verifier = (
-        MLXGenerator(
+    verifier = None
+    if verifier_enabled:
+        verifier_spec = (
+            model_spec
+            if verifier_model_id == model_id
+            else resolve_local_gguf(verifier_model_id)
+        )
+        verifier = OpenAICompatibleGenerator(
             model_id=verifier_model_id,
+            server_manager=server_manager,
+            model_spec=verifier_spec,
             model_revision=verifier_model_revision,
+            model_config_path=args.model_config,
             max_tokens=int(verification_cfg.get("max_tokens", 180)),
             temperature=0.0,
             top_p=top_p,
@@ -1687,16 +1711,9 @@ def build_eval_generators(
             seed=sampling["verification_seed"],
             use_stream_generate=bool(model_cfg.get("use_stream_generate", True)),
             prompt_cache_enabled=False,
-            prefill_step_size=int(model_cfg.get("prefill_step_size", 2048)),
-            kv_bits=(int(model_cfg["kv_bits"]) if model_cfg.get("kv_bits") is not None else None),
-            kv_group_size=int(model_cfg.get("kv_group_size", 64)),
-            quantized_kv_start=int(model_cfg.get("quantized_kv_start", 0)),
-            max_kv_size=(int(model_cfg["max_kv_size"]) if model_cfg.get("max_kv_size") is not None else None),
+            cache_mode="eval",
         )
-        if verifier_enabled
-        else None
-    )
-    return generator, verifier, model_id, "mlx_local", None
+    return generator, verifier, model_id, "llama_server_local", None
 
 
 def run_eval(args: argparse.Namespace) -> int:
@@ -1874,7 +1891,12 @@ def run_eval(args: argparse.Namespace) -> int:
             resources.index_cache_status if resources is not None else "not_applicable"
         ),
     }
-    if model_backend == "mlx_local":
+    if model_backend == "llama_server_local":
+        sampling_backend_contract = {
+            "sampling_parameters": "applied_by_managed_llama_server",
+            "generation_seed": "sent_in_llama_server_request",
+        }
+    elif model_backend == "mlx_local":
         sampling_backend_contract = {
             "sampling_parameters": "applied_by_native_mlx_sampler",
             "generation_seed": "applied_before_each_serialized_generation",
@@ -1882,7 +1904,7 @@ def run_eval(args: argparse.Namespace) -> int:
     elif model_backend == "openai_compatible_http":
         sampling_backend_contract = {
             "sampling_parameters": "sent_in_openai_compatible_request",
-            "generation_seed": "not_sent_backend_contract_has_no_seed_field",
+            "generation_seed": "sent_in_openai_compatible_request",
         }
     elif model_backend == "codex_app_server_chatgpt_auth":
         sampling_backend_contract = {
@@ -1903,7 +1925,9 @@ def run_eval(args: argparse.Namespace) -> int:
         "verification_seed_source": sampling["verification_seed_source"],
         "judge_seed": judge_seed,
         "generation_seed_backend_contract": (
-            "applied_before_each_serialized_generation"
+            "sent_in_llama_server_request"
+            if model_backend == "llama_server_local"
+            else "applied_before_each_serialized_generation"
             if model_backend == "mlx_local"
             else "not_applicable_mock"
             if model_backend == "mock"
@@ -2343,7 +2367,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--generation-seed",
         type=int,
-        help="Override the model-config seed and apply it immediately before serialized MLX generation.",
+        help="Override the model-config seed and send it with each llama-server generation request.",
     )
     parser.add_argument(
         "--verification-seed",
@@ -2370,7 +2394,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--cache-policy",
         choices=["as_configured", "no_prompt_cache"],
         default="as_configured",
-        help="Freeze configured caches or force MLX prompt-prefix reuse off for this run.",
+        help="Freeze configured caches or force prompt-prefix reuse off for this run.",
     )
     parser.add_argument(
         "--use-eval-field-context",

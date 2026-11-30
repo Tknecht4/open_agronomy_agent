@@ -72,6 +72,12 @@ def validate_process_policy(policy: str) -> str:
     return policy
 
 
+def validate_parallel_slots(parallel_slots: int) -> int:
+    if isinstance(parallel_slots, bool) or not isinstance(parallel_slots, int) or parallel_slots < 1:
+        raise ValueError(f"parallel_slots must be a positive integer: {parallel_slots!r}")
+    return parallel_slots
+
+
 def strict_json(raw: bytes | str) -> Any:
     def unique(pairs):
         result = {}
@@ -340,7 +346,7 @@ def load_registry(
             "registry must declare ci, smoke, baseline and release profiles"
         )
     for name, profile in registry["profiles"].items():
-        allowed = {"mock"} if name == "ci" else {"mlx"}
+        allowed = {"mock"} if name == "ci" else {"llama_server", "openai_compatible"}
         if name != "ci" and registry["schema_version"] == EXTERNAL_REGISTRY_SCHEMA:
             allowed.add("codex_app_server")
         if profile.get("backend") not in allowed:
@@ -587,6 +593,8 @@ def source_identity(root: Path = ROOT) -> dict[str, Any]:
             "requirements/requirements-release-evaluation-colab.txt",
             "requirements/requirements-phase4-ci.txt",
             "configs/model.yaml",
+            "configs/model_catalog.json",
+            "configs/llama_server_releases.json",
             "configs/rag.yaml",
             "configs/runtime_profiles.json",
             "configs/risk_conditioned_selective_v3.json",
@@ -622,11 +630,37 @@ def source_identity(root: Path = ROOT) -> dict[str, Any]:
     return {"commit": commit, "source_sha256": digest(records), "files": records}
 
 
+def _llama_server_environment_receipt() -> dict[str, Any]:
+    receipt: dict[str, Any] = {
+        "installed": False,
+        "release_tag": None,
+        "binary_sha256": None,
+        "platform_key": None,
+        "gpu_backend": None,
+        "source": None,
+    }
+    try:
+        from agronomy_agent.inference import resolve_llama_server_binary
+
+        verified = resolve_llama_server_binary()
+        receipt.update(
+            {
+                "installed": True,
+                "release_tag": verified.release_tag,
+                "binary_sha256": verified.sha256,
+                "platform_key": verified.platform_key,
+                "gpu_backend": verified.gpu_backend,
+                "source": verified.source,
+            }
+        )
+    except Exception:
+        pass
+    return receipt
+
+
 def environment_identity() -> dict[str, Any]:
     versions = {}
     for name in (
-        "mlx",
-        "mlx-lm",
         "agno",
         "numpy",
         "fastapi",
@@ -706,6 +740,7 @@ def environment_identity() -> dict[str, Any]:
         "python": platform.python_version(),
         "packages": versions,
         "hardware": hardware,
+        "llama_server": _llama_server_environment_receipt(),
         "sqlite_version": sqlite3.sqlite_version,
     }
     identity["performance_environment_sha256"] = digest(identity)
@@ -783,8 +818,10 @@ def build_plan(
     controller_inputs: Mapping[str, Any] | None = None,
     comparison_cohort: str | None = None,
     process_policy: str = DEFAULT_PROCESS_POLICY,
+    parallel_slots: int = 1,
 ) -> dict[str, Any]:
     process_policy = validate_process_policy(process_policy)
+    parallel_slots = validate_parallel_slots(parallel_slots)
     if profile not in registry["profiles"] or not re.fullmatch(
         r"[A-Za-z0-9_.-]{1,100}", run_id
     ):
@@ -914,12 +951,14 @@ def build_plan(
             "prompt_cache_policy": "disabled",
             "retrieval_cache_policy": "shared_source_bound_compiled_index",
             "kernel_cache_policy": "runtime_managed",
-            "environment_policy": ("controlled_nonclaim_codex_text_transport_provider_revision_unknown" if external_backend else "discard_inherited_agronomy_overrides_native_mlx_offline"),
+            "environment_policy": ("controlled_nonclaim_codex_text_transport_provider_revision_unknown" if external_backend else "discard_inherited_agronomy_overrides_llama_server_offline"),
             "process_policy": process_policy,
+            "llama_server_parallel_slots": parallel_slots,
             "case_order_policy": "seeded_trial_shuffle",
         },
         "execution_policy": {
             "process_policy": process_policy,
+            "llama_server_parallel_slots": parallel_slots,
             "prompt_cache_enabled": False,
             "seed": registry["seed"],
         },
@@ -1070,6 +1109,7 @@ __all__ = [
     "load_registry",
     "normalize_case",
     "worker_case",
+    "validate_parallel_slots",
     "validate_process_policy",
     "source_identity",
     "environment_identity",

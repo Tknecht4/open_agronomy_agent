@@ -76,7 +76,19 @@ def main() -> int:
         "--process-policy",
         choices=PROCESS_POLICIES,
         default=DEFAULT_PROCESS_POLICY,
-        help="Worker process isolation policy (default: fresh_process_per_scenario; opt-in persistent_worker reuses loaded model weights and read-only RAG/KG indexes with strict per-case state reset).",
+        help="Worker process isolation policy (default: fresh_process_per_scenario; opt-in persistent_worker reuses read-only RAG/KG indexes with strict per-case state reset).",
+    )
+    parser.add_argument(
+        "--parallel-slots",
+        type=int,
+        default=1,
+        help="Concurrent llama-server slots (-np N) and worker threads (default: 1 for local/bit-exact runs; supports 4, 8, 12, 16 on Colab L4).",
+    )
+    parser.add_argument(
+        "--reuse-raw-run",
+        type=Path,
+        default=None,
+        help="Optional verified retained run directory whose matching completed raw_model observations are reused without re-running raw_model inference.",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--worker-spec", type=Path, help=argparse.SUPPRESS)
@@ -88,6 +100,8 @@ def main() -> int:
         parser.error("--final-suite requires baseline or release and accepts no case limit")
     if args.raw_max_tokens is not None and args.raw_max_tokens <= 0:
         parser.error("--raw-max-tokens must be a positive integer")
+    if args.parallel_slots <= 0:
+        parser.error("--parallel-slots must be a positive integer")
     deduplicate_questions = (
         True
         if args.final_suite and args.deduplicate_questions is None
@@ -127,6 +141,7 @@ def main() -> int:
                 limit=args.limit,
                 run_id=args.run_id,
                 process_policy=args.process_policy,
+                parallel_slots=args.parallel_slots,
             )
             plan = bind_controller_inputs(plan, read_controller_inputs(rubrics_path=args.model_rubrics, policy_path=args.model_policy), args.comparison_cohort)
             plan = bind_stop_policy(plan, read_stop_policy(args.stop_policy), registry["whole_run_timeout_seconds"])
@@ -136,6 +151,7 @@ def main() -> int:
                 raw_max_tokens=args.raw_max_tokens,
                 deduplicate_questions=effective_deduplicate,
                 process_policy=args.process_policy,
+                parallel_slots=args.parallel_slots,
             )
             if "external_generation" in registry:
                 from agronomy_agent.release_eval_external import read_external_inputs, validate_external_plan
@@ -183,6 +199,8 @@ def main() -> int:
             deduplicate_questions=deduplicate_questions,
             model_config_path=args.model_config,
             process_policy=args.process_policy,
+            parallel_slots=args.parallel_slots,
+            reuse_raw_run=args.reuse_raw_run,
         )
         print(
             json.dumps(
