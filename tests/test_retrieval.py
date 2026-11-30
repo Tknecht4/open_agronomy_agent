@@ -1169,3 +1169,60 @@ def test_retrieval_can_filter_by_knowledge_bucket_and_domains() -> None:
     assert hits and hits[0].doc_id == "forum_soil"
     assert hits[0].knowledge_bucket == "farmer_knowledge"
     assert "soil_water" in hits[0].knowledge_domains
+
+
+def test_reviewed_public_source_recognizes_canadian_official_domains_and_rejects_spoofs() -> None:
+    from agronomy_agent.agno_runtime.knowledge_factory import _rerank_for_coverage, _reviewed_public_source
+    from agronomy_agent.agno_runtime.local_index import RetrievedDoc
+
+    def make_doc(doc_id: str, source: str, *, score: float = 1.0) -> RetrievedDoc:
+        return RetrievedDoc(
+            doc_id=doc_id,
+            title="Canola clubroot management",
+            text="Scout canola roots and plan rotation intervals for clubroot.",
+            source=source,
+            score=score,
+            tags=("clubroot", "canola"),
+            namespaces=("plant_health",),
+            source_type="applied_guidance",
+            allowed_roles=("farmer",),
+        )
+
+    official_sources = (
+        "https://www.agr.gc.ca/eng/agriculture-and-climate/",
+        "https://open.canada.ca/data/en/dataset/2b72996a-2905-4cea-a565-8bfb85cd42ac",
+        "https://open.alberta.ca/dataset/849d770e-37e7-4a71-976e-a0143fc13d5b",
+        "https://www.alberta.ca/clubroot-of-canola",
+        "https://www.gov.ab.ca/agriculture/",
+        "https://www.gov.sk.ca/agriculture/crops",
+        "https://www.saskatchewan.ca/business/agriculture-natural-resources-and-industry",
+        "https://www.gov.mb.ca/agriculture/crops/soil-fertility/soil-fertility-guide/",
+        "https://www.manitoba.ca/agriculture/crops/",
+        "https://data.ontario.ca/dataset/ontario-field-crops-production-estimate",
+        "https://www.ontario.ca/page/field-crops",
+        "https://extension.umn.edu/crop-production",
+        "https://www.nrcs.usda.gov/resources",
+        "Agriculture and Agri-Food Canada (agr.gc.ca)",
+    )
+    for idx, source in enumerate(official_sources):
+        assert _reviewed_public_source(make_doc(f"official-{idx}", source)) is True, source
+
+    non_official_sources = (
+        "https://zenodo.org/records/15593868",
+        "seed agronomy synthesis",
+        "https://evil-alberta.ca.example.com/guide",
+        "https://fakeontario.ca/guide",
+        "https://example.com/open.alberta.ca/path",
+    )
+    for idx, source in enumerate(non_official_sources):
+        assert _reviewed_public_source(make_doc(f"other-{idx}", source)) is False, source
+
+    canadian_doc = make_doc("ca", "https://open.alberta.ca/dataset/849d770e-37e7-4a71-976e-a0143fc13d5b")
+    generic_doc = make_doc("seed", "seed agronomy synthesis")
+    ranked = _rerank_for_coverage(
+        [generic_doc, canadian_doc],
+        query="canola clubroot",
+        filters={"namespaces": ["plant_health"], "source_type": ["applied_guidance"]},
+    )
+    assert [doc.doc_id for doc in ranked] == ["ca", "seed"]
+    assert ranked[0].score > ranked[1].score

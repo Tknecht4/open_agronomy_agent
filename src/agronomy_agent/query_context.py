@@ -991,7 +991,7 @@ def _topic_families(text: str) -> tuple[str, ...]:
         ("seed_treatment", r"\b(seed[- ]treatment|treated[- ]seed|seed-applied)\b|\b(?:insecticide|fungicide)[- ]treated\s+seed\b"),
         ("cover_crop", r"\bcover[- ]crops?\b"),
         ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sulfur|lime|aglime|calcium|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
-        ("soil_water", r"\b(drainage|compaction|irrigat(?:e|ed|ing|ion)|infiltration|salinity|sodicity|water table|erosion|runoff|leaching|soil water|soil moisture|rainfall|heavy rain|wet soil|seed[- ]zone|seedbed|trafficability|sidewall smearing|water[- ]quality|riparian|buffer)\b"),
+        ("soil_water", r"\b(drainage|compaction|irrigat(?:e|ed|ing|ion)|infiltration|salin(?:e|ity)|sodic(?:ity)?|water table|erosion|runoff|leaching|soil water|soil moisture|rainfall|heavy rain|wet soil|seed[- ]zone|seedbed|trafficability|sidewall smearing|water[- ]quality|riparian|buffer)\b"),
         ("disease", r"\b(disease|pathogen|fungicide|leaf spot|root rot|mold|fungus|rust|blight|nematodes?|nematicide|plant diagnosis|photo diagnosis|diagnostic sample)\b"),
         ("insect", r"\b(aphids?|insects?|pests?|caterpillars?|moths?|trap captures?|fruit injury|defoliat\w*|leaf[- ]feed\w*|rootworms?|silk clipping|insecticide|beneficial|natural enemies|economic threshold|ipm|pest management|integrated pest)\b"),
         ("weed", r"\b(weeds?|waterhemp|pigweed|ryegrass|volunteer canola|burndown|glyphosate|herbicide|preemergence|residual activation|control failure|resistance management|mode of action|site of action)\b"),
@@ -1008,24 +1008,38 @@ def _topic_families(text: str) -> tuple[str, ...]:
     return tuple(name for name, pattern in patterns if re.search(pattern, text, re.IGNORECASE))
 
 
+_SALINITY_SODICITY_QUERY_PATTERN = re.compile(
+    r"\b(?:salin(?:e|ity)|sodic(?:ity)?|electrical conductivity|ec_?e|sodium adsorption ratio|\bsar\b|\besp\b)\b",
+    re.IGNORECASE,
+)
+
+
 def _primary_topic_families(primary_intent: str | None, signals: QueryContextSignals) -> set[str]:
     intent = str(primary_intent or "").lower()
+    salinity_query = bool(_SALINITY_SODICITY_QUERY_PATTERN.search(signals.query_text))
     if intent == "product_label" and "fertility" in signals.topics and "product" not in signals.topics:
-        return {"fertility"}
+        return {"fertility", "soil_water"} if salinity_query else {"fertility"}
     if intent.startswith("fertility"):
-        return {"fertility"}
+        return {"fertility", "soil_water"} if salinity_query else {"fertility"}
     if intent == "soil_water":
         return {"soil_water", "cover_crop", "regional"}
     if intent == "plant_health":
-        return set(signals.topics) & {"disease", "insect", "weed"}
+        families = set(signals.topics) & {"disease", "insect", "weed"}
+        if salinity_query and families:
+            families.add("soil_water")
+        return families
     if intent in {"product_label", "seed_treatment"}:
         return ({"product", "seed_treatment"} | (set(signals.topics) & {"disease", "insect", "weed"}))
     if intent == "crop_management":
         specific_lanes = set(signals.topics) & {"produce_safety", "transplant_establishment", "planting_establishment"}
         if specific_lanes:
-            return {"crop_management", *specific_lanes}
-        multi_domain = set(signals.topics) & {"fertility", "soil_water", "disease", "insect", "weed", "product", "produce_safety", "transplant_establishment", "planting_establishment"}
-        return ({"crop_management"} | multi_domain) if len(multi_domain) >= 3 else {"crop_management"}
+            families = {"crop_management", *specific_lanes}
+        else:
+            multi_domain = set(signals.topics) & {"fertility", "soil_water", "disease", "insect", "weed", "product", "produce_safety", "transplant_establishment", "planting_establishment"}
+            families = ({"crop_management"} | multi_domain) if len(multi_domain) >= 3 else {"crop_management"}
+        if salinity_query:
+            families.add("soil_water")
+        return families
     if intent == "field_data":
         return {"field_data", "regional"} | (set(signals.topics) & {"precision", "economics", "fertility", "soil_water"})
     return set()

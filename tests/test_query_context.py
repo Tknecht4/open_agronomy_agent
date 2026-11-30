@@ -1416,3 +1416,48 @@ def test_postharvest_cooling_filter_rejects_planting_and_compaction_distractors(
 
     assert [doc.doc_id for doc in result.docs] == ["cooling"]
     assert result.dropped[0]["reason"] == "crop_system_mismatch"
+
+
+def test_salinity_sodicity_doc_is_not_dropped_as_primary_topic_mismatch() -> None:
+    salinity_doc = _doc(
+        "salinity_sodicity_irrigation",
+        "Salinity and sodicity evaluation",
+        (
+            "Patchy stunting, white crusting, and poor infiltration in irrigated fields should trigger "
+            "checks for soil electrical conductivity, sodium adsorption ratio, exchangeable sodium "
+            "percentage, irrigation-water quality, drainage, leaching fraction, and water table."
+        ),
+        tags=("salinity", "sodicity", "irrigation", "drainage"),
+    )
+    canadian_salinity_doc = _doc(
+        "ca_salinity_sodicity",
+        "Salinity and sodicity evaluation",
+        "Check soil electrical conductivity (ECe) and sodium adsorption ratio (SAR) to distinguish salinity from sodicity.",
+        tags=("salinity", "sodicity", "drainage"),
+        jurisdictions=("Canada",),
+    )
+
+    # Symptom-driven salinity query routes through crop_stress_differential -> fertility_diagnostic.
+    symptom_signals = analyze_query_context(
+        "White crusting and patchy stunting in low spots of my field — how do I confirm soil salinity vs sodicity?"
+    )
+    symptom_fit = filter_docs_for_query(
+        [salinity_doc],
+        symptom_signals,
+        primary_intent="fertility_diagnostic",
+    )
+    assert [doc.doc_id for doc in symptom_fit.docs] == ["salinity_sodicity_irrigation"]
+    assert symptom_fit.dropped == ()
+
+    # Western Canadian salinity/sodicity query with Canadian-scoped doc must not drop on primary_topic_mismatch.
+    canadian_signals = analyze_query_context(
+        "What causes soil salinity patches in Western Canadian fields and how do I confirm salinity vs sodicity?"
+    )
+    for intent in ("fertility_diagnostic", "plant_health", "soil_water", "crop_management"):
+        fit = filter_docs_for_query(
+            [canadian_salinity_doc],
+            canadian_signals,
+            primary_intent=intent,
+        )
+        assert [doc.doc_id for doc in fit.docs] == ["ca_salinity_sodicity"], intent
+        assert fit.dropped == (), intent

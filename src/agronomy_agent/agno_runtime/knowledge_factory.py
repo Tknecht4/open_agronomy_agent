@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import time
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib import metadata as importlib_metadata
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
 from agronomy_agent.agno_runtime.local_index import LexicalRetriever, RetrievedDoc, tokenize
 
@@ -1008,9 +1010,50 @@ def _covered_doc_tokens(docs: list[RetrievedDoc], *, token_cache: dict[str, set[
     return covered
 
 
+_CANADIAN_OFFICIAL_DOMAINS: tuple[str, ...] = (
+    "gc.ca",
+    "canada.ca",
+    "open.alberta.ca",
+    "alberta.ca",
+    "gov.ab.ca",
+    "saskatchewan.ca",
+    "gov.sk.ca",
+    "manitoba.ca",
+    "gov.mb.ca",
+    "ontario.ca",
+    "gov.bc.ca",
+    "gov.ns.ca",
+    "gov.nb.ca",
+    "gov.nl.ca",
+    "gov.pe.ca",
+    "gouv.qc.ca",
+)
+_URL_PATTERN = re.compile(r"https?://[^\s;,)\]]+", re.IGNORECASE)
+_BARE_HOST_PATTERN = re.compile(r"(?<![a-z0-9.-])([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=$|[\s/:)?#;,])", re.IGNORECASE)
+
+
+def _host_matches_official_domain(host: str) -> bool:
+    cleaned = host.strip().lower().rstrip(".")
+    if not cleaned:
+        return False
+    return any(cleaned == domain or cleaned.endswith("." + domain) for domain in _CANADIAN_OFFICIAL_DOMAINS)
+
+
 def _reviewed_public_source(doc: RetrievedDoc) -> bool:
     source = str(getattr(doc, "source", "") or "").lower()
-    return any(term in source for term in ("extension", ".edu", ".gov", "university", "nrcs"))
+    if any(term in source for term in ("extension", ".edu", ".gov", "university", "nrcs")):
+        return True
+    urls = _URL_PATTERN.findall(source)
+    if urls:
+        for url in urls:
+            host = (urlparse(url).hostname or "").lower()
+            if _host_matches_official_domain(host):
+                return True
+        return False
+    for match in _BARE_HOST_PATTERN.finditer(source):
+        if _host_matches_official_domain(match.group(1)):
+            return True
+    return False
 
 
 def _is_reviewed_cover_crop_water_doc(doc: RetrievedDoc, *, token_cache: dict[str, set[str]]) -> bool:
