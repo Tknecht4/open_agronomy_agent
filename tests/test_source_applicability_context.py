@@ -164,3 +164,191 @@ def test_reviewed_reference_is_complete_or_explicitly_dropped():
     assert report["complete_passage_budget_dropped_doc_ids"] == [other.doc_id]
     assert "FIELD ACTION: NOT AUTHORIZED" in sections[0].text
     assert report["selected_by_source_type"]["applied_guidance"] == 1
+
+
+def test_ontology_defined_concept_outranks_bare_stub_and_skips_stub_only_slot():
+    from types import SimpleNamespace
+
+    bare_stub = RetrievedDoc(
+        doc_id="soilwise_topsoil_compaction",
+        title="Soil health concept: topsoil compaction",
+        text="topsoil compaction",
+        source="https://zenodo.org/records/15593868",
+        score=5.99,
+        tags=("soilwise", "soil health"),
+        namespaces=("soil_health",),
+        source_type="ontology",
+        allowed_roles=("farmer",),
+        retrieval_policy="context_only",
+    )
+    links_only_stub = replace(
+        bare_stub,
+        doc_id="soilwise_abiotic_env",
+        title="Soil health concept: abiotic environment",
+        text="abiotic environment. External vocabulary links: 10193",
+        score=5.95,
+    )
+    defined_concept = replace(
+        bare_stub,
+        doc_id="soilwise_soil_compaction",
+        title="Soil health concept: soil compaction",
+        text=(
+            "soil compaction. Definition: Soil compaction occurs primarily if the internal "
+            "soil strength is exceeded by additional stress. External vocabulary links: c_7163"
+        ),
+        score=5.87,
+    )
+    packer = ContextPacker.from_policy_path()
+    route = SimpleNamespace(
+        question_type="soil_water",
+        risk_level="medium",
+        audience="farmer",
+        answer_style="concise",
+        namespaces=("soil_water", "soil_health"),
+        required_tools=(),
+        guidance="",
+    )
+
+    # Defined concept beats higher-BM25 bare stub and is packed into ontology_reference.
+    ctx_with_def = SimpleNamespace(
+        route=route,
+        retrieved_docs=[bare_stub, defined_concept],
+        graph_hits=[],
+        tool_notes=[],
+        coverage_checklist=[],
+        evidence_handshake=None,
+        runtime_metadata={},
+    )
+    packed_with_def = packer.pack(question="How do I evaluate soil compaction risk?", context=ctx_with_def)
+    ont_sections = [s for s in packed_with_def.sections if s.slot == "ontology_reference"]
+    assert len(ont_sections) == 1
+    assert ont_sections[0].source_ids == ("soilwise_soil_compaction",)
+    assert "Definition: Soil compaction occurs" in ont_sections[0].text
+    assert "soilwise_topsoil_compaction" in packed_with_def.budget_report["ontology_stub_filter"]["dropped_doc_ids"]
+
+    # When only bare stubs exist, ontology_reference is skipped with explicit omission receipts.
+    ctx_stubs_only = SimpleNamespace(
+        route=route,
+        retrieved_docs=[bare_stub, links_only_stub],
+        graph_hits=[],
+        tool_notes=[],
+        coverage_checklist=[],
+        evidence_handshake=None,
+        runtime_metadata={},
+    )
+    packed_stubs_only = packer.pack(question="How do I evaluate soil compaction risk?", context=ctx_stubs_only)
+    assert not [s for s in packed_stubs_only.sections if s.slot == "ontology_reference"]
+    assert set(packed_stubs_only.budget_report["ontology_stub_filter"]["dropped_doc_ids"]) == {
+        "soilwise_topsoil_compaction",
+        "soilwise_abiotic_env",
+    }
+
+
+def test_context_only_policy_boilerplate_is_deduplicated_once_per_slot_with_per_doc_applicability():
+    docs = [
+        RetrievedDoc(
+            doc_id=f"ab_clubroot_{i}",
+            title=f"Alberta clubroot guide page {i}",
+            text=f"Detailed clubroot rotation and sanitation guidance segment {i}. " + ("Scout canola roots for galls and maintain a multi-year break. " * 14),
+            source="https://open.alberta.ca/dataset/849d770e-37e7-4a71-976e-a0143fc13d5b",
+            score=4.0 - 0.1 * i,
+            tags=("clubroot", "canola"),
+            namespaces=("plant_health",),
+            source_type="applied_guidance",
+            allowed_roles=("farmer",),
+            retrieval_policy="context_only",
+            content_risk_tags=("historical_source_requires_current_validation",),
+            applicability_boundary=f"Alberta 2015 excerpt {i} scope limit.",
+        )
+        for i in range(4)
+    ]
+    sections = []
+    report = {"slot_limits": {}, "dropped_doc_ids": []}
+    ContextPacker.from_policy_path()._append_doc_slot(
+        sections,
+        "primary_applied_evidence",
+        docs,
+        source_type_budget="applied_guidance",
+        budget_report=report,
+        evidence_roles={},
+    )
+    assert len(sections) == 1
+    slot_text = sections[0].text
+    assert sections[0].source_ids == tuple(f"ab_clubroot_{i}" for i in range(4))
+    assert slot_text.count("FIELD ACTION: NOT AUTHORIZED") == 1
+    assert "Slot evidence policy:" in slot_text
+    assert "historical source" in slot_text
+    for i in range(4):
+        assert f"SOURCE APPLICABILITY: Alberta 2015 excerpt {i} scope limit." in slot_text
+
+
+def test_kg_vocabulary_hints_filters_tangential_noise_and_keeps_relevant_hits():
+    from types import SimpleNamespace
+
+    packer = ContextPacker.from_policy_path()
+    route = SimpleNamespace(
+        question_type="crop_management",
+        risk_level="medium",
+        audience="farmer",
+        answer_style="concise",
+        namespaces=("crop_management",),
+        required_tools=(),
+        guidance="",
+    )
+    noisy_label = SimpleNamespace(
+        node_id="constraint_label",
+        name="current local product label",
+        kind="constraint",
+        evidence="Legal and stewardship source for crop, site, pest, rate, timing, buffer, and restrictions.",
+        neighbors=(),
+    )
+    noisy_hwec = SimpleNamespace(
+        node_id="soilwise_hwec",
+        name="hot water extractable carbon",
+        kind="soil health concept",
+        evidence="Hot water extractable carbon represents the labile fraction of soil organic carbon.",
+        neighbors=(),
+    )
+    relevant_n = SimpleNamespace(
+        node_id="nutrient_n",
+        name="nitrogen",
+        kind="nutrient",
+        evidence="Mobile macronutrient; recommendations depend on crop uptake timing, credits, yield goal, and loss risk.",
+        neighbors=(),
+    )
+
+    # Canola seeding rate math question drops tangential product-label node.
+    ctx_seed = SimpleNamespace(
+        route=route,
+        retrieved_docs=[],
+        graph_hits=[noisy_label],
+        tool_notes=[],
+        coverage_checklist=[],
+        evidence_handshake=None,
+        runtime_metadata={},
+    )
+    packed_seed = packer.pack(
+        question="How do I calculate canola seeding rate from thousand-kernel weight and target plant stand?",
+        context=ctx_seed,
+    )
+    assert not [s for s in packed_seed.sections if s.slot == "kg_vocabulary_hints"]
+    assert packed_seed.budget_report["kg_relevance_filter"]["dropped_ids"] == ["constraint_label"]
+
+    # Wheat nitrogen top-dress keeps nitrogen and drops hot water extractable carbon.
+    ctx_n = SimpleNamespace(
+        route=route,
+        retrieved_docs=[],
+        graph_hits=[noisy_hwec, relevant_n],
+        tool_notes=[],
+        coverage_checklist=[],
+        evidence_handshake=None,
+        runtime_metadata={},
+    )
+    packed_n = packer.pack(
+        question="Should I top-dress nitrogen on winter wheat in Alberta after heavy spring rain?",
+        context=ctx_n,
+    )
+    kg_sections = [s for s in packed_n.sections if s.slot == "kg_vocabulary_hints"]
+    assert len(kg_sections) == 1
+    assert kg_sections[0].source_ids == ("nutrient_n",)
+    assert packed_n.budget_report["kg_relevance_filter"]["dropped_ids"] == ["soilwise_hwec"]

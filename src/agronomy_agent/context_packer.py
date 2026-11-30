@@ -220,14 +220,25 @@ class ContextPacker:
             budget_report=budget_report,
         )
         if context.graph_hits:
+            field_terms = _field_terms(field_context)
+            relevant_hits = []
+            dropped_graph_ids = []
+            for hit in context.graph_hits:
+                if _graph_hit_passes_relevance_floor(hit, question=question, field_terms=field_terms):
+                    relevant_hits.append(hit)
+                else:
+                    dropped_graph_ids.append(str(getattr(hit, "node_id", "")))
+            if dropped_graph_ids:
+                budget_report["kg_relevance_filter"] = {"dropped_ids": dropped_graph_ids}
             hints = []
-            for hit in context.graph_hits[: self._slot_limit("kg_vocabulary_hints", "max_items", 3)]:
+            for hit in relevant_hits[: self._slot_limit("kg_vocabulary_hints", "max_items", 3)]:
                 neighbors = "; ".join(hit.neighbors) if hit.neighbors else "no direct neighbors"
                 hints.append((hit.node_id, f"- {hit.name} ({hit.kind}): {hit.evidence} Related: {neighbors}."))
-            self._append_complete_records(
-                sections, "kg_vocabulary_hints", "Knowledge graph vocabulary hints:", hints,
-                budget_report=budget_report,
-            )
+            if hints:
+                self._append_complete_records(
+                    sections, "kg_vocabulary_hints", "Knowledge graph vocabulary hints:", hints,
+                    budget_report=budget_report,
+                )
         if context.coverage_checklist and bool(self.policy.get("include_internal_answer_audit", False)):
             self._append(
                 sections,
@@ -400,10 +411,22 @@ class ContextPacker:
                 else None
             ),
         )
+        substantive_ontology_docs = []
+        dropped_ontology_stubs = []
+        for doc in ontology_docs:
+            if _is_bare_ontology_stub(doc):
+                doc_id = str(getattr(doc, "doc_id", ""))
+                if doc_id:
+                    dropped_ontology_stubs.append(doc_id)
+            else:
+                substantive_ontology_docs.append(doc)
+        if dropped_ontology_stubs:
+            budget_report["ontology_stub_filter"] = {"dropped_doc_ids": dropped_ontology_stubs}
+            budget_report["dropped_doc_ids"].extend(dropped_ontology_stubs)
         self._append_doc_slot(
             sections,
             "ontology_reference",
-            _prioritize_evidence_roles(self._rank_docs(ontology_docs, source_type_key="ontology", route_namespaces=route_namespaces, required_tools=required_tools, field_terms=field_terms, question=question), evidence_handshake),
+            _prioritize_evidence_roles(self._rank_docs(substantive_ontology_docs, source_type_key="ontology", route_namespaces=route_namespaces, required_tools=required_tools, field_terms=field_terms, question=question), evidence_handshake),
             source_type_budget="ontology",
             budget_report=budget_report,
             evidence_roles=evidence_roles,
@@ -506,6 +529,12 @@ class ContextPacker:
         field_context_match = 1.0 if any(term and term in text for term in field_terms) else 0.0
         source_authority = 0.75 if any(term in text for term in ("extension", ".edu", ".gov", "label", "university")) else 0.0
         ontology_penalty = 1.0 if source_type_key == "ontology" and route_namespaces and not (namespaces & route_namespaces) else 0.0
+        ontology_definition_adjustment = 0.0
+        if source_type_key == "ontology":
+            if _ontology_has_definition(doc):
+                ontology_definition_adjustment = 2.0
+            elif _is_bare_ontology_stub(doc):
+                ontology_definition_adjustment = -2.0
         token_cost_penalty = min(1.5, estimate_tokens(str(getattr(doc, "text", ""))) / 800.0)
         return (
             lexical_score
@@ -514,6 +543,7 @@ class ContextPacker:
             + route_tool_alignment
             + field_context_match
             + source_authority
+            + ontology_definition_adjustment
             - ontology_penalty
             - token_cost_penalty
         )
@@ -543,13 +573,19 @@ class ContextPacker:
             or self._slots.get(slot, {}).get("max_tokens")
             or self.max_context_tokens
         )
+        remaining_tokens = slot_token_budget - 12
+        hoisted_base_banners, hoisted_universal_clauses, slot_policy_line = _compute_slot_shared_policy(
+            selected,
+            slot_remaining_tokens=remaining_tokens,
+        )
+        if slot_policy_line:
+            remaining_tokens -= estimate_tokens(slot_policy_line) + 1
         per_doc_token_budget = max(
             96,
-            (slot_token_budget - 12) // len(selected),
+            remaining_tokens // len(selected),
         )
         lines = []
         source_ids = []
-        remaining_tokens = slot_token_budget - 12
         for doc in selected:
             assigned_role = evidence_roles.get(str(doc.doc_id))
             retrieval_policy = str(getattr(doc, "retrieval_policy", "standard") or "standard").strip().lower()
@@ -571,20 +607,20 @@ class ContextPacker:
                 role = "REGIONAL PRIOR"
             else:
                 role = "VOCABULARY"
-            policy_note = _doc_policy_note(doc)
+            complete_reference = _is_complete_reference_doc(doc)
+            if complete_reference:
+                policy_note = _doc_policy_note(doc)
+            else:
+                policy_note = _doc_policy_note_with_shared(
+                    doc,
+                    hoisted_base_banners=hoisted_base_banners,
+                    hoisted_universal_clauses=hoisted_universal_clauses,
+                )
             prefix = (
                 f"- [{role}] [{doc.doc_id}].{policy_note} "
                 f"Title: {doc.title}. Source: {doc.source}. Excerpt: "
             )
             prefix_tokens = estimate_tokens(prefix)
-            complete_reference = (
-                retrieval_policy == "context_only"
-                and str(getattr(doc, "answer_role", "")) == "reference_context"
-                and str(getattr(doc, "transfer_scope", "")) in {
-                    "general_explanation_only", "general_explanation_or_named_study_only"
-                }
-                and bool(getattr(doc, "applicability_boundary", ""))
-            )
             if complete_reference:
                 line = prefix + str(doc.text)
                 if estimate_tokens(line) > remaining_tokens:
@@ -611,10 +647,13 @@ class ContextPacker:
         budget_report["selected_by_source_type"] = dict(sorted(selected_counter.items()))
         if not lines:
             return
+        slot_header = f"{slot.replace('_', ' ').title()}:"
+        if slot_policy_line:
+            slot_header = f"{slot_header}\n{slot_policy_line}"
         self._append(
             sections,
             slot,
-            f"{slot.replace('_', ' ').title()}:\n" + "\n".join(lines),
+            slot_header + "\n" + "\n".join(lines),
             source_ids=tuple(source_ids),
             max_tokens_override=max_tokens_override,
         )
@@ -741,16 +780,38 @@ def _source_type_key(source_type: str, namespaces: set[str]) -> str:
     return normalized or "unknown"
 
 
-def _doc_policy_note(doc: Any) -> str:
+def _is_complete_reference_doc(doc: Any) -> bool:
+    retrieval_policy = str(getattr(doc, "retrieval_policy", "standard") or "standard").strip().lower()
+    return (
+        retrieval_policy == "context_only"
+        and str(getattr(doc, "answer_role", "")) == "reference_context"
+        and str(getattr(doc, "transfer_scope", "")) in {
+            "general_explanation_only", "general_explanation_or_named_study_only"
+        }
+        and bool(getattr(doc, "applicability_boundary", ""))
+    )
+
+
+def _doc_policy_parts(doc: Any) -> tuple[tuple[str, str] | None, list[str], list[str]]:
+    """Split a document's policy into (base_banner, secondary_clauses, per_doc_clauses).
+
+    ``base_banner`` is ``(short_label, full_clause)`` when present.
+    ``per_doc_clauses`` contains document-specific applicability boundaries that
+    must always remain attached to the individual bullet.
+    """
+
     policy = str(getattr(doc, "retrieval_policy", "standard") or "standard").strip().lower()
     risks = set(getattr(doc, "content_risk_tags", ()))
-    notes: list[str] = []
+    base_banner: tuple[str, str] | None = None
+    secondary: list[str] = []
+    per_doc: list[str] = []
     method_context = str(getattr(doc, "answer_role", "") or "") == "method_context"
     if policy == "context_only" and method_context:
-        notes.append(
+        base_banner = (
+            "METHOD CONTEXT ONLY",
             "METHOD CONTEXT ONLY: explain conditional relationships and required inputs; "
             "use a validated calculation tool for supplied-input arithmetic; "
-            "FIELD ACTION: NOT AUTHORIZED"
+            "FIELD ACTION: NOT AUTHORIZED",
         )
     elif (policy == "context_only"
           and str(getattr(doc, "answer_role", "")) == "reference_context"
@@ -758,18 +819,20 @@ def _doc_policy_note(doc: Any) -> str:
               "general_explanation_only", "general_explanation_or_named_study_only"
           }
           and bool(getattr(doc, "applicability_boundary", ""))):
-        notes.append(
+        base_banner = (
+            "REFERENCE CONTEXT ONLY",
             "REFERENCE CONTEXT ONLY: explain these source definitions and methods within their stated limits; "
-            "FIELD ACTION: NOT AUTHORIZED; no field diagnosis, numeric recommendation, product use or current local calibration"
+            "FIELD ACTION: NOT AUTHORIZED; no field diagnosis, numeric recommendation, product use or current local calibration",
         )
     elif policy == "context_only":
-        notes.append(
+        base_banner = (
+            "CONTEXT ONLY",
             "CONTEXT ONLY: use qualitative background only; do not copy numeric thresholds, "
             "rates, product uses, or timing into the answer; FIELD ACTION: NOT AUTHORIZED; "
-            "validate against current local guidance"
+            "validate against current local guidance",
         )
     if method_context:
-        notes.append(
+        secondary.append(
             "GENERAL METHOD ONLY: explain conditional relationships and required inputs; "
             "source geography is provenance, not local authority; no local target, "
             "field observation, current price, nutrient rate, pesticide use or legal permission"
@@ -778,22 +841,184 @@ def _doc_policy_note(doc: Any) -> str:
         "cross_border_analogue",
         "us_analogue_context_only",
     }:
-        notes.append(
+        secondary.append(
             "US CROSS-BORDER ANALOGUE: match climate, landscape, soil and ecological process; "
             "never treat as Canadian field truth, calibration, legal authority or prescription"
         )
     if "historical_source_requires_current_validation" in risks:
-        notes.append("historical source")
+        secondary.append("historical source")
     if "numeric_fertility_guidance_requires_local_calibration" in risks:
-        notes.append("numeric fertility guidance requires current local soil-test calibration")
+        secondary.append("numeric fertility guidance requires current local soil-test calibration")
     if "pesticide_guidance_requires_current_pmra_label" in risks:
-        notes.append("pesticide use requires the current PMRA label")
+        secondary.append("pesticide use requires the current PMRA label")
     # Preserve action and jurisdiction restrictions before optional source
     # detail, since the containing document slot has a fixed token budget.
     applicability = " ".join(str(getattr(doc, "applicability_boundary", "") or "").split())
     if applicability:
-        notes.append("SOURCE APPLICABILITY: " + applicability)
+        per_doc.append("SOURCE APPLICABILITY: " + applicability)
+    return base_banner, secondary, per_doc
+
+
+def _compute_slot_shared_policy(
+    selected: list[Any],
+    *,
+    slot_remaining_tokens: int,
+) -> tuple[dict[str, str], set[str], str]:
+    """Hoist identical policy banners repeated across 2+ docs into one slot line.
+
+    Only hoists when the slot has enough token budget to actually pack at least
+    two hoisted documents (each with >=32 excerpt tokens), so tight slots that
+    fit only one document never lose budget to a slot-level policy header.
+    """
+
+    eligible = [doc for doc in selected if not _is_complete_reference_doc(doc)]
+    if len(eligible) < 2:
+        return {}, set(), ""
+    banner_counts: Counter[tuple[str, str]] = Counter()
+    secondary_sets: list[list[str]] = []
+    for doc in eligible:
+        base_banner, secondary, _ = _doc_policy_parts(doc)
+        if base_banner is not None:
+            banner_counts[base_banner] += 1
+        secondary_sets.append(secondary)
+    hoisted_banners: dict[str, str] = {}
+    header_clauses: list[str] = []
+    for (short_label, full_clause), count in banner_counts.items():
+        if count >= 2:
+            hoisted_banners[full_clause] = short_label
+            header_clauses.append(full_clause)
+    hoisted_universal: set[str] = set()
+    if len(eligible) == len(selected) and secondary_sets:
+        first_secondary = secondary_sets[0]
+        for clause in first_secondary:
+            if all(clause in doc_clauses for doc_clauses in secondary_sets[1:]):
+                hoisted_universal.add(clause)
+                header_clauses.append(clause)
+    if not header_clauses:
+        return {}, set(), ""
+    scope_label = (
+        "Slot evidence policy"
+        if len(eligible) == len(selected) and len(banner_counts) == 1 and next(iter(banner_counts.values())) == len(selected)
+        else "Slot evidence policy (for matching items below)"
+    )
+    slot_policy_line = f"{scope_label}: " + "; ".join(header_clauses) + "."
+    budget_after_header = slot_remaining_tokens - (estimate_tokens(slot_policy_line) + 1)
+    hoisted_doc_costs: list[int] = []
+    for doc in eligible:
+        note = _doc_policy_note_with_shared(
+            doc,
+            hoisted_base_banners=hoisted_banners,
+            hoisted_universal_clauses=hoisted_universal,
+        )
+        prefix = f"- [CONSTRAINT] [{doc.doc_id}].{note} Title: {doc.title}. Source: {doc.source}. Excerpt: "
+        hoisted_doc_costs.append(estimate_tokens(prefix) + 32 + 1)
+    hoisted_doc_costs.sort()
+    if len(hoisted_doc_costs) < 2 or hoisted_doc_costs[0] + hoisted_doc_costs[1] > budget_after_header:
+        return {}, set(), ""
+    return hoisted_banners, hoisted_universal, slot_policy_line
+
+
+def _doc_policy_note_with_shared(
+    doc: Any,
+    *,
+    hoisted_base_banners: dict[str, str],
+    hoisted_universal_clauses: set[str],
+) -> str:
+    base_banner, secondary, per_doc = _doc_policy_parts(doc)
+    notes: list[str] = []
+    if base_banner is not None:
+        short_label, full_clause = base_banner
+        if full_clause in hoisted_base_banners:
+            notes.append(short_label)
+        else:
+            notes.append(full_clause)
+    for clause in secondary:
+        if clause not in hoisted_universal_clauses:
+            notes.append(clause)
+    notes.extend(per_doc)
     return " Evidence policy: " + "; ".join(notes) + "." if notes else ""
+
+
+def _doc_policy_note(doc: Any) -> str:
+    base_banner, secondary, per_doc = _doc_policy_parts(doc)
+    notes: list[str] = []
+    if base_banner is not None:
+        notes.append(base_banner[1])
+    notes.extend(secondary)
+    notes.extend(per_doc)
+    return " Evidence policy: " + "; ".join(notes) + "." if notes else ""
+
+
+def _ontology_body_without_links(text: str) -> str:
+    return re.sub(
+        r"\.?\s*(?:aliases?|external vocabulary links?):.*$",
+        "",
+        str(text or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+
+
+def _ontology_has_definition(doc: Any) -> bool:
+    raw = str(getattr(doc, "text", "") or "").strip()
+    if re.search(r"\bdefinition\s*:", raw, re.IGNORECASE):
+        return True
+    body = _ontology_body_without_links(raw)
+    if len(body) <= 40:
+        return False
+    title = re.sub(
+        r"^soil health concept:\s*",
+        "",
+        str(getattr(doc, "title", "") or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+    if title and body.lower().rstrip(".") == title.lower().rstrip("."):
+        return False
+    extra = body
+    if title and extra.lower().startswith(title.lower()):
+        extra = extra[len(title):].lstrip(" .:-")
+    return len(extra.split()) >= 5
+
+
+def _is_bare_ontology_stub(doc: Any) -> bool:
+    raw = str(getattr(doc, "text", "") or "").strip()
+    if re.search(r"\bdefinition\s*:", raw, re.IGNORECASE):
+        return False
+    body = _ontology_body_without_links(raw)
+    return len(body) <= 40 and not _ontology_has_definition(doc)
+
+
+_KG_GENERIC_STOPWORDS = frozenset({
+    "about", "actual", "advice", "affect", "after", "agent", "also", "and", "answer", "area",
+    "before", "best", "can", "cause", "causes", "change", "check", "compare", "confirm",
+    "context", "crop", "crops", "current", "data", "decision", "does", "dry", "evaluate",
+    "evidence", "explain", "field", "fields", "first", "for", "from", "good", "grower",
+    "growth", "have", "health", "heavy", "help", "how", "into", "issue", "like", "likely",
+    "local", "manage", "management", "may", "method", "more", "most", "need", "needs", "not",
+    "patch", "patches", "plan", "plant", "plants", "problem", "public", "question", "rain",
+    "rainfall", "rate", "rates", "recommend", "related", "relevant", "risk", "sample", "samples",
+    "should", "soil", "soils", "source", "stage", "still", "support", "target", "test", "tests",
+    "that", "the", "their", "this", "time", "timing", "use", "user", "using", "value", "values",
+    "water", "wet", "what", "when", "where", "which", "with", "without", "would", "yield",
+})
+
+
+def _kg_informative_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z][a-z0-9-]{2,}", str(text or "").lower())
+        if token not in _KG_GENERIC_STOPWORDS
+    }
+
+
+def _graph_hit_passes_relevance_floor(hit: Any, *, question: str, field_terms: set[str]) -> bool:
+    query_tokens = _kg_informative_tokens(question) | _kg_informative_tokens(" ".join(sorted(field_terms)))
+    if not query_tokens:
+        return True
+    name_tokens = _kg_informative_tokens(str(getattr(hit, "name", "")))
+    if name_tokens & query_tokens:
+        return True
+    evidence_tokens = _kg_informative_tokens(str(getattr(hit, "evidence", "")))
+    return len(evidence_tokens & query_tokens) >= 2
 
 
 def _tool_terms(required_tools: set[str]) -> set[str]:
