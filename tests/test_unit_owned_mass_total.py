@@ -35,7 +35,7 @@ def test_unit_owned_mass_total_is_calculated_and_persisted_without_model(tmp_pat
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'mass.sqlite3'
     store = TraceStore(database)
     try:

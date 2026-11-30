@@ -2,7 +2,7 @@
   "schema_version": "open_agronomy_agent.runtime_profiles.v1",
   "release_model": {
     "path": "configs/model.yaml",
-    "sha256": "a3a2905abfd2029a37a5c965b472cac946a3f6ac7a3643db197749c4ab232573",
+    "sha256": "112c1435097493af1ebd6f7a33e58f94deec73d5f7b77e1447f0d4ed6d3164a9",
     "status": "active"
   },
   "default_rag_config": "configs/rag.yaml",

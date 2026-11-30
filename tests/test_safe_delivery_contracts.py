@@ -20,7 +20,7 @@ def test_opaque_stream_failure_binds_public_reference_to_safe_diagnostic(tmp_pat
     def fail(*args, **kwargs):
         raise RuntimeError(canary)
 
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', fail)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', fail)
     caplog.set_level(logging.ERROR)
     with TestClient(create_app(settings)) as client:
         session = client.post('/api/sessions', headers=OWNER, json={'title': 'Synthetic failure', 'consent': {}}).json()

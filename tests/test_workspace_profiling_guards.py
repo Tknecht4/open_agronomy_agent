@@ -34,14 +34,20 @@ def test_worker_deadline_prevents_later_model_calls(tmp_path, monkeypatch, swall
     monkeypatch.setenv("AGRONOMY_AGENT_PRIVATE_KNOWLEDGE_MANIFEST", "unused-synthetic-manifest")
     monkeypatch.setattr(module.signal, "signal", lambda sig, handler: handlers.update({sig: handler}))
     monkeypatch.setattr(module.signal, "alarm", lambda seconds: 0)
-    monkeypatch.setattr(module, "snapshot_download", lambda **kwargs: "mock snapshot")
+    monkeypatch.setattr(module, "resolve_external_llm_base_url", lambda: None)
+    monkeypatch.setattr(
+        module,
+        "resolve_llama_server_binary",
+        lambda: SimpleNamespace(sha256="a" * 64, release_tag="b12774", gpu_backend="metal"),
+    )
+    monkeypatch.setattr(
+        module,
+        "resolve_local_gguf",
+        lambda _model_id: SimpleNamespace(expected_sha256="b" * 64),
+    )
     monkeypatch.setattr(module, "build_settings", lambda **kwargs: SimpleNamespace())
     store = SimpleNamespace(create_session=lambda *args: {"session_id": "synthetic"})
     monkeypatch.setattr(module, "create_app", lambda settings: SimpleNamespace(state=SimpleNamespace(trace_store=store)))
-    metal = SimpleNamespace(reset_peak_memory=lambda: None, get_active_memory=lambda: 0, get_peak_memory=lambda: 0)
-    core = SimpleNamespace(metal=metal, default_device=lambda: "mock GPU")
-    monkeypatch.setitem(sys.modules, "mlx", SimpleNamespace(core=core))
-    monkeypatch.setitem(sys.modules, "mlx.core", core)
 
     def execute(request):
         calls.append(request.message)
@@ -114,7 +120,17 @@ def test_profilers_disable_inherited_private_overlay_before_runtime(tmp_path, mo
     monkeypatch.setattr(module, "create_app", stop_before_runtime)
     args = ["profile", "--output-dir", str(tmp_path / "profile")]
     if name == "profile_workspace_model":
-        monkeypatch.setattr(module, "snapshot_download", lambda **kwargs: "mock snapshot")
+        monkeypatch.setattr(module, "resolve_external_llm_base_url", lambda: None)
+        monkeypatch.setattr(
+            module,
+            "resolve_llama_server_binary",
+            lambda: SimpleNamespace(sha256="a" * 64, release_tag="b12774", gpu_backend="metal"),
+        )
+        monkeypatch.setattr(
+            module,
+            "resolve_local_gguf",
+            lambda _model_id: SimpleNamespace(expected_sha256="b" * 64),
+        )
         args += ["--execute-local-pinned", "--profile-worker"]
     monkeypatch.setattr(sys, "argv", args)
     assert module.main() == 1

@@ -447,10 +447,6 @@ def _build_llm_generator(
     )
 
 
-# Transition alias kept for parallel Wave 2/3 merge safety.
-_build_mlx_generator = _build_llm_generator
-
-
 def prepare_turn_question(
     *, store: TraceStore, settings: ServerSettings, session_id: str | None,
     message: str, mode: str, session_context: dict[str, Any] | None,

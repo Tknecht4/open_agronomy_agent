@@ -32,7 +32,7 @@ def test_contiguous_session_turns_resolve_numeric_followup(tmp_path, monkeypatch
     assert created.status_code == 200, created.text
     session_id = created.json()["session_id"]
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: StubGenerator(),
     )
 
@@ -71,7 +71,7 @@ def test_failed_session_turn_does_not_persist_partial_turn_or_corrupt_followup(t
     session_id = created.json()["session_id"]
 
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: StubGenerator(),
     )
 

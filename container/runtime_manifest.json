@@ -1,8 +1,8 @@
 {
   "schema_version": "open_agronomy_agent.edge_runtime_manifest.v1",
-  "generated_at": "2026-11-30T14:37:06+00:00",
+  "generated_at": "2026-11-30T20:50:49+00:00",
   "status": "pass",
-  "contract_sha256": "027b9147721680e5bb674c45b7ff7864b9788f22d0ffcfa8ebd63a7969620e2d",
+  "contract_sha256": "00f0ed892678db8a775282485d806610796446ce7c55d263882f3085d38f11ff",
   "image_contract": {
     "containerfile": "Containerfile",
     "application_port": 8080,
@@ -10,16 +10,16 @@
     "model_protocol": "openai_compatible_http",
     "model_endpoint_path": "/v1/chat/completions",
     "model_weights_in_image": false,
-    "native_host_inference": "mlx_lm.server",
+    "native_host_inference": "llama-server",
     "apple_launcher": "container/apple.sh",
     "docker_launcher": "container/docker.sh",
     "docker_compose": "docker-compose.edge.yml"
   },
   "model": {
     "config_path": "configs/model.yaml",
-    "configured_model_id": "mlx-community/gemma-4-e2b-it-4bit",
+    "configured_model_id": "gemma-4-e2b-it",
     "included": false,
-    "reason": "MLX and Metal run natively on the macOS host; the Linux image calls the host over loopback-only HTTP."
+    "reason": "Cross-platform llama-server (Metal/Vulkan/CUDA/CPU) runs natively on the host; the Linux image calls the host over loopback-only HTTP."
   },
   "rag_config": "configs/rag.yaml",
   "corpus_policy_manifest": "data/manifests/runtime_corpus_policy.json",
@@ -407,15 +407,15 @@
   "runtime_assets": [
     {
       "path": "src/agronomy_agent",
-      "file_count": 210,
-      "bytes": 5790554,
-      "sha256": "70071adaa81969ae37b9a8e4d44f2f9120df1d9e65a59e683dba5b012d598f37"
+      "file_count": 215,
+      "bytes": 5928821,
+      "sha256": "4a6576f6ea364596b685b2287b1c240949bf0fe01a0405e9add9f8193daeb0c2"
     },
     {
       "path": "frontend/src",
       "file_count": 110,
-      "bytes": 1231302,
-      "sha256": "219cf4acefecb6676dbf616884fbf4a5b49b07a8343a4119fef8e696b8a2b32b"
+      "bytes": 1237984,
+      "sha256": "0ddac2bb40dae8b74cc0b5c94872bac9f69ed8760cc730789715c69a9a05bb20"
     },
     {
       "path": "frontend/scripts",
@@ -431,15 +431,15 @@
     },
     {
       "path": "scripts",
-      "file_count": 125,
-      "bytes": 1797005,
-      "sha256": "ec4499fc1d30b0fbdbafab8bd7fbe1ac309f0add77df218083cfc299d5ebd9d5"
+      "file_count": 126,
+      "bytes": 1829260,
+      "sha256": "d483ca175d24ef189f58c4aa4299ccaa13d757389ef585ad84553397ec41edcb"
     },
     {
       "path": "configs",
       "file_count": 86,
-      "bytes": 393289,
-      "sha256": "d632d915fc00d5e2b9c7011bb218059287c85b87308e14327e97a28cee59a11f"
+      "bytes": 396796,
+      "sha256": "ca9b8af1539b50538f26037493011fd170231f9b1b6aa9decd6ee1c695781a04"
     },
     {
       "path": "data/manifests",
@@ -462,8 +462,8 @@
     {
       "path": "docs/public",
       "file_count": 103,
-      "bytes": 9758436,
-      "sha256": "ccbff807f064e405efc3859140355a1bd71206e1d56d74a938cc5529d4e6cb5a"
+      "bytes": 9775821,
+      "sha256": "c3a21db989337cd8ad98a80329367a0b68fedfd22f80c12e9dc0b528e4757852"
     }
   ],
   "geo_cache_seed": {
@@ -492,14 +492,14 @@
     {
       "path": "configs/model.yaml",
       "role": "runtime_control",
-      "bytes": 1652,
-      "sha256": "a3a2905abfd2029a37a5c965b472cac946a3f6ac7a3643db197749c4ab232573"
+      "bytes": 1678,
+      "sha256": "112c1435097493af1ebd6f7a33e58f94deec73d5f7b77e1447f0d4ed6d3164a9"
     },
     {
       "path": "configs/runtime_profiles.json",
       "role": "runtime_control",
       "bytes": 1778,
-      "sha256": "ccb9e281cc10e6821a4ab4dff70ae6b7dec039e3937961aa559281bee5123baa"
+      "sha256": "b2387862e38d4f8fa3b098a38bbc2b09d076cb601205c0ef1f8b7fee600b0771"
     },
     {
       "path": "LICENSE",
@@ -522,14 +522,14 @@
     {
       "path": "THIRD_PARTY_NOTICES.md",
       "role": "runtime_control",
-      "bytes": 8720,
-      "sha256": "9b4be918a3233ae52e6b8f67ef4cb507ffc190664cada6649a7243f842f71b2b"
+      "bytes": 9229,
+      "sha256": "1eee0216236a52a54e0c355ff5104b57b32e4af68c42bcaed89345a4664564e8"
     },
     {
       "path": "Containerfile",
       "role": "runtime_control",
-      "bytes": 3806,
-      "sha256": "8d3c877ffa5225080dba04539e1800942b48e8bf94274551d48f781207ae6812"
+      "bytes": 3791,
+      "sha256": "3948062fbdfe0ffa94392a2486a9c4ef88ad8f5312a7f57b0f57855fc2175cc7"
     },
     {
       "path": "Containerfile.overlay",
@@ -600,8 +600,8 @@
     {
       "path": "container/.env.example",
       "role": "runtime_control",
-      "bytes": 1906,
-      "sha256": "e471bbb3587708214a441d0e6d09fa6f4db929f110edf1e139856fce4d1c7e52"
+      "bytes": 1937,
+      "sha256": "dc45912dc9eae2d8432bf43eac3d39f66aea00d0565cd0b5d6c61ba05a55d8bf"
     },
     {
       "path": "container/runtime-defaults.env",
@@ -612,14 +612,14 @@
     {
       "path": "container/README.md",
       "role": "runtime_control",
-      "bytes": 5585,
-      "sha256": "2682c6cffd7a491746059f4331d31d3120199d83cb7519392d2c5b84ce8336a8"
+      "bytes": 5621,
+      "sha256": "1423af0560b5224ff2da27bc5980c581fe1844f9eaeddb2cc97445da07512805"
     },
     {
       "path": "container/runtime-common.sh",
       "role": "runtime_control",
-      "bytes": 4982,
-      "sha256": "d6c9219b793b51bdb85b0ba279111e6efd27bfc311eda50c1bb9e2d8436777b1"
+      "bytes": 5417,
+      "sha256": "3303693eff5895e0451f0b95fd501408c6ce4f83c7673addf1fa179188d811a7"
     },
     {
       "path": "container/build-image.sh",
@@ -642,8 +642,8 @@
     {
       "path": "container/model-host.sh",
       "role": "runtime_control",
-      "bytes": 8132,
-      "sha256": "b3a453217ae86a17914a1865c63372e8af548ba8d5e83366aa40e64cae771415"
+      "bytes": 8754,
+      "sha256": "e74c9c47c55cd4dcec20851cbc9d983eb33573b1373421c4fd3e1b079f1a2152"
     },
     {
       "path": "container/apple.sh",

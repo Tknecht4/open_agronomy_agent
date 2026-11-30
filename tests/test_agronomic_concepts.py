@@ -287,7 +287,7 @@ def test_repairs_and_preservation_reach_the_persisted_product_entrypoint(tmp_pat
         def close(self):
             pass
 
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: Backend())
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: Backend())
     db = tmp_path / "synthetic.sqlite3"
     store = TraceStore(db)
     try:

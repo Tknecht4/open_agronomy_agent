@@ -86,7 +86,7 @@ def no_generator(*args, **kwargs):
 @pytest.mark.parametrize('backend', ['mlx', 'http'])
 def test_shared_agronomic_roles_agree_in_readiness_and_persisted_execution(runtime, monkeypatch, question, answer, backend):
     client, store = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     monkeypatch.setenv('AGRONOMY_AGENT_MODEL_BACKEND', backend)
     monkeypatch.delenv('AGRONOMY_AGENT_MODEL_BASE_URL', raising=False)
     sid = session(client)
@@ -108,7 +108,7 @@ def test_shared_agronomic_roles_agree_in_readiness_and_persisted_execution(runti
 ])
 def test_seed_total_wording_previews_and_persists_without_a_model(runtime, monkeypatch, question):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     sid = session(client)
     view = preview(client, turn(question), sid)
     assert view["requires_model"] is False
@@ -123,7 +123,7 @@ def test_seed_total_wording_previews_and_persists_without_a_model(runtime, monke
 
 def test_daily_gdd_clarification_accepts_only_the_requested_celsius_base(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     sid = session(client)
     question = "Calculate daily GDD from Tmax 26 C, Tmin 16 C."
     initial = preview(client, turn(question), sid)
@@ -161,7 +161,7 @@ def test_daily_gdd_clarification_accepts_only_the_requested_celsius_base(runtime
 ])
 def test_supplied_mass_preview_cannot_own_extra_units_quantities_or_tasks(runtime, monkeypatch, question):
     client, _ = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     assert preview(client, turn(question))['requires_model'] is not False
 
 
@@ -172,14 +172,14 @@ def test_supplied_mass_preview_cannot_own_extra_units_quantities_or_tasks(runtim
 ])
 def test_supplied_mass_invalid_ranges_preview_as_input_clarification(runtime, monkeypatch, question):
     client, _ = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     view = preview(client, turn(question))
     assert view['requires_model'] is False and view['status'] == 'clarification_required'
 
 
 def test_supplied_mass_preview_keeps_unqualified_decimal_magnitude_unknown(runtime, monkeypatch):
     client, _ = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     view = preview(client, turn('For 999999999999999999999999 ha at 75 kg/ha, what is the total mass?'))
     assert view['requires_model'] is None and view['status'] == 'unknown'
     assert view['calculator']['operation'] == 'field_product_total'
@@ -192,7 +192,7 @@ def test_mass_preview_does_not_execute_the_planners_imported_calculator(runtime,
     def forbidden(*args, **kwargs):
         raise AssertionError('planning must validate inputs without executing arithmetic')
     monkeypatch.setattr(planner, 'calculate_agronomic', forbidden)
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     view = preview(client, turn(question))
     assert view['requires_model'] is False and view['status'] == 'ready'
 
@@ -207,7 +207,7 @@ def test_mass_preview_does_not_execute_the_planners_imported_calculator(runtime,
 ])
 def test_seed_denominator_clarification_reply_previews_and_persists_without_model(runtime, monkeypatch, backend, question, reply, answer):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
     sid = session(client)
@@ -234,7 +234,7 @@ def test_seed_denominator_clarification_reply_previews_and_persists_without_mode
 
 def test_seed_basis_reply_cannot_use_another_session_or_stale_conversation_head(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     sid = session(client)
     first = client.post(f"/api/sessions/{sid}/turns", headers=OWNER, json=turn(SEED_AMBIGUOUS))
     assert first.status_code == 200, first.text
@@ -257,7 +257,7 @@ def test_seed_basis_reply_cannot_use_another_session_or_stale_conversation_head(
 @pytest.mark.parametrize("backend", ["mlx", "http"])
 def test_conditional_seed_basis_and_missing_lab_germination_complete_without_model(runtime, monkeypatch, backend):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
     sid = session(client)
@@ -299,7 +299,7 @@ def test_conditional_seed_basis_and_missing_lab_germination_complete_without_mod
 @pytest.mark.parametrize("backend", ["mlx", "http"])
 def test_actual_missing_model_calculation_and_clarification_persist_without_constructor(runtime, monkeypatch, question, path, backend):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     # An unconfigured generation backend cannot obstruct arithmetic either.
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
@@ -334,7 +334,7 @@ def test_actual_missing_model_calculation_and_clarification_persist_without_cons
 
 def test_preview_is_read_only_and_does_not_create_a_session(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     # Initialize the workspace principal through the same bootstrap as the UI.
     # /auth/me creates only the user; relying on an earlier test to create its
     # workspace makes this all-table assertion depend on xdist scheduling.
@@ -371,7 +371,7 @@ def test_qualified_calculation_preview_never_executes_an_adapter_or_creates_a_re
         raise AssertionError("preview cannot execute a calculator/adapter")
     monkeypatch.setattr(calculations, "calculate_agronomic", forbidden)
     monkeypatch.setattr(registry, "execute_registered_capability", forbidden)
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     tables = [row[0] for row in store._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
     counts = lambda: {name: store._conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0] for name in tables}
     before = counts()
@@ -394,7 +394,7 @@ def test_invalid_tank_coverage_cannot_receive_a_ready_preview(runtime, value):
                                       ("1000", "-100"), ("1000", "−100"), ("1000", "- 100")])
 def test_signed_tank_operands_reach_canonical_validation_and_never_qualify(runtime, monkeypatch, tank, rate):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     question = f"Calculate how much area will a {tank} L sprayer tank cover applying {rate} L/ha?"
     plan = plan_tools(question)
     assert plan.status == "ready"
@@ -431,7 +431,7 @@ def test_explicit_unusable_tank_volume_is_not_discarded_or_qualified(runtime, un
 def test_tank_numeric_literals_cannot_lose_precision_before_preview_or_submission(runtime, monkeypatch, key, literal):
     from agronomy_agent.agronomic_calculations import calculate_agronomic, validate_tank_coverage_inputs
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     inputs = {"tank_volume_l": "1000", "application_volume_l_per_ha": "100", "unusable_volume_l": "0", key: literal}
     question = (f"Calculate how much area will a {inputs['tank_volume_l']} L sprayer tank cover applying "
                 f"{inputs['application_volume_l_per_ha']} L/ha with {inputs['unusable_volume_l']} L unusable tank volume?")
@@ -458,7 +458,7 @@ def test_tank_numeric_literals_cannot_lose_precision_before_preview_or_submissio
 def test_valid_tank_decimal_literals_persist_the_exact_canonical_answer(runtime, monkeypatch):
     from agronomy_agent.agronomic_calculations import calculate_agronomic
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     supplied = {"tank_volume_l": "1000.00000000000001", "application_volume_l_per_ha": "100.00000000000001",
                 "unusable_volume_l": "0.00000000000001"}
     question = (f"Calculate how much area will a {supplied['tank_volume_l']} L sprayer tank cover applying "
@@ -489,7 +489,7 @@ def test_ordinary_tank_operands_retain_the_existing_numeric_contract():
                                        (" with 100 L unusable volume", 9)])
 def test_valid_signed_positive_and_unusable_operands_persist_the_same_planned_area(runtime, monkeypatch, suffix, area):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     question = f"Calculate how much area will a +1000 L sprayer tank cover applying +100 L/ha{suffix}?"
     payload = turn(question)
     sid = session(client)
@@ -507,7 +507,7 @@ def test_valid_signed_positive_and_unusable_operands_persist_the_same_planned_ar
 @pytest.mark.parametrize("application", ["", " applying 100 L/ha"])
 def test_ignoring_unusable_volume_keeps_only_required_missing_inputs(runtime, monkeypatch, tank_word, application):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     question = f"Ignoring unusable {tank_word}volume, how much area will a 1000 L sprayer tank cover{application}?"
     plan = plan_tools(question)
     missing = [] if application else ["application_volume_l_per_ha"]
@@ -531,7 +531,7 @@ def test_ignoring_unusable_volume_keeps_only_required_missing_inputs(runtime, mo
 @pytest.mark.parametrize("tank_word", ["", "tank "])
 def test_ignoring_unusable_volume_cannot_hide_a_conflicting_supplied_value(runtime, monkeypatch, tank_word):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     question = ("How much area will a 1000 L sprayer tank cover applying 100 L/ha "
                 f"with 100 L unusable volume, ignoring unusable {tank_word}volume?")
     sid = session(client)
@@ -578,7 +578,7 @@ def test_disabled_mock_mode_cannot_claim_real_calculator_availability(runtime):
 ])
 def test_a_complete_plan_without_separate_canonical_validation_stays_unknown(runtime, monkeypatch, question):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     plan = plan_tools(question)
     assert plan.status == "ready"
     sid = session(client)
@@ -604,7 +604,7 @@ def test_overlarge_or_nonfinite_conversion_cannot_be_declared_ready(runtime, val
 
 def test_unsupported_conversion_units_remain_a_canonical_input_clarification(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     payload = turn("Convert 100 unsupported_units to kg/ha")
     sid = session(client)
     view = preview(client, payload, sid)
@@ -618,7 +618,7 @@ def test_unsupported_conversion_units_remain_a_canonical_input_clarification(run
 
 def test_queue_wait_does_not_block_a_validated_conversion(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     monkeypatch.setattr(chat_service, "_model_queue_circuit_breaker", lambda *args, **kwargs: {
         "tripped": True, "reason": "model_queue_wait_exceeded"})
     sid = session(client)
@@ -644,7 +644,7 @@ def test_history_changed_after_http_precheck_is_rejected_under_worker_guard(runt
                               system_state={}, trace={}, objectives={}, event_stream=False)
         return original(**kwargs)
     monkeypatch.setattr(app_module, "preview_turn_readiness", change_before_worker)
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     result = client.post(f"/api/sessions/{sid}/turns", headers=OWNER,
                          json={**turn(), "readiness_binding": view["readiness_binding"]})
     assert result.status_code == 409, result.text
@@ -665,7 +665,7 @@ def test_wrong_session_cannot_read_private_history(runtime, monkeypatch):
 
 def test_stale_question_binding_is_rejected_before_persisting_and_exact_retry_replays(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     sid = session(client)
     payload = turn()
     view = preview(client, payload, sid)
@@ -685,7 +685,7 @@ def test_stale_question_binding_is_rejected_before_persisting_and_exact_retry_re
 
 def test_follow_up_preview_uses_shared_history_and_rejects_changed_head(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     sid = session(client)
     first = client.post(f"/api/sessions/{sid}/turns", headers=OWNER, json=turn())
     assert first.status_code == 200, first.text
@@ -704,7 +704,7 @@ def test_follow_up_preview_uses_shared_history_and_rejects_changed_head(runtime,
 
 def test_stored_field_authorization_and_changed_revision_invalidate_readiness(runtime, monkeypatch):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     created = client.post("/api/fields", headers=OWNER,
                           json={"name": "Synthetic readiness field", "field": {}, "geometry": {"kind": "none"}})
     assert created.status_code == 201, created.text
@@ -748,7 +748,7 @@ def test_preview_waiting_for_session_guard_keeps_other_api_requests_responsive(r
             yield
 
     monkeypatch.setattr(app_module, '_session_turn_guard', observed_guard)
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     thread = Thread(target=holder)
     thread.start()
     assert held.wait(1)
@@ -783,7 +783,7 @@ def test_preview_waiting_for_session_guard_keeps_other_api_requests_responsive(r
 def test_partial_gdd_arithmetic_does_not_mark_the_whole_request_model_free(runtime, monkeypatch, prefix):
     import agronomy_agent.agronomic_calculations as calculations
     client, store = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     def forbidden(*args, **kwargs):
         raise AssertionError('preview must not execute arithmetic')
     monkeypatch.setattr(calculations, 'calculate_agronomic', forbidden)
@@ -808,7 +808,7 @@ def test_prepositional_followup_stays_in_model_readiness_and_persisted_request(r
             return self.draft
         def close(self):
             pass
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *args, **kwargs: Backend())
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *args, **kwargs: Backend())
     sid = session(client)
     question = base + ', with instructions to transplant seedlings.'
     view = preview(client, turn(question), sid)
@@ -829,7 +829,7 @@ def test_prepositional_followup_stays_in_model_readiness_and_persisted_request(r
 @pytest.mark.parametrize('water_phrase', ['carrier-water volume', 'carrier water volume'])
 def test_product_total_negative_output_boundary_remains_model_free(runtime, monkeypatch, water_phrase):
     client, store = runtime
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', no_generator)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', no_generator)
     question = ('A hypothetical field is 16 ha and a teaching example uses 3 L product/ha. '
                 'Calculate the total product volume, not a recommended rate or ' + water_phrase + '.')
     sid = session(client)
@@ -851,7 +851,7 @@ def test_product_total_negative_output_boundary_remains_model_free(runtime, monk
 ])
 def test_ambiguous_seed_scenarios_persist_partial_evidence_without_model_or_provincial_tail(runtime, monkeypatch, backend, weight_clause):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
     sid = session(client)
@@ -912,7 +912,7 @@ def test_ambiguous_seed_scenarios_persist_partial_evidence_without_model_or_prov
 @pytest.mark.parametrize("backend", ["mlx", "http"])
 def test_seedling_loss_stage_cannot_become_a_supplied_overall_survival_fact(runtime, monkeypatch, backend):
     client, store = runtime
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", no_generator)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", no_generator)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
     sid = session(client)

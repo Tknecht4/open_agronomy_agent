@@ -370,10 +370,10 @@ def test_core_608_registry_dry_run_for_e2b_and_e4b():
     assert registry["profiles"]["release"]["trials"] == 2
 
     for model_cfg_arg, expected_model_id in (
-        ([], "mlx-community/gemma-4-e2b-it-4bit"),
+        ([], "gemma-4-e2b-it"),
         (
             ["--model-config", "configs/model_gemma4_e4b.yaml"],
-            "mlx-community/gemma-4-e4b-it-4bit",
+            "gemma-4-e4b-it",
         ),
     ):
         proc = subprocess.run(

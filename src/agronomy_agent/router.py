@@ -173,8 +173,16 @@ class QueryRoute:
     knowledge_domains: tuple[str, ...]
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=4096)
+def _compile_router_pattern(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.I)
+
+
 def has(pattern: str, text: str) -> bool:
-    return re.search(pattern, text, re.I) is not None
+    return _compile_router_pattern(pattern).search(text) is not None
 
 
 def _is_named_product_permission_request(question: str) -> bool:

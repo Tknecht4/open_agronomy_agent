@@ -416,7 +416,7 @@ def test_production_persistence_keeps_observation_roles_and_both_requested_workf
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *args, **kwargs: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *args, **kwargs: backend)
     database = tmp_path/'integrity.sqlite3'
     store = TraceStore(database)
     try:

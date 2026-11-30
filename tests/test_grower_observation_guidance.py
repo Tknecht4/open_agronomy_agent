@@ -303,7 +303,7 @@ def _assert_persisted_product_answer(tmp_path, monkeypatch, question, terms, *, 
 
     db = tmp_path / "synthetic.sqlite3"
     from agronomy_agent.server.services import chat_service
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args, **kwargs: IncompleteBackend())
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: IncompleteBackend())
     store = TraceStore(db)
     try:
         session = store.create_session("Synthetic observation review", {}, {})

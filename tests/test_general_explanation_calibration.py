@@ -34,7 +34,7 @@ def test_mechanism_request_keeps_supported_model_explanation_in_saved_answer(tmp
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "mechanism.sqlite3"
     store = TraceStore(database)
     try:
@@ -97,7 +97,7 @@ def test_product_rate_definition_does_not_persist_an_unrequested_pronominal_appl
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'product-rate.sqlite3'
     store = TraceStore(database)
     try:
@@ -283,7 +283,7 @@ def test_correct_definition_survives_the_persisted_product_path(tmp_path, monkey
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "synthetic.sqlite3"
     store = TraceStore(database)
     try:
@@ -425,7 +425,7 @@ def test_fictional_example_is_checked_through_persisted_product_path(tmp_path, m
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "synthetic.sqlite3"
     store = TraceStore(database)
     try:
@@ -460,7 +460,7 @@ def test_persisted_terminology_answer_cannot_authorize_a_historical_rate(tmp_pat
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "history.sqlite3"
     store = TraceStore(database)
     try:
@@ -844,7 +844,7 @@ def test_bounded_help_never_persists_an_injected_application_instruction(tmp_pat
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "bad-application.sqlite3"
     store = TraceStore(database)
     try:
@@ -972,7 +972,7 @@ def test_soybean_swelling_does_not_inject_clubroot_into_the_persisted_product_pr
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "soybean.sqlite3"
     store = TraceStore(database)
     try:
@@ -1253,7 +1253,7 @@ def test_persisted_observation_method_completes_failed_draft(tmp_path, monkeypat
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "alert.sqlite3"
     store = TraceStore(database)
     try:
@@ -1335,7 +1335,7 @@ def test_reported_clubroot_history_remains_soil_hygiene_through_saved_product_an
             return answer
         def close(self):
             pass
-    backend = Backend();monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    backend = Backend();monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path/'history.sqlite3';store = TraceStore(database)
     try:
         session = store.create_session('Synthetic soil history', {}, {})
@@ -1899,7 +1899,7 @@ def test_authority_holds_keep_reviewed_requested_scouting_or_integrated_methods(
     backend = Backend()
     route = refine_query_route(question, classify_query(question))
     assert assess_answerability(question, route=route).state.value == 'require_authority'
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'held-method.sqlite3'
     store = TraceStore(database)
     try:
@@ -1982,7 +1982,7 @@ def test_persisted_spill_reply_uses_reviewed_incident_guidance(tmp_path, monkeyp
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: backend)
     db = tmp_path / "incident.sqlite3"
     store = TraceStore(db)
     try:

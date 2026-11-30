@@ -327,7 +327,8 @@ def main() -> int:
         return 0
     finally:
         _stop_frontend_process(frontend_proc)
-        manager = getattr(app.state, "llama_server_manager", None)
+        state = getattr(app, "state", None)
+        manager = getattr(state, "llama_server_manager", None) if state is not None else None
         if manager is not None:
             manager.stop()
 

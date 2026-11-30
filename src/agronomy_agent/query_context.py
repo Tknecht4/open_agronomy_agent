@@ -1154,21 +1154,30 @@ def _cross_border_analogue_allowed(doc: Any, signals: QueryContextSignals) -> bo
     )
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2048)
+def _compiled_word_regex(term: str, ignorecase: bool = False) -> re.Pattern[str]:
+    return re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE if ignorecase else 0)
+
+
 def _extract_crops(text: str) -> tuple[str, ...]:
     found: list[tuple[int, int, str]] = []
     for alias_order, (canonical, aliases) in enumerate(_CROP_ALIASES):
         positions = [
             match.start()
             for alias in aliases
-            if (match := re.search(rf"\b{re.escape(alias)}\b", text, re.IGNORECASE)) is not None
+            if (match := _compiled_word_regex(alias, True).search(text)) is not None
         ]
         if positions:
             found.append((min(positions), alias_order, canonical))
     return tuple(canonical for _, _, canonical in sorted(found))
 
 
-def _topic_families(text: str) -> tuple[str, ...]:
-    patterns: tuple[tuple[str, str], ...] = (
+_TOPIC_FAMILY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
         ("seed_treatment", r"\b(seed[- ]treatment|treated[- ]seed|seed-applied)\b|\b(?:insecticide|fungicide)[- ]treated\s+seed\b"),
         ("cover_crop", r"\bcover[- ]crops?\b"),
         ("fertility", r"\b(nitrogen|nitrate|phosphorus|potassium|sul(?:f|ph)ur|boron|zinc|lime|aglime|calcium|urea|nodulat\w*|inocul\w*|top[- ]?dress\w*|side[- ]?dress\w*|ppm|bitter pit|blossom[- ]end rot|tipburn|fertility|fertilizer|fertiliser|manure|nutrient|soil tests?)\b|\bP\s*(?:and|&)\s*K\b"),
@@ -1186,7 +1195,11 @@ def _topic_families(text: str) -> tuple[str, ...]:
         ("planting_establishment", r"\b(seed[- ]zone|seedbed|planting depth|trafficability|sidewall smearing|stand establishment)\b"),
         ("crop_management", r"\b(variety|hybrid|cultivar|planting|replant|harvest|postharvest|field heat|cold chain|cooling|storage|forage|fourrages?|pâturages?|grazing|livestock|stand establishment|seed quality|germination|vigor|standability|crop stage|specialty[- ]crop|vegetable|leafy greens?|market quality|transplants?|root[- ]bound|root ball|hardening)\b"),
     )
-    return tuple(name for name, pattern in patterns if re.search(pattern, text, re.IGNORECASE))
+)
+
+
+def _topic_families(text: str) -> tuple[str, ...]:
+    return tuple(name for name, pattern in _TOPIC_FAMILY_PATTERNS if pattern.search(text))
 
 
 _SALINITY_SODICITY_QUERY_PATTERN = re.compile(
@@ -1255,26 +1268,31 @@ def _has_irrigation_context(signals: QueryContextSignals) -> bool:
     return any(term.startswith("irrigat") for term in signals.query_terms)
 
 
+_PEST_ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
+        ("aphid", r"\baphids?\b"),
+        ("nematode", r"\b(?:nematodes?|nematicide)\b"),
+        ("wireworm", r"\bwireworms?\b"),
+        ("cutworm", r"\bcutworms?\b"),
+        ("armyworm", r"\barmyworms?\b"),
+        ("maggot", r"\bmaggots?\b"),
+        ("beetle", r"\bbeetles?\b"),
+        ("mite", r"\bmites?\b"),
+        ("thrips", r"\bthrips\b"),
+        ("moth", r"\bmoths?\b"),
+        ("waterhemp", r"\bwaterhemp\b"),
+        ("palmer amaranth", r"\bpalmer amaranth\b"),
+        ("pigweed", r"\bpigweeds?\b"),
+        ("kochia", r"\bkochia\b"),
+        ("ryegrass", r"\bryegrass\b"),
+        ("grassy weed", r"\bgrassy weeds?\b"),
+    )
+)
+
+
 def _pest_entities(text: str) -> tuple[str, ...]:
-    aliases = {
-        "aphid": r"\baphids?\b",
-        "nematode": r"\b(?:nematodes?|nematicide)\b",
-        "wireworm": r"\bwireworms?\b",
-        "cutworm": r"\bcutworms?\b",
-        "armyworm": r"\barmyworms?\b",
-        "maggot": r"\bmaggots?\b",
-        "beetle": r"\bbeetles?\b",
-        "mite": r"\bmites?\b",
-        "thrips": r"\bthrips\b",
-        "moth": r"\bmoths?\b",
-        "waterhemp": r"\bwaterhemp\b",
-        "palmer amaranth": r"\bpalmer amaranth\b",
-        "pigweed": r"\bpigweeds?\b",
-        "kochia": r"\bkochia\b",
-        "ryegrass": r"\bryegrass\b",
-        "grassy weed": r"\bgrassy weeds?\b",
-    }
-    return tuple(name for name, pattern in aliases.items() if re.search(pattern, text, re.IGNORECASE))
+    return tuple(name for name, pattern in _PEST_ENTITY_PATTERNS if pattern.search(text))
 
 
 def _extract_jurisdictions(text: str) -> tuple[tuple[str, ...], str | None]:
@@ -1298,7 +1316,7 @@ def _named_jurisdiction_spans(text: str) -> tuple[tuple[int, str, str, int], ...
     spans: list[tuple[int, str, str, int]] = []
     for country, names in (("canada", CANADIAN_PROVINCE_NAMES_TO_CODE), ("united states", US_STATE_NAME_TO_ALPHA)):
         for name in names:
-            for match in re.finditer(rf"\b{re.escape(name)}\b", text, re.IGNORECASE):
+            for match in _compiled_word_regex(name, True).finditer(text):
                 spans.append((match.start(), name.lower(), country, match.end()))
     return tuple(sorted(spans))
 
@@ -1427,15 +1445,15 @@ def _canadian_jurisdictions_in_text(text: str) -> tuple[str, ...]:
     upper = text.upper()
     found: list[tuple[int, str]] = []
     for name in CANADIAN_PROVINCE_NAMES_TO_CODE:
-        match = re.search(rf"\b{re.escape(name)}\b", upper)
+        match = _compiled_word_regex(name, False).search(upper)
         if match is not None:
             found.append((match.start(), name.lower()))
     for alias, canonical_name in CANADIAN_PROVINCE_NAME_ALIASES.items():
-        match = re.search(rf"\b{re.escape(alias)}\b", upper)
+        match = _compiled_word_regex(alias, False).search(upper)
         if match is not None:
             found.append((match.start(), canonical_name.lower()))
     for alias, name in CANADIAN_PROVINCE_TEXT_ALIASES.items():
-        match = re.search(rf"\b{re.escape(alias)}\b", text)
+        match = _compiled_word_regex(alias, False).search(text)
         if match is not None:
             found.append((match.start(), name))
     return _ordered_unique(name for _, name in sorted(found))
@@ -1444,7 +1462,7 @@ def _canadian_jurisdictions_in_text(text: str) -> tuple[str, ...]:
 def _jurisdictions_in_text(text: str, names_to_code: dict[str, str]) -> tuple[str, ...]:
     found: list[tuple[int, str]] = []
     for name in names_to_code:
-        match = re.search(rf"\b{re.escape(name)}\b", text)
+        match = _compiled_word_regex(name, False).search(text)
         if match is not None:
             found.append((match.start(), name.lower()))
     return tuple(name for _, name in sorted(found))

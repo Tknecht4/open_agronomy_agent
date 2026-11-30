@@ -116,7 +116,7 @@ def test_production_request_persists_calculation_with_one_result_identity(tmp_pa
             pass
 
     backend = NeverGenerate()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "arithmetic.sqlite3"
     store = TraceStore(database)
     try:

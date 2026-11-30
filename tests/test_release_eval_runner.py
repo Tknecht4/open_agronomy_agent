@@ -472,7 +472,7 @@ def test_command_excludes_inherited_private_overlay(tmp_path, monkeypatch):
         output=tmp_path / "runtime-log",
         timeout=3,
     ) == (0, "completed")
-    assert (tmp_path / "runtime-log").read_text() == "None\nmlx\n1\n"
+    assert (tmp_path / "runtime-log").read_text() == "None\nllama_server\n1\n"
 
 
 def _tiny_runner(monkeypatch):
@@ -1296,7 +1296,7 @@ def test_group_probe_permission_race_retries_but_persistent_denial_fails(
 # These receipts are project-authored instrument QA, not observed model evidence.
 def _editor_identity_fixture(*, state="returned"):
     from copy import deepcopy
-    from agronomy_agent.agent import MLXGenerator
+    from agronomy_agent.inference import OpenAICompatibleGenerator
     from agronomy_agent.answer_verifier import _EditorObservation, editor_observation_record
     row, plan = _strict_identity_fixture(bypass=False)
     model = plan["model"]
@@ -1307,10 +1307,29 @@ def _editor_identity_fixture(*, state="returned"):
     plan["editor_runtime_contracts"] = {row["trial_id"]: {
         "model_config_sha256": effective, "model_id": model["id"], "model_revision": model["revision"],
         "max_tokens": 220, "context_limit_tokens": 8192}}
-    editor = MLXGenerator.__new__(MLXGenerator)  # No constructor, SDK, loader or native call.
+    base_identity = {
+        "schema_version": "open_agronomy_agent.model_identity_contract.v1",
+        "status": "verified_managed_sidecar",
+        "backend": "llama_server_local",
+        "configured_model_id": model["id"],
+        "configured_model_revision": model["revision"],
+        "model_config_sha256": effective,
+        "runtime": {
+            "status": "ready",
+            "model_id": model["id"],
+            "model_revision": model["revision"],
+            "gguf_path": f"/synthetic/models/{model['id']}.gguf",
+            "gguf_sha256": "1" * 64,
+            "binary_sha256": "2" * 64,
+        },
+    }
+    row["turns"][0]["model_identity"] = deepcopy(base_identity)
+    row["turns"][0]["model_execution"]["identity"] = deepcopy(base_identity)
+    editor = OpenAICompatibleGenerator.__new__(OpenAICompatibleGenerator)  # No constructor, subprocess, or load.
+    editor.model_id = model["id"]
     editor.max_tokens, editor._context_window_tokens = 220, 32768
-    editor._resolved_model_snapshot = Path("/synthetic/snapshots") / model["revision"]
-    editor.model_identity = deepcopy(row["turns"][0]["model_identity"])
+    editor.generation_stats_call_id = 0
+    editor.model_identity = deepcopy(base_identity)
     editor.last_generation_stats = {"finish_reason": "length", "generation_tokens": 220}
     events = []
     observer = _EditorObservation(editor, events.append)
@@ -1321,11 +1340,20 @@ def _editor_identity_fixture(*, state="returned"):
             "status": "within_budget", "token_count_basis": "tokenizer",
             "context_limit_tokens": 8192, "reserved_output_tokens": 220})
         if state == "returned":
-            # Synthetic stub of the native method's post-call stats contract.
+            # Synthetic stub of the backend method's post-call stats contract.
             assert editor.last_generation_stats is None
-            editor.last_generation_stats = {"finish_reason": "stop", "generation_tokens": 7,
-                "generation_lock_model_id": model["id"], "generation_lock_model_revision": model["revision"],
-                "prompt_cache_enabled": False}
+            editor.generation_stats_call_id += 1
+            editor.model_identity = {**editor.model_identity, "generation_stats_call_id": editor.generation_stats_call_id}
+            editor.last_generation_stats = {
+                "generation_stats_call_id": editor.generation_stats_call_id,
+                "finish_reason": "stop",
+                "generation_tokens": 7,
+                "generation_lock_model_id": model["id"],
+                "generation_lock_model_revision": model["revision"],
+                "prompt_cache_enabled": False,
+                "cached_prompt_tokens": 0,
+                "prompt_cache_hit": False,
+            }
             observer.returned("  Synthetic editor output. ")
         elif state == "failed_unknown":
             observer.failed(RuntimeError("Synthetic failure"))
@@ -1401,7 +1429,7 @@ def test_editor_observation_strict_runner_rejects_drift_unknown_and_conflicts(ch
     elif change == "cache": observed["generation_stats"]["prompt_cache_enabled"] = True
     elif change == "target": observed["native_observation"]["model_id"] = "other"
     elif change == "revision": observed["generation_stats"]["generation_lock_model_revision"] = "f" * 40
-    elif change == "snapshot": observed["native_observation"]["snapshot_revision"] = "f" * 40
+    elif change == "snapshot": observed["model_identity"]["runtime"]["gguf_sha256"] = "not-a-sha"
     elif change == "config": observed["model_identity"]["model_config_sha256"] = plan["model"]["config_sha256"]
     elif change == "stats_unknown": observed["generation_stats"] = None
     elif change == "stats_stale": observed["stats_freshness"] = "unknown"
@@ -1433,7 +1461,7 @@ def test_editor_observation_frozen_contract_matches_current_producer_config():
         "model_id": config["answer_verification"]["model_id"],
         "model_revision": config["answer_verification"]["model_revision"],
         "max_tokens": 512, "context_limit_tokens": 8192}
-    assert config["max_tokens"] == 640 and config["prompt_cache_enabled"] is False
+    assert config["max_tokens"] == 640 and config["prompt_cache_enabled"] is True
 
 
 def test_canonical_provider_editor_never_qualifies_as_native():

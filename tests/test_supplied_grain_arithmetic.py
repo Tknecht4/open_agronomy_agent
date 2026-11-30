@@ -65,7 +65,7 @@ def test_production_save_keeps_both_derived_results(tmp_path, monkeypatch):
             raise AssertionError('supplied grain accounting must not need a model')
         def close(self):
             pass
-    backend = Backend();monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    backend = Backend();monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'grain.sqlite3';store = TraceStore(database)
     try:
         session = store.create_session('Synthetic grain accounting', {}, {})

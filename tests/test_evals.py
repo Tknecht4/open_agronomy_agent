@@ -653,31 +653,44 @@ def test_eval_rejects_two_remote_model_backends() -> None:
         raise AssertionError("expected conflicting backends to fail closed")
 
 
-def test_eval_can_pin_a_different_local_verifier_revision() -> None:
+def test_eval_can_pin_a_different_local_verifier_revision(monkeypatch, tmp_path) -> None:
+    from agronomy_agent.inference import LlamaServerModelSpec
+
+    def fake_resolve(model_id: str, **_kwargs: object) -> LlamaServerModelSpec:
+        return LlamaServerModelSpec(
+            model_id=model_id,
+            gguf_path=tmp_path / f"{model_id}.gguf",
+            expected_sha256="a" * 64,
+            expected_bytes=1024,
+            model_revision="gemma-revision" if model_id == "gemma-4-e2b-it" else "e4b-revision",
+            family="gemma4",
+        )
+
+    monkeypatch.setattr("agronomy_agent.evals.resolve_local_gguf", fake_resolve)
     args = build_parser().parse_args(
         [
             "--mode",
             "agronomic_rag",
             "--model",
-            "mlx-community/gemma-3-270m-it-4bit",
+            "gemma-4-e2b-it",
         ]
     )
     model_cfg = {
         "model_revision": "gemma-revision",
         "answer_verification": {
             "enabled": True,
-            "model_id": "mlx-community/Qwen3.5-2B-OptiQ-4bit",
-            "model_revision": "qwen-revision",
+            "model_id": "gemma-4-e4b-it",
+            "model_revision": "e4b-revision",
             "max_tokens": 240,
         },
     }
 
     generator, verifier, _, backend, _ = build_eval_generators(args, model_cfg)
 
-    assert backend == "mlx_local"
+    assert backend == "llama_server_local"
     assert generator.model_revision == "gemma-revision"
-    assert verifier.model_id == "mlx-community/Qwen3.5-2B-OptiQ-4bit"
-    assert verifier.model_revision == "qwen-revision"
+    assert verifier.model_id == "gemma-4-e4b-it"
+    assert verifier.model_revision == "e4b-revision"
     assert verifier.max_tokens == 240
 
 

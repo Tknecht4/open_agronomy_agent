@@ -270,9 +270,17 @@ def bounded_concept_prefix(question: str) -> str | None:
     return None
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2048)
+def _compile_obs_re(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern)
+
+
 def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance]:
     q = question.lower()
-    has = lambda p: bool(re.search(p, q))
+    has = lambda p: _compile_obs_re(p).search(q) is not None
     # English method text must never replace a French answer.
     if preferred_response_language(question) == "fr" or has(r"\b(?:en fran[cç]ais|in french)\b"):
         return None

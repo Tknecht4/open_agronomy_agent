@@ -1108,13 +1108,17 @@ class _PersistentWorkerHandle:
                     self.process.wait(timeout=2.0)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
+            # Terminate owned process group BEFORE closing stdout so the reader
+            # thread blocked in stdout.readline() receives EOF instead of
+            # deadlocking on the TextIOWrapper lock while the child sleeps.
+            _stop_owned_processes(self.process, new_session=True)
+            self._reader.join(timeout=1.0)
             for stream in (self.process.stdin, self.process.stdout):
                 if stream is not None:
                     try:
                         stream.close()
                     except OSError:
                         pass
-            _stop_owned_processes(self.process, new_session=True)
             try:
                 self.log_handle.flush()
             except OSError:

@@ -61,7 +61,7 @@ def test_selected_job_reaches_actual_turn_prompt_verifier_and_source_card_offlin
         return verify(*args, **kwargs)
 
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx")
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args: CapturingBackend())
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: CapturingBackend())
     monkeypatch.setattr(chat_service, "verify_answer", observe_verifier)
     request = {"message": QUESTION, "mode": "agronomic_rag", "imagery_job_id": job["id"],
                "trace_options": {"store_prompt_messages": True}, "client_operation_id": str(uuid4())}

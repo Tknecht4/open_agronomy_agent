@@ -161,7 +161,7 @@ def test_draft_snapshot_survives_editor_and_triggered_preflight_does_not_reuse_e
 ) -> None:
     store, settings = _runtime(tmp_path)
     backend = ReusedBackend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: backend)
     editor_calls = 0
 
     def verify(draft, *, editor, **kwargs):  # noqa: ANN001, ANN202
@@ -222,7 +222,7 @@ def test_editor_word_config_forwarded_without_changing_draft_or_token_caps(tmp_p
         return _VerificationOutcome(answer, None)
 
     monkeypatch.setattr(chat_service, 'load_model_config', load)
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **kw: editor)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **kw: editor)
     monkeypatch.setattr(chat_service, 'verify_answer', verify)
     controls = dict(mode='agronomic_rag', typed_tools_enabled=False,
                     document_retrieval_enabled=False, graph_retrieval_enabled=False,
@@ -240,7 +240,7 @@ def test_invalid_editor_word_config_refused_before_any_generator(value, monkeypa
     monkeypatch.setattr(chat_service, 'prepare_turn_question', lambda **kw: {
         'model_config': {'answer_verification': {'max_words': value}},
     })
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **kw: pytest.fail('editor constructed'))
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **kw: pytest.fail('editor constructed'))
     with pytest.raises(ValueError, match='max_words'):
         chat_service._run_turn_impl(
             store=SimpleNamespace(session_exists=lambda sid: True),
@@ -283,7 +283,7 @@ def test_all_editor_attempts_remain_observed_when_rejected_unchanged_or_accepted
         return result
 
     monkeypatch.setattr(chat_service, 'load_model_config', load)
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **kw: editor)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **kw: editor)
     monkeypatch.setattr(chat_service, 'verify_answer', verify)
     attempts = []
     for index in range(3):
@@ -303,12 +303,12 @@ def test_all_editor_attempts_remain_observed_when_rejected_unchanged_or_accepted
 
 
 def test_editor_observation_actual_service_captures_own_native_shaped_call_before_persistence(tmp_path, monkeypatch):
-    """Native-shaped synthetic method stub; no MLX constructor/SDK/load occurs."""
+    """Managed llama-server synthetic method stub; no subprocess or model load occurs."""
     from dataclasses import replace
     from pathlib import Path
     import hashlib
     import yaml
-    from agronomy_agent.agent import MLXGenerator
+    from agronomy_agent.inference import OpenAICompatibleGenerator
     from agronomy_agent.execution_core import stable_sha256, validate_execution_stage_receipts
     from agronomy_agent.release_eval_executor import _EditorCheckpoint
     root = Path(__file__).resolve().parents[1]
@@ -333,25 +333,46 @@ def test_editor_observation_actual_service_captures_own_native_shaped_call_befor
             super().generate(messages)
             return unsafe
     draft = Draft()
-    editor = MLXGenerator.__new__(MLXGenerator)
+    editor = OpenAICompatibleGenerator.__new__(OpenAICompatibleGenerator)
+    editor.model_id = "synthetic-editor-model"
     editor.max_tokens = 640
     editor._context_window_tokens = 32768
-    editor._resolved_model_snapshot = tmp_path / "synthetic-snapshot" / ("b" * 40)
-    editor.model_identity = {"schema_version": "open_agronomy_agent.model_identity_contract.v1",
-        "status": "verified_direct_loader", "backend": "mlx_local", "configured_model_id": "synthetic-editor-model",
-        "configured_model_revision": "b" * 40, "model_config_sha256": hashlib.sha256(model.read_bytes()).hexdigest()}
+    editor.generation_stats_call_id = 0
+    editor.model_identity = {
+        "schema_version": "open_agronomy_agent.model_identity_contract.v1",
+        "status": "verified_managed_sidecar",
+        "backend": "llama_server_local",
+        "configured_model_id": "synthetic-editor-model",
+        "configured_model_revision": "b" * 40,
+        "model_config_sha256": hashlib.sha256(model.read_bytes()).hexdigest(),
+        "runtime": {
+            "status": "ready",
+            "model_id": "synthetic-editor-model",
+            "model_revision": "b" * 40,
+            "gguf_path": str(tmp_path / "synthetic-editor.gguf"),
+            "gguf_sha256": "1" * 64,
+            "binary_sha256": "2" * 64,
+        },
+    }
     editor.last_generation_stats = {"finish_reason": "length", "generation_tokens": 220}
     calls = []
     def generate(messages):
         assert editor.last_generation_stats is None
         calls.append(deepcopy(messages))
-        editor.last_generation_stats = {"finish_reason": "stop", "generation_tokens": 7,
-            "generation_lock_model_id": "synthetic-editor-model", "generation_lock_model_revision": "b" * 40,
-            "prompt_cache_enabled": False}
+        editor.generation_stats_call_id += 1
+        editor.model_identity = {**editor.model_identity, "generation_stats_call_id": editor.generation_stats_call_id}
+        editor.last_generation_stats = {
+            "generation_stats_call_id": editor.generation_stats_call_id,
+            "finish_reason": "stop",
+            "generation_tokens": 7,
+            "generation_lock_model_id": "synthetic-editor-model",
+            "generation_lock_model_revision": "b" * 40,
+            "prompt_cache_enabled": False,
+        }
         return " \n" + safe + "\n "
     editor.generate = generate
     editor.count_prompt_tokens = lambda messages: sum(len(item["content"].split()) + 4 for item in messages)
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args, **kwargs: editor)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: editor)
     question = ("Read only Field Alpha soil nitrate record and preserve its value, unit and basis. Do not recommend a rate. " + safe)
     session = store.create_session("Synthetic editor lifecycle", {}, {})["session_id"]
     request = AgentExecutionRequest(store=store, settings=settings, session_id=session, message=question,
@@ -430,7 +451,7 @@ def test_canonical_actual_service_owns_lazy_editor_and_retains_provider_return(t
                 "finish_reason":None,"hard_output_cap_supported":False,"effective_turn_reasoning_effort_observed":False})
         def close(self):closed.append(self.role);return {"status":"synthetic_closed","remote_cancellation_confirmed":None}
     monkeypatch.setattr(transport,"CodexAppServerClient",Client)
-    monkeypatch.setattr(chat_service,"_build_mlx_generator",lambda *a,**k:pytest.fail("no native construction"))
+    monkeypatch.setattr(chat_service,"_build_llm_generator",lambda *a,**k:pytest.fail("no native construction"))
     # Freeze actual compiled messages before granting fake transport access.
     # The borrowed capture backend stops before producing a draft/editor call.
     class Captured(BaseException):pass

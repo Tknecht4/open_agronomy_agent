@@ -324,7 +324,7 @@ def test_complete_method_survives_the_persisted_production_path(tmp_path, monkey
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: backend)
     db = tmp_path / "synthetic.sqlite3"
     store = TraceStore(db)
     try:
@@ -610,7 +610,7 @@ def test_persisted_non_prescriptive_help_rejects_an_imposed_nonnumeric_spray_ins
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     db = tmp_path / "synthetic.sqlite3"
     store = TraceStore(db)
     try:
@@ -662,7 +662,7 @@ def test_persisted_analytical_measurements_survive_application_guard(tmp_path, m
             pass
 
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     db = tmp_path / "synthetic.sqlite3"
     store = TraceStore(db)
     try:

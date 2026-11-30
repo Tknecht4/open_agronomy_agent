@@ -11,9 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from agronomy_agent.agent import MLXGenerator
+from agronomy_agent.inference import OpenAICompatibleGenerator
 from agronomy_agent.codex_app_server import (
     BENCHMARK_EGRESS_AUTHORIZED_PAYLOAD_CLASSES,
     BENCHMARK_EGRESS_AUTHORIZATION_SCHEMA,
@@ -44,68 +45,43 @@ _EGRESS_ARTIFACT_CONTRACT_SHA256 = "d" * 64
 _STATIC_PROMPT_CONTRACT_SHA256 = "e" * 64
 
 
-class _Tokenizer:
-    def apply_chat_template(
-        self,
-        messages: list[dict[str, str]],
-        *,
-        tokenize: bool,
-        add_generation_prompt: bool,
-        enable_thinking: bool,
-    ) -> str:
-        del add_generation_prompt, enable_thinking
-        assert tokenize is False
-        return messages[-1]["content"]
-
-
-def _install_fake_mlx(monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[tuple[int | None, int | None]]]:
+def _install_fake_http_backend() -> tuple[list[int], list[tuple[int | None, int | None]], httpx.MockTransport]:
     seed_calls: list[int] = []
     generation_windows: list[tuple[int | None, int | None]] = []
-    state: dict[str, int | None] = {"seed": None}
 
-    class FakeRandom:
-        @staticmethod
-        def seed(value: int) -> None:
-            state["seed"] = value
-            seed_calls.append(value)
-
-    core = types.ModuleType("mlx.core")
-    core.random = FakeRandom()  # type: ignore[attr-defined]
-    mlx = types.ModuleType("mlx")
-    mlx.core = core  # type: ignore[attr-defined]
-    sample_utils = types.ModuleType("mlx_lm.sample_utils")
-    sample_utils.make_sampler = lambda **kwargs: (lambda logits: logits)  # type: ignore[attr-defined]
-    mlx_lm = types.ModuleType("mlx_lm")
-
-    def generate(*args: Any, **kwargs: Any) -> str:
-        del args, kwargs
-        started_seed = state["seed"]
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/props"):
+            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
+        body = json.loads(request.content.decode("utf-8"))
+        seed = body.get("seed")
+        seed_calls.append(seed)
         time.sleep(0.01)
-        finished_seed = state["seed"]
-        generation_windows.append((started_seed, finished_seed))
-        return f"sample-from-{started_seed}"
+        generation_windows.append((seed, seed))
+        return httpx.Response(
+            200,
+            json={
+                "model": "fixture/model",
+                "choices": [{"message": {"content": f"sample-from-{seed}"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "timings": {"prompt_n": 5, "predicted_n": 3, "cache_n": 0},
+            },
+        )
 
-    mlx_lm.generate = generate  # type: ignore[attr-defined]
-    mlx_lm.stream_generate = lambda *args, **kwargs: iter(())  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "mlx", mlx)
-    monkeypatch.setitem(sys.modules, "mlx.core", core)
-    monkeypatch.setitem(sys.modules, "mlx_lm", mlx_lm)
-    monkeypatch.setitem(sys.modules, "mlx_lm.sample_utils", sample_utils)
-    return seed_calls, generation_windows
+    return seed_calls, generation_windows, httpx.MockTransport(handler)
 
 
-def _fake_generator(seed: int) -> MLXGenerator:
-    generator = MLXGenerator(
+def _fake_generator(seed: int, transport: httpx.MockTransport) -> OpenAICompatibleGenerator:
+    return OpenAICompatibleGenerator(
         "fixture/model",
+        base_url="http://127.0.0.1:18080/v1",
         seed=seed,
         temperature=0.8,
         top_p=0.85,
         top_k=20,
         use_stream_generate=False,
+        prompt_cache_enabled=False,
+        http_client=httpx.Client(transport=transport),
     )
-    generator._model = object()
-    generator._tokenizer = _Tokenizer()
-    return generator
 
 
 def _write_eval_inputs(tmp_path: Path, *, rows: int = 2) -> tuple[Path, Path]:
@@ -206,54 +182,45 @@ def _mock_args(
     return build_parser().parse_args(values)
 
 
-def test_mlx_same_seed_replays_and_different_seed_is_applied_inside_lock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seed_calls, windows = _install_fake_mlx(monkeypatch)
+def test_llama_server_same_seed_replays_and_different_seed_is_sent_per_request() -> None:
+    seed_calls, windows, transport = _install_fake_http_backend()
     messages = [{"role": "user", "content": "Question"}]
-    first = _fake_generator(17)
-    second = _fake_generator(29)
+    first = _fake_generator(17, transport)
+    second = _fake_generator(29, transport)
 
-    assert first._generate_on_mlx_thread(messages) == "sample-from-17"
-    assert first._generate_on_mlx_thread(messages) == "sample-from-17"
-    assert second._generate_on_mlx_thread(messages) == "sample-from-29"
+    assert first.generate(messages) == "sample-from-17"
+    assert first.generate(messages) == "sample-from-17"
+    assert second.generate(messages) == "sample-from-29"
 
     assert seed_calls == [17, 17, 29]
     assert windows == [(17, 17), (17, 17), (29, 29)]
     receipt = second.last_generation_stats["seed_application"]
     assert receipt["status"] == "applied"
     assert receipt["applied_seed"] == 29
-    assert receipt["application_point"] == "serialized_generation_lock_before_sampler"
-    assert receipt["sampler"] == {
-        "factory": "mlx_lm.sample_utils.make_sampler",
-        "temperature": 0.8,
-        "top_p": 0.85,
-        "top_k": 20,
-        "sampling_mode": "stochastic",
-    }
 
 
-def test_mlx_seed_and_generation_remain_atomic_under_concurrent_callers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, windows = _install_fake_mlx(monkeypatch)
+def test_llama_server_seed_and_generation_remain_isolated_under_concurrent_callers() -> None:
+    _, windows, transport = _install_fake_http_backend()
     messages = [{"role": "user", "content": "Question"}]
-    first = _fake_generator(3)
-    second = _fake_generator(5)
+    first = _fake_generator(3, transport)
+    second = _fake_generator(5, transport)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         outputs = list(
             executor.map(
-                lambda generator: generator._generate_on_mlx_thread(messages),
+                lambda generator: generator.generate(messages),
                 (first, second),
             )
         )
 
     assert outputs == ["sample-from-3", "sample-from-5"]
-    assert windows == [(3, 3), (5, 5)]
+    assert sorted(windows) == [(3, 3), (5, 5)]
 
 
-def test_local_judge_shared_cache_is_bound_to_seed_and_sampler(tmp_path: Path) -> None:
+def test_local_judge_shared_cache_is_bound_to_seed_and_sampler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGRONOMY_LLM_BASE_URL", "http://127.0.0.1:18080/v1")
     cache_dir = tmp_path / "judge-cache"
 
     def invoke(seed: int, name: str, *, forbid_generation: bool = False) -> LocalMLXRunner:

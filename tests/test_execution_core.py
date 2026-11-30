@@ -422,7 +422,7 @@ def test_origin_accounting_records_verifier_fallback_when_generation_recovery_is
         "selection_policy": "synthetic_probe", "triggered": True,
         "rewrite_accepted": False, "fallback_applied": True,
     }
-    monkeypatch.setattr(service, "_build_mlx_generator", lambda *a, **k: _DeterministicBackend())
+    monkeypatch.setattr(service, "_build_llm_generator", lambda *a, **k: _DeterministicBackend())
     monkeypatch.setattr(service, "verify_answer", lambda *a, **k: SimpleNamespace(
         answer="Synthetic conservative replacement.", triggered=True, rewrite_accepted=False,
         draft_assessment=SimpleNamespace(reasons=("synthetic_review_trigger",)),
@@ -616,7 +616,7 @@ def _install_fake_model_and_verifier(
     answer: str,
 ) -> None:
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *args, **kwargs: _FakeGenerator(),
     )
     monkeypatch.setattr(
@@ -815,7 +815,7 @@ def test_actual_control_cleanup_survives_production_adapter_and_receipts(tmp_pat
     class Generator(_FakeGenerator):
         def generate(self, messages):
             return draft
-    monkeypatch.setattr('agronomy_agent.server.services.chat_service._build_mlx_generator', lambda *args, **kwargs: Generator())
+    monkeypatch.setattr('agronomy_agent.server.services.chat_service._build_llm_generator', lambda *args, **kwargs: Generator())
     def verified(*args, **kwargs):
         assert args[0] == draft
         return real_verify(draft, question='Are water content and water potential the same measurement?',

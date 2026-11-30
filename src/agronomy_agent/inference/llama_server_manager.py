@@ -228,6 +228,8 @@ def build_server_command(
         str(binary_path),
         "-m",
         str(model_spec.gguf_path),
+        "--alias",
+        model_spec.model_id,
         "--host",
         "127.0.0.1",
         "--port",

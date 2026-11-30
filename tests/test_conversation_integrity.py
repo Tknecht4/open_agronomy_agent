@@ -206,7 +206,7 @@ def test_inflight_conflicting_operation_cannot_persist_context(tmp_path, monkeyp
     app = create_app(settings)
     started, release = Event(), Event()
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: WaitingBackend(started, release),
     )
 
@@ -245,7 +245,7 @@ def test_queued_turn_rebinds_latest_session_context(tmp_path, monkeypatch, kind)
     app = create_app(settings)
     started, release = Event(), Event()
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: WaitingBackend(started, release),
     )
 
@@ -291,7 +291,7 @@ def test_queued_patch_cannot_rebind_a_turns_accepted_scope(tmp_path, monkeypatch
     app = create_app(settings)
     started, release = Event(), Event()
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: WaitingBackend(started, release),
     )
 
@@ -334,7 +334,7 @@ def test_blocked_same_session_http_turn_keeps_health_responsive(tmp_path, monkey
     started, release = Event(), Event()
     backend = WaitingBackend(started, release)
     monkeypatch.setattr(
-        "agronomy_agent.server.services.chat_service._build_mlx_generator",
+        "agronomy_agent.server.services.chat_service._build_llm_generator",
         lambda *_args, **_kwargs: backend,
     )
 

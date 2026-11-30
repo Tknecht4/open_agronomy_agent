@@ -289,15 +289,15 @@ def test_e4b_model_config_mirrors_model_yaml_and_dry_run_resolves_e4b(tmp_path):
     assert e4b_path.is_file()
     e4b_cfg = yaml.safe_load(e4b_path.read_text(encoding="utf-8"))
 
-    expected_model = "mlx-community/gemma-4-e4b-it-4bit"
-    expected_rev = "475b9088d29754a3379866cf5aeb6b41acd313c2"
+    expected_model = "gemma-4-e4b-it"
+    expected_rev = "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265"
     assert e4b_cfg["model_id"] == expected_model
     assert e4b_cfg["serving_model_id"] == expected_model
     assert e4b_cfg["assistant_model_id"] == expected_model
     assert e4b_cfg["assistant_model_revision"] == expected_rev
     assert e4b_cfg["assistant_verifier_model_id"] == expected_model
     assert e4b_cfg["model_revision"] == expected_rev
-    assert e4b_cfg["prompt_cache_enabled"] is False
+    assert e4b_cfg["prompt_cache_enabled"] is True
     assert e4b_cfg["answer_verification"]["model_id"] == expected_model
     assert e4b_cfg["answer_verification"]["model_revision"] == expected_rev
     assert e4b_cfg["answer_verification"]["max_tokens"] == 512
@@ -384,8 +384,8 @@ def test_final_suite_dry_run_with_e4b_model_config_and_deduplication(tmp_path):
         plan, registry, raw_max_tokens=1280, deduplicate_questions=True
     )
     assert plan["suite_id"] == FINAL_SUITE_ID
-    assert plan["model"]["id"] == "mlx-community/gemma-4-e4b-it-4bit"
-    assert plan["model"]["revision"] == "475b9088d29754a3379866cf5aeb6b41acd313c2"
+    assert plan["model"]["id"] == "gemma-4-e4b-it"
+    assert plan["model"]["revision"] == "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265"
     assert plan["sampling"]["raw_model_max_tokens"] == 1280
     assert plan["sampling"]["max_tokens_by_arm"] == {"raw_model": 1280, "production_full": 640}
     dedup = plan["execution_deduplication"]
