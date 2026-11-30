@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/insects/pubs/aphids-on-peas-factsheet.pdf",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/insects/pubs/aphids-on-peas-factsheet.pdf",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 208516,
+  "raw_path": "data/raw/canada_agronomy/mb_aphids_on_peas/source.pdf",
+  "raw_sha256": "b8c94844988923eebeff0d63432f6f08fb09a6d3804b02e39c7e92e24b4e9243",
+  "source_id": "mb_aphids_on_peas"
+}

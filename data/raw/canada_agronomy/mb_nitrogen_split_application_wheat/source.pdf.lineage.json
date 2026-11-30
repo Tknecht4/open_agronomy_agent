@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/seasonal-reports/pubs/nitrogen-splits-for-wheat.pdf",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/seasonal-reports/pubs/nitrogen-splits-for-wheat.pdf",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 273798,
+  "raw_path": "data/raw/canada_agronomy/mb_nitrogen_split_application_wheat/source.pdf",
+  "raw_sha256": "2e72bfb75ce20ebaf90525ec911c4baa18e230f018b6f0f618a3f289145bdaa8",
+  "source_id": "mb_nitrogen_split_application_wheat"
+}

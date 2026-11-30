@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://open.alberta.ca/dataset/72cfb3d9-cf69-4282-81e8-a53cab3d1ce7",
+  "download_url": "https://open.alberta.ca/dataset/72cfb3d9-cf69-4282-81e8-a53cab3d1ce7/resource/8d2b338b-853a-4e42-bd98-5b19d8b8d43a/download/100_22-1.pdf",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "Open Government Licence - Alberta",
+  "license_status": "redistributable",
+  "raw_bytes": 299597,
+  "raw_path": "data/raw/canada_agronomy/ab_using_1000_kernel_weight_seeding_rates/source.pdf",
+  "raw_sha256": "2dd298e061fa2b5ce88584ffad548a5471f9c202df81783fa0d8880acd90ad57",
+  "source_id": "ab_using_1000_kernel_weight_seeding_rates"
+}

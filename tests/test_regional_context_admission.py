@@ -273,10 +273,10 @@ def test_explicit_us_mlra_request_admits_only_governed_analogue_context() -> Non
     )
 
 
-def test_named_ontario_table_reaches_bounded_context_interpretation() -> None:
+def test_named_canadian_regional_spec_reaches_bounded_context_interpretation() -> None:
     question = (
-        "Retrieve the Ontario field crop production workbook table context for a "
-        "Canadian crop statistics question."
+        "Retrieve the AAFC Annual Crop Inventory specification context for a "
+        "Canadian crop inventory question in Ontario."
     )
     context = build_context(
         question,
@@ -292,8 +292,8 @@ def test_named_ontario_table_reaches_bounded_context_interpretation() -> None:
 
     assert context.route.question_type == "regional_context"
     assert _allows_context_only_regional_interpretation(context, question=question) is True
-    assert context.retrieved_docs[0].source_id == "on_field_crop_production_current"
-    assert context.retrieved_docs[0].source_type == "structured_table"
+    assert context.retrieved_docs[0].source_id == "ca_aafc_annual_crop_inventory_specification"
+    assert context.retrieved_docs[0].source_type == "regional_environment_profile"
 
 
 def test_canadian_decisive_request_cannot_use_us_analogue_context() -> None:

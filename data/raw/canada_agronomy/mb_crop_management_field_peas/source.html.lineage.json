@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/crop-management/field-peas.html",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/crop-management/field-peas.html",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 48534,
+  "raw_path": "data/raw/canada_agronomy/mb_crop_management_field_peas/source.html",
+  "raw_sha256": "667b465faaa45b6c6b3c460e677145028c41ffd02a3853bd05b7597b7996fbb7",
+  "source_id": "mb_crop_management_field_peas"
+}

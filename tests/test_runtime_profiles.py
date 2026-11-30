@@ -25,7 +25,6 @@ ACTIVE_CORPORA = {
     "data/derived/rag/offline_agronomy/active/shards/canadian_live-0001.jsonl",
     "data/derived/rag/offline_agronomy/active/shards/project_context-0001.jsonl",
     "data/derived/rag/offline_agronomy/active/shards/project_decisive-0001.jsonl",
-    "data/derived/rag/offline_agronomy/active/shards/soilwise_context-0001.jsonl",
     "data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl",
 }
 ACTIVE_GRAPHS = {
@@ -71,7 +70,7 @@ def test_composite_policy_covers_active_and_on_demand_corpora() -> None:
         rag_config_path=ROOT / DEFAULT_RAG_CONFIG,
     )
     assert report["status"] == "pass", report["errors"]
-    assert report["configured_corpus_count"] == 57
+    assert report["configured_corpus_count"] == 56
 
 
 def test_portable_bundle_carries_the_active_store_proof_set() -> None:
@@ -96,12 +95,17 @@ def test_active_runtime_loads_source_exact_corpus_and_both_governed_graphs() -> 
         source_id = str(row.get("source_id") or row.get("source") or "")
         source_counts[source_id] = source_counts.get(source_id, 0) + 1
 
-    assert len(resources.retriever.docs) == 3088
+    assert len(resources.retriever.docs) == 1227
     assert source_counts["W2948372212"] == source_counts["W3184228112"] == 1
     assert len(resources.graph.nodes) == 1794
     assert len(resources.graph.edges) == 1458
     assert source_counts["ab_nutrient_management_planning_guide_2008"] > 0
-    assert source_counts["on_field_crop_production_current"] > 0
+    assert source_counts["mb_soil_fertility_guide"] > 0
+    assert source_counts["mb_flea_beetles_canola_mustard"] > 0
+    assert source_counts["ab_dryland_saline_seeps_2000"] > 0
+    assert source_counts["mb_2026_canola_insect_scouting"] > 0
+    assert "on_field_crop_production_current" not in source_counts
+    assert "soilwise" not in source_counts
 
 
 def test_server_defaults_and_override_discovery_use_only_registered_profiles(tmp_path: Path) -> None:

@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://open.alberta.ca/dataset/c42c6abd-ce81-4c78-95de-4b792f72bbf0",
+  "download_url": "https://open.alberta.ca/dataset/c42c6abd-ce81-4c78-95de-4b792f72bbf0/resource/1b7c1fdf-b400-450b-8315-4e196fb02869/download/economic-thresholds-for-insects-attacking-cereals-and-corn.pdf",
+  "fetched_at": "2026-11-30T03:51:54+00:00",
+  "license_identifier": "Open Government Licence - Alberta",
+  "license_status": "redistributable",
+  "raw_bytes": 58959,
+  "raw_path": "data/raw/canada_agronomy/ab_economic_thresholds_insects_cereals_corn/source.pdf",
+  "raw_sha256": "5f68d72666c25985592975ad659c8fe721771dc7eb2f694a956a22dd48a88d2f",
+  "source_id": "ab_economic_thresholds_insects_cereals_corn"
+}

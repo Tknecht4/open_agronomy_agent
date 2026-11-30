@@ -46,6 +46,7 @@ def build_profile(
     base_config: Path,
     active_store: Path,
     us_store: Path,
+    preserve_foundations_from_policy: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     config = yaml.safe_load(base_config.read_text(encoding="utf-8")) or {}
     active = json.loads(active_store.read_text(encoding="utf-8"))
@@ -145,6 +146,25 @@ def build_profile(
         "canadian_authority_priority": True,
         "community_sources_loaded": False,
     }
+    if preserve_foundations_from_policy is not None and preserve_foundations_from_policy.is_file():
+        previous_policy = json.loads(preserve_foundations_from_policy.read_text(encoding="utf-8"))
+        admitted_foundations = [
+            row
+            for row in previous_policy.get("corpora") or []
+            if row.get("store_profile_id") == "ask-science-context-v1"
+        ]
+        for entry in admitted_foundations:
+            shard_rel = str(entry["path"])
+            if shard_rel not in config["retrieval"]["corpus_paths"]:
+                config["retrieval"]["corpus_paths"].append(shard_rel)
+            policy["corpora"].append(entry)
+        prev_composite = previous_policy.get("composite_release") or {}
+        if prev_composite.get("production_foundations_store"):
+            config["release_profile"]["production_foundations_store"] = prev_composite["production_foundations_store"]
+            policy["composite_release"]["production_foundations_store"] = prev_composite["production_foundations_store"]
+            policy["composite_release"]["production_foundations_store_sha256"] = prev_composite.get(
+                "production_foundations_store_sha256", ""
+            )
     return config, policy
 
 
@@ -155,8 +175,18 @@ def main() -> int:
     parser.add_argument("--us-store", type=Path, default=US_STORE)
     parser.add_argument("--output-config", type=Path, default=OUTPUT_CONFIG)
     parser.add_argument("--output-policy", type=Path, default=OUTPUT_POLICY)
+    parser.add_argument(
+        "--preserve-admitted-foundations",
+        action="store_true",
+        help="preserve any admitted ask-science-context-v1 entry from --output-policy",
+    )
     args = parser.parse_args()
-    config, policy = build_profile(base_config=args.base_config, active_store=args.active_store, us_store=args.us_store)
+    config, policy = build_profile(
+        base_config=args.base_config,
+        active_store=args.active_store,
+        us_store=args.us_store,
+        preserve_foundations_from_policy=args.output_policy if args.preserve_admitted_foundations else None,
+    )
     args.output_policy.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
     args.output_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     print(json.dumps({"config": str(args.output_config), "policy": str(args.output_policy), "shards": len(policy["corpora"])}, indent=2))
