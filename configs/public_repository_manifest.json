@@ -853,7 +853,8 @@
     "tests/test_local_app_consolidation.py",
     "tests/test_spatial_pack_manager.py",
     "data/seed/agronomy_rag_corpus_v2.jsonl",
-    "tests/test_workspace_backup_api.py"
+    "tests/test_workspace_backup_api.py",
+    "tests/test_round4_inference_cleanup.py"
   ],
   "trees": [
     "src",
