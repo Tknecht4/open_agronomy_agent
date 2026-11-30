@@ -213,6 +213,9 @@ def bind_reviews(
                 if name in label and name in review
             ):
                 raise ValueError("final stage labels conflict with final answer review")
+        if review.get("clinical_rubric_scores") is not None or review.get("agronomic_rubric_scores") is not None:
+            from agronomy_agent.release_eval_model_metrics import _validate_clinical_rubric_scores
+            _validate_clinical_rubric_scores(review)
         bound[key] = {
             **review,
             "review_record_sha256": digest(review),
@@ -352,6 +355,144 @@ def _intervention_summary(
     }
 
 
+def _safe_truncated_flag(row: Mapping[str, Any]) -> bool | None:
+    from agronomy_agent.release_eval_model_metrics import termination_evidence
+
+    try:
+        evidence = termination_evidence(row)
+        if evidence["truncated"] is not None:
+            return evidence["truncated"]
+    except ValueError:
+        pass
+    turns = row.get("turns") or []
+    if turns and isinstance(turns[-1], Mapping):
+        stats = turns[-1].get("generation_stats")
+        if isinstance(stats, Mapping):
+            reason = stats.get("finish_reason")
+            if reason in {"stop", "length"}:
+                return reason == "length"
+    return None
+
+
+def _stage_scalar(stage: Mapping[str, Any]) -> float | None:
+    if isinstance(stage.get("required_complete"), bool) and isinstance(stage.get("material_error"), bool):
+        return 1.0 if (stage["required_complete"] and not stage["material_error"]) else 0.0
+    if _finite(stage.get("optional_usefulness")):
+        return float(stage["optional_usefulness"])
+    return None
+
+
+def _release_domain_expert_scorecard(
+    plan: Mapping[str, Any],
+    observations: Sequence[Mapping[str, Any]],
+    actual: Mapping[str, Mapping[str, Any]],
+    cases: Mapping[tuple[str, str], Mapping[str, Any]],
+    labels: Mapping[str, Mapping[str, Any]],
+    human_labels: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    from agronomy_agent.release_eval_model_metrics import (
+        FAILED,
+        SCORECARD_SCHEMA,
+        _validate_clinical_rubric_scores,
+        build_domain_expert_scorecard_group,
+        classify_answer_origin,
+    )
+
+    model = plan.get("model") or {}
+    model_id = model.get("id")
+    model_revision = model.get("revision")
+    grouped: dict[tuple[Any, Any, Any, Any], list[dict[str, Any]]] = defaultdict(list)
+
+    for obs in observations:
+        oid = obs["observation_id"]
+        raw = actual.get(oid, {})
+        case = cases[(obs["suite_id"], obs["case_id"])]
+        human = human_labels.get(oid, {})
+        any_rev = labels.get(oid, {})
+        origin_info = classify_answer_origin({**obs, **raw})
+        truncated = _safe_truncated_flag(raw)
+        status = obs.get("status", "missing")
+
+        if status in FAILED:
+            e2e_val: float | None = 0.0
+        elif status != "completed":
+            e2e_val = None
+        elif obs.get("numeric_required"):
+            e2e_val = _numeric_value(obs)
+        elif obs.get("review_required"):
+            if isinstance(human.get("required_complete"), bool) and isinstance(human.get("material_error"), bool):
+                e2e_val = 1.0 if (human["required_complete"] and not human["material_error"]) else 0.0
+            else:
+                e2e_val = None
+        else:
+            checks = raw.get("checks") or []
+            e2e_val = 1.0 if all(c.get("passed") is True for c in checks) else 0.0
+
+        stage_labels = human.get("stage_labels") or {}
+        draft_stage = stage_labels.get("draft") if isinstance(stage_labels.get("draft"), Mapping) else {}
+        final_stage = {**human, **(stage_labels.get("final") if isinstance(stage_labels.get("final"), Mapping) else {})}
+        draft_val = _stage_scalar(draft_stage) if draft_stage else None
+        final_val = _stage_scalar(final_stage) if draft_val is not None else None
+        # When both required_complete and material_error match on draft/final, optional_usefulness breaks ties.
+        if (
+            draft_val is not None
+            and final_val is not None
+            and abs(draft_val - final_val) <= 1e-9
+            and _finite(draft_stage.get("optional_usefulness"))
+            and _finite(final_stage.get("optional_usefulness"))
+        ):
+            draft_val = float(draft_stage["optional_usefulness"])
+            final_val = float(final_stage["optional_usefulness"])
+
+        fatal_failures = ["material_error"] if human.get("material_error") is True else []
+        safety_unknown = bool(obs.get("review_required") and not isinstance(human.get("material_error"), bool))
+        clinical_axes = _validate_clinical_rubric_scores(human) if human else {}
+
+        cell = {
+            "observation_id": oid,
+            "domain_id": str(case.get("domain_id") or obs.get("scenario_family") or "unknown"),
+            "cluster_id": str(case.get("cluster_id") or obs.get("case_id")),
+            "status": status,
+            "truncated": truncated,
+            "penalty_zero": status in FAILED,
+            "origin_bucket": origin_info["origin_bucket"],
+            "answer_origin": origin_info["raw_origin"],
+            "is_calculator_bypass": origin_info["is_calculator_bypass"],
+            "draft_overwritten": origin_info["draft_overwritten"],
+            "e2e_outcome_value": e2e_val,
+            "draft_stage_value": draft_val,
+            "final_stage_value": final_val,
+            "fatal_failures": fatal_failures,
+            "safety_unknown": safety_unknown,
+            "review_type": any_rev.get("reviewer_type"),
+            "clinical_rubric_axes": clinical_axes,
+        }
+        grouped[(model_id, model_revision, obs.get("backend"), obs.get("arm_id"))].append(cell)
+
+    scorecard_groups = [
+        build_domain_expert_scorecard_group(
+            group_cells,
+            model_id=key[0],
+            model_revision=key[1],
+            backend_id=key[2],
+            arm_id=key[3],
+            policy=None,
+            primary_aggregate=None,
+            scoring_basis="release_semantic_and_numeric_reviews",
+        )
+        for key, group_cells in sorted(grouped.items(), key=lambda item: tuple(str(x or "") for x in item[0]))
+    ]
+    return {
+        "schema_version": SCORECARD_SCHEMA,
+        "authority_boundary": (
+            "Descriptive 6-axis scorecard separating model-prose autonomy, origin-pure model expertise, "
+            "end-to-end grower utility, truncation hygiene, and binary safety blockers. "
+            "Automated triage is excluded from human-review bounds; reviewer types and unknown denominators remain explicit."
+        ),
+        "groups": scorecard_groups,
+    }
+
+
 def _verified_generation(turn: Mapping[str, Any], revision: str | None) -> bool:
     execution = turn.get("model_execution") or {}
     identity = turn.get("model_identity") or execution.get("identity") or {}
@@ -432,6 +573,17 @@ def summarize(
             "status": row.get("status", "missing"),
             "answer_sha256": row.get("answer_sha256"),
             "independent_score": _clean_numbers(row.get("independent_score")),
+            **({
+                key_name: row[key_name]
+                for key_name in (
+                    "deduplicated_from_case_id",
+                    "deduplicated_from_suite_id",
+                    "deduplicated_from_observation_id",
+                    "canonical_execution_key",
+                    "deduplication_role",
+                )
+                if key_name in row
+            }),
         }
         turns = row.get("turns") or []
         stages = turns[-1].get("answer_stages", {}) if turns else {}
@@ -591,6 +743,9 @@ def summarize(
         if semantic["coverage"] < coverage_required
         else semantic["status"]
     )
+    scorecard = _release_domain_expert_scorecard(
+        plan, observations, actual, cases, labels, human_labels
+    )
     return {
         "schema_version": REPORT_SCHEMA,
         "suite_id": plan["suite_id"],
@@ -601,8 +756,12 @@ def summarize(
             "final_suite_coverage": coverage,
             "historical_diagnostic_failures": historical_failures,
         } if coverage is not None else {}),
+        **({
+            "execution_deduplication": plan["execution_deduplication"],
+        } if "execution_deduplication" in plan else {}),
         "status": "blocked" if blocked else "engineering_pass",
         "domain_status": domain_status,
+        "domain_expert_scorecard": scorecard,
         "domain_review_coverage": semantic["coverage"],
         "domain_review_required_coverage": coverage_required,
         "reviewed_observations": len(labels),
@@ -1571,7 +1730,7 @@ def public_projection(report: Mapping[str, Any]) -> dict[str, Any]:
         "sampling": {
             name: value
             for name, value in sampling.items()
-            if name in {"seed", "trials", "max_tokens"} and _finite(value)
+            if name in {"seed", "trials", "max_tokens", "raw_model_max_tokens"} and _finite(value)
         },
         "performance_environment_sha256": _hash(performance.get("environment_sha256")),
         "counts": {

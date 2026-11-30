@@ -928,6 +928,7 @@ def execute_product_case(
             snapshot = resolve_local_model_snapshot(model_id, revision=revision)
         result["execution_metadata"] = {
             "requested_backend": backend,
+            "requested_max_tokens": max_tokens,
             "transport": transport,
             "configured_model_id": model_id,
             "configured_model_revision": revision if backend != "mock" else None,
@@ -970,7 +971,7 @@ def execute_product_case(
                                 field_context=compiled,arm=arm_id,phase="candidate_generation",model_id=model_id,
                                 model_config_sha256=result["config_identity"]["model"]["sha256"],max_tokens=max_tokens,
                                 reasoning_effort=config.get("reasoning_effort"))
-                        generator.max_tokens = max_tokens
+                    generator.max_tokens = max_tokens
                     turn = _reference_turn(
                         question,
                         arm_id=arm_id,

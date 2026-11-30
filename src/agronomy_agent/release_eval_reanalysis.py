@@ -463,6 +463,7 @@ def reanalyze(
             for name in (
                 "release_eval_reanalysis.py",
                 "release_eval_analysis.py",
+                "release_eval_model_metrics.py",
                 "release_evaluation.py",
                 "release_eval_runner.py",
                 *(("final_evaluation.py",) if "final_inventory" in run["plan"] else ()),
@@ -539,6 +540,13 @@ def reanalyze(
         write_new_json(output_dir / "review-packet.private.json", packet)
     if model_metrics is not None:
         _write_model_metrics(output_dir, model_metrics, raw_binding=_lineage(run))
+    _write_scorecard_markdown(
+        output_dir,
+        model_metrics["report"]["domain_expert_scorecard"]
+        if model_metrics is not None
+        else report["domain_expert_scorecard"],
+        title=f"Domain-Expert Evaluation Scorecard — {report['run_id']}",
+    )
     write_new_json(output_dir / "retention.json", retention_manifest(output_dir))
     verify_retention(output_dir)
     return report
@@ -732,6 +740,20 @@ def _model_metrics_bundle(
     return {"report": metrics, "inputs": inputs, "analysis_source": sources}
 
 
+def _write_scorecard_markdown(
+    output_dir: Path, scorecard: Mapping[str, Any], *, title: str
+) -> Path:
+    from agronomy_agent.release_eval_model_metrics import (
+        render_domain_expert_scorecard_markdown,
+    )
+
+    path = output_dir / "scorecard-summary.md"
+    markdown = render_domain_expert_scorecard_markdown(scorecard, title=title)
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(markdown)
+    return path
+
+
 def _write_model_metrics(
     output_dir: Path, bundle: Mapping[str, Any], *, raw_binding: Mapping[str, Any]
 ) -> None:
@@ -781,6 +803,11 @@ def analyze_diagnostic_closeout(
         raise ValueError("diagnostic evidence changed during analysis")
     output_dir.mkdir(parents=True, exist_ok=False)
     _write_model_metrics(output_dir, bundle, raw_binding=run["plan"])
+    _write_scorecard_markdown(
+        output_dir,
+        bundle["report"]["domain_expert_scorecard"],
+        title="Domain-Expert Evaluation Scorecard — Diagnostic Closeout",
+    )
     write_new_json(output_dir / "retention.json", retention_manifest(output_dir))
     verify_retention(output_dir)
     return bundle["report"]
@@ -884,6 +911,11 @@ def analyze_development_panel(
         raise ValueError("panel changed during fixture analysis")
     output_dir.mkdir(parents=True, exist_ok=False)
     _write_model_metrics(output_dir, bundle, raw_binding=binding)
+    _write_scorecard_markdown(
+        output_dir,
+        bundle["report"]["domain_expert_scorecard"],
+        title=f"Domain-Expert Evaluation Scorecard — {handoff['panel_id']} (Synthetic QA Panel)",
+    )
     write_new_json(output_dir / "fixture-plan.private.json", plan)
     write_new_json(output_dir / "fixture-reviews.private.json", reviews)
     write_new_json(output_dir / "retention.json", retention_manifest(output_dir))
