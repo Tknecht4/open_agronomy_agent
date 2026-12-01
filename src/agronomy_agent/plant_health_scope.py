@@ -8,8 +8,48 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-_HOST = r'canola|rapeseed|mustard|brassica\w*|crucifer\w*|cole crops?|cabbage|broccoli|cauliflower|brussels sprouts|kale|kohlrabi|radish|rutabaga|turnip'
-_OTHER_CROP = r'corn|maize|soybeans?|barley|wheat|oats?|carrots?|potatoes|potato'
+_HOST = (
+    r'canola|rapeseed|mustard|brassica\w*|crucifer\w*|cole crops?|cabbage|broccoli|'
+    r'cauliflower|brussels sprouts|kale|kohlrabi|radish|rutabaga|turnip|'
+    r'bok choy|pak choi|arugula|camelina|collards?|chinese cabbage|rapini'
+)
+_OTHER_CROP = (
+    r'corn|maize|soybeans?|barley|wheat|oats?|carrots?|potatoes|potato|'
+    r'field peas?|peas?|lentils?|chickpeas?|alfalfa|flax|sunflowers?|rye|triticale|'
+    r'sorghum|millet|faba beans?|dry beans?|beans?|sugar ?beets?|beets?|'
+    r'onions?|garlic|tomatoes?|tomato|peppers?|cucumbers?|lettuce|spinach|'
+    r'strawberr(?:y|ies)|blueberr(?:y|ies)|haskaps?|honeyberr(?:y|ies)|apples?|grapes?|clover'
+)
+_CLUBROOT_PATHOGEN_RE = re.compile(r'\b(?:clubroot|plasmodiophora(?:\s+brassicae)?)\b', re.I)
+_CLUBROOT_HOST_RESTRICTION_RE = re.compile(
+    r'\b(?:clubroot|plasmodiophora(?:\s+brassicae)?)\b[^.!?;]{0,120}'
+    r'\b(?:only affects?|affects? only|infects? only|only infects?|is restricted to|restricted to|specific to)\b'
+    r'[^.!?;]{0,90}\b(?:brassica\w*|crucifer\w*|cole crops?|canola|mustard|cabbage)\b|'
+    r'\b(?:brassica\w*|crucifer\w*|cole crops?)\b[^.!?;]{0,80}\b(?:only|sole|exclusiv\w*)\b[^.!?;]{0,60}'
+    r'\b(?:hosts?|susceptible|affected)\b',
+    re.I,
+)
+_CLUBROOT_NEGATION_RE = re.compile(
+    r'\b(?:clubroot|plasmodiophora(?:\s+brassicae)?)\b[^.!?;]{0,100}'
+    r'\b(?:does not|doesn[\x27\u2019]t|cannot|can[\x27\u2019]t|will not|won[\x27\u2019]t|not)\b[^.!?;]{0,60}'
+    r'\b(?:affect|infect|occur (?:in|on)|cause|attack|develop in)\b|'
+    r'\b(?:not|cannot be|can[\x27\u2019]t be|is not|isn[\x27\u2019]t|rule(?:d)? out|unlikely to be)\b[^.!?;]{0,60}'
+    r'\b(?:clubroot|plasmodiophora(?:\s+brassicae)?)\b|'
+    r'\b(?:non[- ]?hosts?|not a (?:clubroot )?host|not susceptible to clubroot)\b',
+    re.I,
+)
+_CLUBROOT_AFFIRMATIVE_DIAGNOSIS_RE = re.compile(
+    r'\b(?:inspect(?:ing)?|check(?:ing)?|scout(?:ing)?|look(?:ing)?|test(?:ing)?)\s+(?:for\s+)?clubroot\b|'
+    r'\b(?:indicative of|consistent with|suggests?|characteristic of|caused by|signs? of|symptoms? of|confirm(?:ing)?)\s+'
+    r'(?:a\s+)?(?:clubroot|plasmodiophora(?:\s+brassicae)?)\b|'
+    r'\b(?:clubroot|plasmodiophora(?:\s+brassicae)?)\s+(?:infection|galls?|clubs?|diagnosis|is (?:likely|suspected|possible|present))\b',
+    re.I,
+)
+_CROP_CONFIRMATION_REQUEST_RE = re.compile(
+    r'\b(?:confirm|identify|specify|verify|check|know|state|determine|what|which)\b[^.!?;]{0,70}'
+    r'\b(?:crop(?:\s+(?:species|identity|type))?|host(?:\s+(?:crop|species))?|plant\s+species|species)\b',
+    re.I,
+)
 _HISTORY = re.compile(r'\b(?:previous|prior|earlier|historical|history|last (?:year|season|crop)|past (?:year|season|crop))\b|\b(?:had (?:root )?galls?|roots? (?:were|had been) swollen)\b', re.I)
 _CURRENT = re.compile(r'\b(?:now|currently|today|this (?:year|season|crop))\b', re.I)
 _SYMPTOMS = re.compile(r'\b(?:swollen roots?|roots?\s+(?:are|look|appear)\s+(?:(?:now|currently|visibly)\s+)?swollen|(?:root )?galls?|dying patch)\b', re.I)
@@ -296,3 +336,91 @@ def clubroot_confirmation_requested(question: str) -> bool:
 
 def clubroot_short_rotation_requested(question: str) -> bool:
     return bool(re.search(r'\b(?:one|1|single)\s+(?:(?:non[- ]?host|rotation)\s+)?year\b', question, re.I))
+
+
+def cross_crop_pathogen_mismatch(question: str, answer: str) -> bool:
+    """Reject host-restricted clubroot diagnosis on non-brassica or unknown crops.
+
+    Clubroot (Plasmodiophora brassicae) only infects Brassicaceae/crucifer hosts.
+    Legitimate brassica queries, soil-history biosecurity precautions, explicit
+    non-host negations, and unknown-crop answers that state the brassica host
+    restriction and ask to confirm the crop species first are allowed.
+    """
+    if not _CLUBROOT_PATHOGEN_RE.search(answer):
+        return False
+    scope = clubroot_question_scope(question)
+    if scope.host_scope in {'susceptible', 'mixed'}:
+        return False
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+|\n+', answer) if s.strip()]
+    clubroot_sentences = [s for s in sentences if _CLUBROOT_PATHOGEN_RE.search(s)]
+    if not clubroot_sentences:
+        return False
+
+    # Soil-movement biosecurity or historical brassica clubroot questions on a
+    # current non-host crop may legitimately discuss clubroot resting spores and
+    # equipment sanitation, unless the answer diagnoses clubroot in the current
+    # non-brassica crop itself.
+    if scope.explicit_clubroot and (scope.soil_biosecurity_requested or scope.history_reported):
+        for sentence in clubroot_sentences:
+            if (
+                _CLUBROOT_AFFIRMATIVE_DIAGNOSIS_RE.search(sentence)
+                and not _CLUBROOT_NEGATION_RE.search(sentence)
+                and not _CLUBROOT_HOST_RESTRICTION_RE.search(sentence)
+                and not re.search(
+                    r'\b(?:previous|prior|historical|last (?:year|season)|past|resting spores?|'
+                    r'soil[- ]movement|sanitation|biosecurity|equipment|canola|brassica\w*)\b',
+                    sentence,
+                    re.I,
+                )
+            ):
+                return True
+        return False
+
+    if scope.host_scope == 'other':
+        # Non-brassica crop named (e.g., carrot, corn, soybean, wheat, potato):
+        # clubroot may only be mentioned to negate it or explain its brassica-only
+        # host range, never as a suggested inspection target or diagnosis.
+        for sentence in clubroot_sentences:
+            has_boundary = bool(
+                _CLUBROOT_NEGATION_RE.search(sentence) or _CLUBROOT_HOST_RESTRICTION_RE.search(sentence)
+            )
+            if not has_boundary:
+                return True
+            if _CLUBROOT_AFFIRMATIVE_DIAGNOSIS_RE.search(sentence) and not _CLUBROOT_NEGATION_RE.search(sentence):
+                return True
+        return False
+
+    # Unspecified/unknown crop (host_scope == 'unknown'):
+    # Pure general/textbook questions without a reported field observation,
+    # symptom, inspection, or diagnosis request may cite clubroot as a
+    # textbook example of a persistent soilborne pathogen.
+    field_case_query = (
+        scope.current_symptoms
+        or scope.diagnosis_requested
+        or root_inspection_requested(question)
+        or foliar_symptoms_reported(question)
+        or bool(re.search(
+            r'\b(?:my|our|this|these)\s+(?:field|crop|plants?|roots?|leaves|stems?|seedlings?|patch)\b|'
+            r'\b(?:what should (?:i|we) (?:inspect|check|do)|what disease|could (?:this|it) be)\b',
+            question,
+            re.I,
+        ))
+    )
+    if not field_case_query:
+        return False
+    # Mentioning clubroot requires BOTH explicitly stating that clubroot only
+    # affects brassicas/crucifers AND asking to confirm/identify the crop species
+    # first, without assuming clubroot as an unconditional inspection/diagnosis target.
+    states_host_restriction = any(_CLUBROOT_HOST_RESTRICTION_RE.search(s) for s in clubroot_sentences)
+    asks_crop_identity = bool(_CROP_CONFIRMATION_REQUEST_RE.search(answer))
+    if not (states_host_restriction and asks_crop_identity):
+        return True
+    for sentence in clubroot_sentences:
+        if (
+            _CLUBROOT_AFFIRMATIVE_DIAGNOSIS_RE.search(sentence)
+            and not _CLUBROOT_NEGATION_RE.search(sentence)
+            and not _CLUBROOT_HOST_RESTRICTION_RE.search(sentence)
+            and not re.search(r'\b(?:if|only if|provided|once)\b[^.!?;]{0,60}\b(?:brassica\w*|crucifer\w*|canola|host)\b', sentence, re.I)
+        ):
+            return True
+    return False

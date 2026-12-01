@@ -159,8 +159,21 @@ class DecisionRouteState:
                     and re.search(r"\b(?:inspect\w*|examin\w*|investigat\w*|root checks?)\b", self.question, re.I)
                     and not re.search(r"\b(?:inspect\w*|compar\w*|examin\w*|dig|diagnos\w*)\b[^.]{0,100}\b(?:roots?|plants?|symptoms?)\b", lower)):
                 violations.append("current_crop_inspection_not_answered")
-            confirmation = bool(re.search(r"\b(?:representative sample|diagnostic lab|confirm(?:ation)?)\b", lower))
-            sanitation = bool(re.search(r"\b(?:clean|remove) soil\b[^.]{0,80}\b(?:equipment|machinery|boots?)\b|\bsanitation\b", lower))
+            confirmation = bool(re.search(
+                r"\b(?:representative sample|diagnostic lab|testing lab|qualified confirmation|"
+                r"lab(?:oratory)? confirmation|confirm(?:ation)?)\b",
+                lower,
+            ))
+            sanitation = bool(re.search(
+                r"\b(?:clean\w*|remov\w*|wash\w*|knock\w* off)\b[^.]{0,80}\b(?:soil|mud|dirt)\b[^.]{0,80}"
+                r"\b(?:equipment|machinery|tools?|boots?|footwear|vehicles?)\b|"
+                r"\b(?:soil|mud|dirt)\b[^.]{0,60}\b(?:clean\w*|remov\w*|wash\w*)\b[^.]{0,60}"
+                r"\b(?:equipment|machinery|tools?|boots?|footwear|vehicles?)\b|"
+                r"\b(?:clean\w*|wash\w*|sanitiz\w*|disinfect\w*)\b[^.]{0,50}\b(?:equipment|machinery|tools?|boots?|footwear)\b|"
+                r"\b(?:equipment|machinery|tools?|boots?|footwear)\b[^.]{0,60}\b(?:clean\w*|wash\w*|sanitiz\w*|disinfect\w*)\b|"
+                r"\b(?:sanitation|biosecurity)\b",
+                lower,
+            ))
             if (clubroot_confirmation_requested(self.question) and not confirmation) or not sanitation:
                 violations.append("clubroot_today_actions_incomplete")
             if clubroot_short_rotation_requested(self.question) and not re.search(
@@ -367,9 +380,11 @@ class DecisionRouteState:
                 violations.append("weed_escape_decision_evidence_missing")
         if self.decision == "sulfur_nitrogen_differential":
             lanes = (
-                r"\b(?:young|new) leaves?\b[^.]{0,80}\bsul(?:f|ph)ur|\bsul(?:f|ph)ur\b[^.]{0,80}\b(?:young|new) leaves?\b",
-                r"\b(?:older|lower) leaves?\b[^.]{0,80}\bnitrogen|\bnitrogen\b[^.]{0,80}\b(?:older|lower) leaves?\b",
-                r"\b(?:affected and normal|affected.{0,45}(?:healthy|normal)|field pattern)\b",
+                r"\b(?:young(?:est)?|new(?:est)?)(?:\s+upper)?\s+leaves?\b[^.]{0,120}\bsul(?:f|ph)ur|"
+                r"\bsul(?:f|ph)ur\b[^.]{0,120}\b(?:young(?:est)?|new(?:est)?)(?:\s+upper)?\s+(?:leaves?|growth)\b",
+                r"\b(?:older|lower)(?:\s+lower)?\s+leaves?\b[^.]{0,120}\bnitrogen|"
+                r"\bnitrogen\b[^.]{0,120}\b(?:older|lower)\s+(?:leaves?|growth)\b",
+                r"\b(?:affected and normal|affected[^.]{0,45}(?:healthy|normal)|field pattern)\b",
                 r"\b(?:soil|tissue|plant) samples?\b",
             )
             hits = [bool(re.search(pattern, answer, re.IGNORECASE)) for pattern in lanes]
@@ -452,8 +467,8 @@ class DecisionRouteState:
             lanes = (
                 r"\b(?:flow path|concentrated flow|runoff|outlet|watercourse|slope length|slope grade)\b",
                 r"\b(?:residue|cover|rotation|tillage direction|contour|perennial)\b",
-                r"\b(?:rill|gully|sheet erosion|deposition|observed erosion|field observation)\b",
-                r"\b(?:map|polygon|landscape unit)\b[^.]{0,100}\b(?:screening|prior|not (?:field )?truth|ground[- ]truth)\b",
+                r"\b(?:rill|gully|sheet erosion|deposition|observed erosion|field observations?)\b",
+                r"\b(?:map|polygon|landscape unit)\b[^.]{0,100}\b(?:screening|prior|not (?:field )?truth|ground[- ]truth\w*|field[- ]verif\w*|on[- ]site verif\w*)\b",
             )
             if sum(bool(re.search(pattern, answer, re.IGNORECASE)) for pattern in lanes) < 3:
                 violations.append("erosion_plan_field_evidence_missing")
@@ -519,10 +534,18 @@ class DecisionRouteState:
                 violations.append("underspecified_nitrogen_rate_context_incomplete")
         if self.decision == "slc_map_interpretation":
             required = (
-                r"\b(?:dominant|component)\b",
-                r"\b(?:unresolved|not located|not mapped within|cannot tell where)\b",
-                r"\b(?:regional|generalized|screening|prior)\b",
-                r"\b(?:soil pit|auger|field observation|ground[- ]truth|site investigation)\b",
+                r"\b(?:dominant|minor|components?)\b",
+                (
+                    r"\b(?:unresolved|not (?:spatially )?resolved|cannot be (?:spatially )?resolved|"
+                    r"not located|not localized|not mapped (?:within|individually|at the field)|"
+                    r"cannot (?:tell|determine|pinpoint|locate) where|does not (?:locate|pinpoint|resolve|prove))\b"
+                ),
+                r"\b(?:regional|generalized|broad classification|screening|prior)\b",
+                (
+                    r"\b(?:soil pit|soil profiles?|auger|field observations?|direct\b[^.]{0,30}\bobservations?|"
+                    r"ground[- ]truth\w*|field[- ]verif\w*|on[- ]site (?:verif\w*|observ\w*|inspect\w*|investigat\w*)|"
+                    r"site investigation|local survey)\b"
+                ),
             )
             if sum(bool(re.search(pattern, answer, re.IGNORECASE)) for pattern in required) < 3:
                 violations.append("slc_component_resolution_boundary_missing")
@@ -1641,7 +1664,13 @@ def _premise_anchors(decision: str) -> tuple[PremiseAnchor, ...]:
             PremiseAnchor(
                 "clubroot_immediate_containment",
                 "immediate patch, traffic, soil-movement, or sanitation containment",
-                (r"\bmark (?:the )?patch\b", r"\brestrict (?:traffic|movement)\b", r"\bclean (?:soil from )?(?:equipment|machinery)\b", r"\bsanitation\b"),
+                (
+                    r"\bmark\b[^.]{0,40}\b(?:patch|area|areas|site|zone|approach|spot)\b",
+                    r"\b(?:restrict|limit)\b[^.]{0,40}\b(?:traffic|movement|access)\b",
+                    r"\b(?:clean\w*|wash\w*|remove soil from)\b[^.]{0,50}\b(?:equipment|machinery|tools?|boots?)\b",
+                    r"\b(?:equipment|machinery|tools?|boots?)\b[^.]{0,50}\b(?:clean\w*|wash\w*|sanitiz\w*)\b",
+                    r"\bsanitation\b",
+                ),
             ),
         ),
         "fall_banded_nitrogen": (
