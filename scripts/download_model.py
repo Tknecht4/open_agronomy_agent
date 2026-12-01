@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
+"""Download and SHA-256 verify a catalog GGUF model and pinned llama-server binary."""
 from __future__ import annotations
 
 import argparse
-import os
+import json
 from pathlib import Path
+import sys
 from typing import Sequence
 
-from huggingface_hub import snapshot_download
 import yaml
 
-from agronomy_agent.runtime_profiles import DEFAULT_MODEL_CONFIG
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[1] / ".hf_cache/hub"
+SRC_DIR = REPO_ROOT / "src"
+if SRC_DIR.exists() and str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from agronomy_agent.inference import (
+    DEFAULT_MODEL_CATALOG,
+    DEFAULT_RELEASES_MANIFEST,
+    download_catalog_model,
+    find_catalog_model,
+    install_llama_server_binary,
+)
+from agronomy_agent.runtime_profiles import DEFAULT_MODEL_CONFIG
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Download a Hugging Face model into the repo-local cache, optionally "
-            "binding the request to an exact model profile and revision."
+            "Download and SHA-256 verify a catalog GGUF model and the pinned "
+            "platform llama-server binary into the managed app-data directory."
         )
     )
-    parser.add_argument("--model", default=None)
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Catalog model ID (e.g. gemma-4-e2b-it, gemma-4-e4b-it).",
+    )
     parser.add_argument("--revision", default=None)
     parser.add_argument(
         "--model-config",
@@ -34,10 +48,40 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--cache-dir",
-        default=str(DEFAULT_CACHE_DIR),
+        "--app-data-dir",
+        default=None,
+        help="Managed app-data directory (defaults to per-user OS application data dir).",
     )
-    parser.add_argument("--local-dir", default=None)
+    parser.add_argument(
+        "--catalog",
+        default=DEFAULT_MODEL_CATALOG,
+        help="Path to model_catalog.json.",
+    )
+    parser.add_argument(
+        "--releases-manifest",
+        default=DEFAULT_RELEASES_MANIFEST,
+        help="Path to llama_server_releases.json.",
+    )
+    parser.add_argument(
+        "--mmproj",
+        action="store_true",
+        help="Also download and verify the optional multimodal projector (mmproj) GGUF.",
+    )
+    parser.add_argument(
+        "--skip-binary",
+        action="store_true",
+        help="Download only the GGUF model without installing the pinned llama-server binary.",
+    )
+    parser.add_argument(
+        "--binary-only",
+        action="store_true",
+        help="Install only the pinned llama-server binary without downloading a GGUF model.",
+    )
+    parser.add_argument(
+        "--platform",
+        default=None,
+        help="Explicit release platform key override (e.g. macos-arm64, linux-cuda-x64, win-vulkan-x64).",
+    )
     return parser
 
 
@@ -82,22 +126,49 @@ def resolve_download_request(args: argparse.Namespace) -> tuple[str, str | None]
     return model, revision
 
 
-def download_model(args: argparse.Namespace) -> str:
-    model, revision = resolve_download_request(args)
-    cache_dir = Path(args.cache_dir).resolve()
-    os.environ.setdefault("HF_HOME", str(cache_dir.parent))
-    path = snapshot_download(
-        repo_id=model,
-        revision=revision,
-        cache_dir=str(cache_dir),
-        local_dir=args.local_dir,
-    )
-    return str(path)
+def download_model(args: argparse.Namespace) -> dict[str, str | None]:
+    result: dict[str, str | None] = {}
+    if not getattr(args, "skip_binary", False):
+        binary = install_llama_server_binary(
+            app_data_dir=getattr(args, "app_data_dir", None),
+            manifest_path=getattr(args, "releases_manifest", DEFAULT_RELEASES_MANIFEST),
+            platform_key=getattr(args, "platform", None),
+        )
+        result["binary_path"] = str(binary.path)
+        result["binary_sha256"] = binary.sha256
+        result["release_tag"] = binary.release_tag
+        result["platform_key"] = binary.platform_key
+
+    if not getattr(args, "binary_only", False):
+        model, revision = resolve_download_request(args)
+        catalog_path = getattr(args, "catalog", DEFAULT_MODEL_CATALOG)
+        catalog_spec = find_catalog_model(model, catalog_path=catalog_path)
+        if catalog_spec is None:
+            raise ValueError(f"Model {model!r} is not in {catalog_path}")
+        if revision and revision != catalog_spec.revision:
+            raise ValueError(
+                f"Requested revision {revision} does not match pinned catalog revision "
+                f"{catalog_spec.revision} for {catalog_spec.model_id}"
+            )
+        spec = download_catalog_model(
+            catalog_spec.model_id,
+            app_data_dir=getattr(args, "app_data_dir", None),
+            catalog_path=catalog_path,
+            include_mmproj=bool(getattr(args, "mmproj", False)),
+        )
+        result["model_id"] = spec.model_id
+        result["model_revision"] = spec.model_revision
+        result["gguf_path"] = str(spec.gguf_path)
+        result["gguf_sha256"] = spec.expected_sha256
+        result["mmproj_path"] = str(spec.mmproj_path) if spec.mmproj_path else None
+        result["mmproj_sha256"] = spec.mmproj_expected_sha256
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    print(download_model(args))
+    payload = download_model(args)
+    print(json.dumps(payload, indent=2, sort_keys=True))
     return 0
 
 

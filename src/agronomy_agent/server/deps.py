@@ -16,6 +16,7 @@ from agronomy_agent.corpus_governance import (
     runtime_corpus_bundle_sha256,
     runtime_corpus_stat_fingerprint,
 )
+from agronomy_agent.inference import LlamaServerManager, discover_drop_in_ggufs
 from agronomy_agent.model_assets import pinned_model_assets
 from agronomy_agent.paths import repo_path
 from agronomy_agent.server import auth as server_auth
@@ -199,11 +200,14 @@ class AppContext:
     ephemeral_private_scanner: LocalAttachmentScanner = field(default_factory=LocalAttachmentScanner)
     local_pairing_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     spatial_pack_manager: SpatialPackManager | None = None
+    llama_server_manager: LlamaServerManager | None = None
 
     def __post_init__(self) -> None:
         app_data_dir = self.settings.resolved_app_data_dir
         if self.spatial_pack_manager is None:
             self.spatial_pack_manager = SpatialPackManager(app_data_dir=app_data_dir)
+        if self.llama_server_manager is None:
+            self.llama_server_manager = LlamaServerManager(app_data_dir=app_data_dir)
         refresh_local_layers(app_data_dir=app_data_dir)
 
     def get_spatial_pack_manager(self) -> SpatialPackManager:
@@ -370,6 +374,13 @@ class AppContext:
             return selected
         if self.settings.allow_model_id_override or selected in self.operator_model_ids:
             return selected
+        if self.settings.allow_local_dev_auth and selected.startswith("local:"):
+            drop_ins = {
+                spec.model_id
+                for spec in discover_drop_in_ggufs(app_data_dir=self.settings.resolved_app_data_dir)
+            }
+            if selected in drop_ins:
+                return selected
         raise HTTPException(
             status_code=409,
             detail=(

@@ -14,8 +14,8 @@ elif [ "$(uname -s)" = "Darwin" ]; then
 else
   STATE_DIR="$ROOT_DIR/.container-state/model-host"
 fi
-MODEL_ID=${AGRONOMY_AGENT_MODEL_ID:-mlx-community/gemma-4-e2b-it-4bit}
-MODEL_CONFIG=${AGRONOMY_AGENT_MODEL_CONFIG:-configs/model_gemma4_e2b_interface_v2.yaml}
+MODEL_ID=${AGRONOMY_AGENT_MODEL_ID:-gemma-4-e2b-it}
+MODEL_CONFIG=${AGRONOMY_AGENT_MODEL_CONFIG:-configs/model.yaml}
 MODEL_REVISION=${AGRONOMY_AGENT_MODEL_REVISION:-}
 case "$MODEL_CONFIG" in
   /*) MODEL_CONFIG_PATH=$MODEL_CONFIG ;;
@@ -28,19 +28,17 @@ else
   MODEL_PROBE_HOST=$MODEL_HOST
 fi
 MODEL_PORT=${AGRONOMY_AGENT_MODEL_PORT:-8081}
-MAX_TOKENS=${AGRONOMY_AGENT_MODEL_MAX_TOKENS:-640}
-PREFILL_STEP_SIZE=${AGRONOMY_AGENT_MODEL_PREFILL_STEP_SIZE:-2048}
-# Exact-request cache reuse can stall some Gemma/MLX-LM combinations. Keep the
-# stable release default at zero; advanced users can opt in per model.
-PROMPT_CACHE_SIZE=${AGRONOMY_AGENT_MODEL_PROMPT_CACHE_SIZE:-0}
+CONTEXT_SIZE=${AGRONOMY_AGENT_MODEL_CONTEXT_SIZE:-8192}
+N_GPU_LAYERS=${AGRONOMY_AGENT_MODEL_N_GPU_LAYERS:-99}
+PARALLEL_SLOTS=${AGRONOMY_AGENT_MODEL_PARALLEL_SLOTS:-1}
+PROMPT_CACHE_ENABLED=${AGRONOMY_AGENT_MODEL_PROMPT_CACHE_ENABLED:-true}
 DEFER_READINESS=${AGRONOMY_AGENT_MODEL_DEFER_READINESS:-false}
 PID_FILE="$STATE_DIR/model-host.pid"
 CONFIG_FILE="$STATE_DIR/model-host.config"
 IDENTITY_FILE="$STATE_DIR/model-host.identity.json"
 LOG_FILE="$STATE_DIR/logs/model-host.log"
-MLX_SERVER="$ROOT_DIR/.venv/bin/mlx_lm.server"
+PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
 SCREEN_NAME=${AGRONOMY_AGENT_MODEL_SCREEN_NAME:-open-agronomy-model-host}
-HUB_CACHE=${HF_HUB_CACHE:-"$ROOT_DIR/.hf_cache/hub"}
 
 mkdir -p "$STATE_DIR/logs"
 
@@ -70,17 +68,41 @@ service_pid() {
   cat "$PID_FILE"
 }
 
+resolve_runtime_paths() {
+  if [ ! -x "$PYTHON_BIN" ]; then
+    printf 'Python virtualenv is missing at %s. Create .venv and install requirements.txt first.\n' "$PYTHON_BIN" >&2
+    return 1
+  fi
+  LLAMA_SERVER_BIN=$(
+    PYTHONPATH="$ROOT_DIR/src" "$PYTHON_BIN" -c \
+      'from agronomy_agent.inference import resolve_llama_server_binary; print(resolve_llama_server_binary().path)'
+  ) || {
+    printf 'Verified llama-server binary is missing. Run scripts/download_model.py first.\n' >&2
+    return 1
+  }
+  GGUF_PATH=$(
+    PYTHONPATH="$ROOT_DIR/src" "$PYTHON_BIN" -c \
+      'import sys; from agronomy_agent.model_assets import resolve_catalog_or_dropin_model; rev = sys.argv[2] or None; print(resolve_catalog_or_dropin_model(sys.argv[1], revision=rev).gguf_path)' \
+      "$MODEL_ID" "$MODEL_REVISION"
+  ) || {
+    printf 'Verified GGUF model is missing for %s. Run scripts/download_model.py first.\n' "$MODEL_ID" >&2
+    return 1
+  }
+}
+
 expected_configuration() {
   printf '%s\n' \
+    "backend=llama-server" \
     "model_id=$MODEL_ID" \
     "model_config=$MODEL_CONFIG" \
     "model_revision=$MODEL_REVISION" \
     "parametric_adaptation=base_only" \
     "bind=$MODEL_HOST" \
     "port=$MODEL_PORT" \
-    "max_tokens=$MAX_TOKENS" \
-    "prefill_step_size=$PREFILL_STEP_SIZE" \
-    "prompt_cache_size=$PROMPT_CACHE_SIZE"
+    "context_size=$CONTEXT_SIZE" \
+    "n_gpu_layers=$N_GPU_LAYERS" \
+    "parallel_slots=$PARALLEL_SLOTS" \
+    "prompt_cache_enabled=$PROMPT_CACHE_ENABLED"
 }
 
 configuration_matches() {
@@ -96,11 +118,12 @@ record_configuration() {
 record_identity() {
   server_command=$1
   set -- \
-    "$ROOT_DIR/.venv/bin/python" "$ROOT_DIR/scripts/write_model_host_identity.py" \
+    "$PYTHON_BIN" "$ROOT_DIR/scripts/write_model_host_identity.py" \
     --output "$IDENTITY_FILE" \
     --model-config "$MODEL_CONFIG_PATH" \
     --model-id "$MODEL_ID" \
-    --hub-cache "$HUB_CACHE" \
+    --gguf-path "$GGUF_PATH" \
+    --binary-path "$LLAMA_SERVER_BIN" \
     --process-id "$(service_pid)" \
     --bind "$MODEL_HOST" \
     --port "$MODEL_PORT" \
@@ -115,11 +138,11 @@ wait_ready() {
   attempt=0
   while [ "$attempt" -lt 180 ]; do
     if curl --silent --fail --max-time 2 \
-      "http://${MODEL_PROBE_HOST}:${MODEL_PORT}/v1/models" >/dev/null 2>&1; then
+      "http://${MODEL_PROBE_HOST}:${MODEL_PORT}/health" >/dev/null 2>&1; then
       break
     fi
     if ! is_running; then
-      printf 'Host model exited before readiness. See %s\n' "$LOG_FILE" >&2
+      printf 'Host llama-server exited before readiness. See %s\n' "$LOG_FILE" >&2
       tail -n 40 "$LOG_FILE" >&2 || true
       return 1
     fi
@@ -127,82 +150,78 @@ wait_ready() {
     sleep 1
   done
   if [ "$attempt" -ge 180 ]; then
-    printf 'Timed out waiting for host model HTTP service. See %s\n' "$LOG_FILE" >&2
+    printf 'Timed out waiting for host llama-server /health. See %s\n' "$LOG_FILE" >&2
     return 1
   fi
-  printf 'Warming the host model with a real completion (cold Metal start can take several minutes).\n'
-  if ! curl --silent --fail --max-time 360 \
+  printf 'Verifying host llama-server completion at http://%s:%s/v1...\n' "$MODEL_PROBE_HOST" "$MODEL_PORT"
+  if ! curl --silent --fail --max-time 180 \
     --header 'Content-Type: application/json' \
-    --data '{"model":"default_model","messages":[{"role":"user","content":"Reply only READY."}],"max_tokens":8,"temperature":0,"stream":false}' \
+    --data "{\"model\":\"$MODEL_ID\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply only READY.\"}],\"max_tokens\":8,\"temperature\":0,\"stream\":false}" \
     "http://${MODEL_PROBE_HOST}:${MODEL_PORT}/v1/chat/completions" >/dev/null; then
-    printf 'Host model warm-up failed. See %s\n' "$LOG_FILE" >&2
+    printf 'Host llama-server warm-up failed. See %s\n' "$LOG_FILE" >&2
     tail -n 40 "$LOG_FILE" >&2 || true
     return 1
   fi
-  printf 'Host model ready at http://%s:%s/v1\n' "$MODEL_PROBE_HOST" "$MODEL_PORT"
+  printf 'Host llama-server ready at http://%s:%s/v1\n' "$MODEL_PROBE_HOST" "$MODEL_PORT"
 }
 
 start_server() {
-  if [ ! -x "$MLX_SERVER" ]; then
-    printf 'MLX-LM server is missing at %s. Create the repo venv and install requirements.txt first.\n' "$MLX_SERVER" >&2
-    return 1
-  fi
+  resolve_runtime_paths
   if is_running; then
     if configuration_matches; then
-      printf 'Host model already running with PID %s using bind %s.\n' "$(service_pid)" "$MODEL_HOST"
+      printf 'Host llama-server already running with PID %s using bind %s.\n' "$(service_pid)" "$MODEL_HOST"
       if [ "$DEFER_READINESS" = "true" ]; then
         return
       fi
       wait_ready
       return
     fi
-    printf 'Host model configuration changed; restarting for bind %s.\n' "$MODEL_HOST"
+    printf 'Host llama-server configuration changed; restarting for bind %s.\n' "$MODEL_HOST"
     stop_server
   fi
   rm -f "$PID_FILE"
   rm -f "$LOG_FILE"
-  set -- "$MLX_SERVER" \
-    --model "$MODEL_ID" \
+  set -- "$LLAMA_SERVER_BIN" \
+    -m "$GGUF_PATH" \
     --host "$MODEL_HOST" \
     --port "$MODEL_PORT" \
-    --max-tokens "$MAX_TOKENS" \
-    --temp 0 \
-    --top-p 0.9 \
-    --top-k 0 \
-    --chat-template-args '{"enable_thinking":false}' \
-    --prefill-step-size "$PREFILL_STEP_SIZE" \
-    --prompt-cache-size "$PROMPT_CACHE_SIZE"
+    --jinja \
+    -fa on \
+    --reasoning-budget 0 \
+    --reasoning-format deepseek \
+    -c "$CONTEXT_SIZE" \
+    -ngl "$N_GPU_LAYERS" \
+    -np "$PARALLEL_SLOTS"
+  if [ "$PROMPT_CACHE_ENABLED" = "false" ] || [ "$PROMPT_CACHE_ENABLED" = "0" ]; then
+    set -- "$@" --no-cache-prompt -sps 0.0
+  else
+    set -- "$@" --cache-reuse 256
+  fi
   SERVER_COMMAND=$*
   : >"$LOG_FILE"
   if uses_screen; then
     screen -S "$SCREEN_NAME" -X quit >/dev/null 2>&1 || true
     screen -dmS "$SCREEN_NAME" /bin/sh -c \
       'pid_file=$1; log_file=$2; shift 2; echo $$ >"$pid_file"; exec "$@" >>"$log_file" 2>&1' \
-      sh "$PID_FILE" "$LOG_FILE" /usr/bin/env \
-      "HF_HOME=${HF_HOME:-"$ROOT_DIR/.hf_cache"}" \
-      "HF_HUB_CACHE=${HF_HUB_CACHE:-"$ROOT_DIR/.hf_cache/hub"}" \
-      "$@"
+      sh "$PID_FILE" "$LOG_FILE" "$@"
     attempt=0
     while ! is_running && [ "$attempt" -lt 10 ]; do
       attempt=$((attempt + 1))
       sleep 1
     done
     if ! is_running; then
-      printf 'Host model service failed to start. See %s\n' "$LOG_FILE" >&2
+      printf 'Host llama-server failed to start. See %s\n' "$LOG_FILE" >&2
       tail -n 40 "$LOG_FILE" >&2 || true
       return 1
     fi
   else
-    nohup /usr/bin/env \
-      "HF_HOME=${HF_HOME:-"$ROOT_DIR/.hf_cache"}" \
-      "HF_HUB_CACHE=${HF_HUB_CACHE:-"$ROOT_DIR/.hf_cache/hub"}" \
-      "$@" >"$LOG_FILE" 2>&1 &
+    nohup "$@" >"$LOG_FILE" 2>&1 &
     echo "$!" >"$PID_FILE"
   fi
   record_configuration
   if [ "$DEFER_READINESS" = "true" ]; then
     record_identity "$SERVER_COMMAND"
-    printf 'Host model started on %s:%s; readiness is delegated to the isolated container path.\n' \
+    printf 'Host llama-server started on %s:%s; readiness is delegated to the isolated container path.\n' \
       "$MODEL_HOST" "$MODEL_PORT"
     return
   fi
@@ -214,7 +233,7 @@ start_server() {
 stop_server() {
   if ! is_running; then
     rm -f "$PID_FILE"
-    printf 'Host model is not running.\n'
+    printf 'Host llama-server is not running.\n'
     return
   fi
   pid=$(service_pid)
@@ -225,14 +244,14 @@ stop_server() {
     sleep 1
   done
   if is_running; then
-    printf 'Host model did not stop cleanly (PID %s).\n' "$pid" >&2
+    printf 'Host llama-server did not stop cleanly (PID %s).\n' "$pid" >&2
     return 1
   fi
   if uses_screen; then
     screen -S "$SCREEN_NAME" -X quit >/dev/null 2>&1 || true
   fi
   rm -f "$PID_FILE" "$CONFIG_FILE" "$IDENTITY_FILE"
-  printf 'Host model stopped.\n'
+  printf 'Host llama-server stopped.\n'
 }
 
 case "${1:-status}" in
@@ -241,10 +260,10 @@ case "${1:-status}" in
   restart) stop_server; start_server ;;
   status)
     if is_running; then
-      printf 'Host model running with PID %s on %s:%s (host client: http://127.0.0.1:%s/v1)\n' \
+      printf 'Host llama-server running with PID %s on %s:%s (host client: http://127.0.0.1:%s/v1)\n' \
         "$(service_pid)" "$MODEL_HOST" "$MODEL_PORT" "$MODEL_PORT"
     else
-      printf 'Host model is not running.\n'
+      printf 'Host llama-server is not running.\n'
       exit 1
     fi
     ;;

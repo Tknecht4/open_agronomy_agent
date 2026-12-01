@@ -6,14 +6,20 @@ import hmac
 import json
 import os
 import time
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Any
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from agronomy_agent.agent import load_model_config
+from agronomy_agent.inference import (
+    LlamaServerManager,
+    load_model_catalog,
+    resolve_external_llm_base_url,
+)
 from agronomy_agent.runtime_profiles import load_runtime_profile_registry
 from agronomy_agent.server.auth import csrf_token_from_session_cookie, requires_cookie_csrf
 from agronomy_agent.server.deps import AppContext, run_corpus_audit
@@ -37,9 +43,12 @@ from agronomy_agent.server.routers.geo import (
 from agronomy_agent.server.routers.sessions import register_session_routes
 from agronomy_agent.server.routers.system import register_system_routes
 from agronomy_agent.server.services.chat_service import (
+    _build_llm_generator,
     _session_turn_guard,
     preview_turn_readiness,
+    register_managed_llama_server_manager,
     run_turn,
+    stop_managed_llama_server_manager,
 )
 from agronomy_agent.server.services.geospatial_service import (
     REGION_LAYERS,
@@ -115,10 +124,27 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
             runtime_model_config.get("serving_model_id"),
             runtime_model_config.get("model_id"),
             runtime_model_config.get("assistant_model_id"),
-            runtime_model_config.get("draft_model_id"),
         )
         if model_id
     }
+    if settings.allow_local_dev_auth:
+        try:
+            _, catalog_specs = load_model_catalog()
+            for spec in catalog_specs:
+                answer_model_revisions.setdefault(spec.model_id, spec.revision)
+                operator_model_ids.add(spec.model_id)
+        except (OSError, ValueError):
+            pass
+
+    configured_backend = os.getenv(
+        "AGRONOMY_AGENT_MODEL_BACKEND",
+        str(runtime_model_config.get("backend") or "llama_server"),
+    ).strip().lower()
+    llama_server_manager = LlamaServerManager(app_data_dir=settings.resolved_app_data_dir)
+    register_managed_llama_server_manager(
+        llama_server_manager,
+        app_data_dir=settings.resolved_app_data_dir,
+    )
 
     ctx = AppContext(
         settings=settings,
@@ -131,20 +157,49 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
         answer_model_revisions=answer_model_revisions,
         operator_model_ids=operator_model_ids,
         selectable_runtime_rag_configs=selectable_runtime_rag_configs,
-        model_installation=ModelInstallation(),
+        model_installation=ModelInstallation(app_data_dir=settings.resolved_app_data_dir),
         model_installation_local=settings.allow_local_dev_auth
-        and (os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx").strip().lower() == "mlx"),
+        and not resolve_external_llm_base_url()
+        and (configured_backend in {"llama_server", "llama_server_local", "local", "native"}),
         job_execution={
             "backend": "database-recorded",
             "database_backend": settings.database_backend,
             "fail_open": False,
             "scope": "application_private",
         },
+        llama_server_manager=llama_server_manager,
     )
 
-    app = FastAPI(title="Open Agronomy Agent")
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        register_managed_llama_server_manager(
+            llama_server_manager,
+            app_data_dir=settings.resolved_app_data_dir,
+        )
+        should_warm = bool(getattr(fastapi_app.state, "warm_model", False)) or (
+            os.getenv("AGRONOMY_AGENT_WARM_MODEL", "").strip().lower() in {"1", "true", "yes", "on"}
+        )
+        if should_warm and not llama_server_manager.is_running:
+            _build_llm_generator(
+                serving_model_id,
+                runtime_model_config,
+                settings.model_config_path,
+                server_manager=llama_server_manager,
+                app_data_dir=settings.resolved_app_data_dir,
+            ).warmup()
+        try:
+            yield
+        finally:
+            stop_managed_llama_server_manager(
+                app_data_dir=settings.resolved_app_data_dir,
+                manager=llama_server_manager,
+            )
+
+    app = FastAPI(title="Open Agronomy Agent", lifespan=lifespan)
     app.state.trace_store = store
     app.state.app_context = ctx
+    app.state.llama_server_manager = llama_server_manager
+    app.state.warm_model = False
     app.state.local_pairing_consumed = False
 
     @app.middleware("http")

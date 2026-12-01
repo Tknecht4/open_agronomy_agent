@@ -99,10 +99,10 @@ profile to invalidate its in-memory session secret.
 - Profiles isolate accounts, fields, chats, feedback, and artifacts under the
   selected host-state directory and mount it at `/state`.
 - The application stores artifacts on that mounted filesystem and persists
-  workspace state in local SQLite. Postgres, Redis, and S3 backend selection are
-  not part of the image contract.
-- The native MLX model host is shared across profiles but retains only its
-  process identity and logs.
+  workspace state in local SQLite, with crash-safe `.zip` backup and restore.
+- The host `llama-server` (GGUF) model service is shared across profiles (or
+  pointed at an external `AGRONOMY_LLM_BASE_URL`) and retains only its process
+  identity and logs.
 - Verify the optional Prairie spatial pack separately, then extract it into
   the profile's `spatial-pack/` directory so it appears at
   `/state/spatial-pack`.

@@ -328,7 +328,7 @@ def build_manifest(root: Path, *, rag_config: str | Path = RAG_CONFIG) -> dict[s
             "model_protocol": "openai_compatible_http",
             "model_endpoint_path": "/v1/chat/completions",
             "model_weights_in_image": False,
-            "native_host_inference": "mlx_lm.server",
+            "native_host_inference": "llama-server",
             "apple_launcher": "container/apple.sh",
             "docker_launcher": "container/docker.sh",
             "docker_compose": "docker-compose.edge.yml",
@@ -337,7 +337,7 @@ def build_manifest(root: Path, *, rag_config: str | Path = RAG_CONFIG) -> dict[s
             "config_path": MODEL_CONFIG,
             "configured_model_id": (yaml.safe_load((root / MODEL_CONFIG).read_text(encoding="utf-8")) or {}).get("serving_model_id"),
             "included": False,
-            "reason": "MLX and Metal run natively on the macOS host; the Linux image calls the host over loopback-only HTTP.",
+            "reason": "Cross-platform llama-server (Metal/Vulkan/CUDA/CPU) runs natively on the host; the Linux image calls the host over loopback-only HTTP.",
         },
         "rag_config": str(rag_path.relative_to(root)),
         "corpus_policy_manifest": (

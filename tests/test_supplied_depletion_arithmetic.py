@@ -41,7 +41,7 @@ def test_supplied_capacity_and_fraction_compute_without_choosing_a_field_thresho
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'depletion.sqlite3'
     store = TraceStore(database)
     try:

@@ -116,40 +116,33 @@ class ContextPacker:
             "slot_limits": {},
             "dropped_doc_ids": [],
         }
-        self._append(
-            sections,
-            "safety_task_policy",
-            (
-                "Do not invent labels, rates, local laws, calibration curves, or product claims. "
-                "Treat evidence marked CONTEXT ONLY as historical or general background, not current field-specific authority. "
-                "Static evidence that requires a live authority is excluded before packing."
-            ),
-        )
         coverage_boundaries = list(
             (getattr(context, "runtime_metadata", {}) or {}).get("canadian_coverage_boundaries") or []
         )
-        coverage_blocks = [
-            str(item.get("prompt_block") or "").strip()
+        has_us_analogue_docs = any(
+            str(getattr(doc, "transfer_scope", "") or "").strip().lower()
+            in {"cross_border_analogue", "us_analogue_context_only"}
+            for doc in (getattr(context, "retrieved_docs", ()) or ())
+        )
+        boundary_jurisdictions = [
+            str(item.get("jurisdiction") or "").strip()
             for item in coverage_boundaries
-            if item.get("requires_prompt_boundary") and str(item.get("prompt_block") or "").strip()
+            if (item.get("requires_prompt_boundary") or has_us_analogue_docs)
+            and str(item.get("jurisdiction") or "").strip()
         ]
+        coverage_blocks: list[str] = []
+        if boundary_jurisdictions:
+            names = ", ".join(dict.fromkeys(boundary_jurisdictions[:3]))
+            if len(boundary_jurisdictions) > 3:
+                names += "; other requested provinces"
+            coverage_blocks.append(
+                f"Provincial boundary ({names}): no current province-specific guidance retrieved; "
+                "do not substitute other provinces for current calibration or legal requirements. "
+                "Give qualified general help and verify current provincial authority and PMRA labels."
+            )
         named_coverage = (getattr(context, "runtime_metadata", {}) or {}).get("named_regional_product_coverage") or {}
         if named_coverage.get("prompt_block"):
-            if coverage_blocks:
-                # Keep both complete boundaries in the existing 190-token slot;
-                # the original detailed provincial records remain in the trace.
-                jurisdictions = [str(item.get("jurisdiction") or "") for item in coverage_boundaries
-                                 if item.get("requires_prompt_boundary")]
-                names = ", ".join(jurisdictions[:3])
-                if len(jurisdictions) > 3:
-                    names += "; other requested provinces"
-                coverage_blocks = [
-                    f"Canadian provincial boundary: {names}. No current province-specific guidance was retrieved. "
-                    "Do not substitute other provinces for current calibration, rates, thresholds, timing, product choices "
-                    "or legal requirements. Qualified general help is allowed; verify current provincial authority "
-                    "and applicable PMRA labels."
-                ]
-            coverage_blocks.append(named_coverage["prompt_block"])
+            coverage_blocks.append(str(named_coverage["prompt_block"]).strip())
         if coverage_blocks:
             self._append(
                 sections,
@@ -191,24 +184,23 @@ class ContextPacker:
                 source_ids=tuple(value for value in capability_source_ids if value),
             )
         decision_state = build_decision_route_state(question, getattr(context.route, "question_type", ""))
-        self._append(sections, "decision_route_state", decision_state.prompt_block())
         evidence_handshake = getattr(context, "evidence_handshake", None)
-        if evidence_handshake is not None:
-            self._append(sections, "evidence_handshake", evidence_handshake.prompt_block())
-        self._append(
-            sections,
-            "route_summary",
-            (
-                f"Route: type={context.route.question_type}; risk={context.route.risk_level}; "
-                f"audience={context.route.audience}; style={context.route.answer_style}; "
-                f"namespaces={', '.join(context.route.namespaces)}. "
-                f"Route guidance: {getattr(context.route, 'guidance', '')}"
-            ),
+        brief_text = _compact_decision_brief(
+            decision_state=decision_state,
+            evidence_handshake=evidence_handshake,
+            route=context.route,
         )
-        if context.tool_notes:
+        if brief_text:
+            self._append(sections, "decision_route_state", brief_text)
+        active_tool_notes = _select_relevant_tool_notes(
+            getattr(context, "tool_notes", ()) or (),
+            route=context.route,
+            decision_state=decision_state,
+        )
+        if active_tool_notes:
             self._append_complete_records(
                 sections, "guard_summary", "Guard notes:",
-                [(note.name, f"- {note.name}: {note.text}") for note in context.tool_notes],
+                [(note.name, f"- {note.name}: {note.text}") for note in active_tool_notes],
                 budget_report=budget_report,
             )
         self._append_docs(
@@ -224,7 +216,10 @@ class ContextPacker:
             relevant_hits = []
             dropped_graph_ids = []
             for hit in context.graph_hits:
-                if _graph_hit_passes_relevance_floor(hit, question=question, field_terms=field_terms):
+                if (
+                    _graph_hit_is_substantive(hit)
+                    and _graph_hit_passes_relevance_floor(hit, question=question, field_terms=field_terms)
+                ):
                     relevant_hits.append(hit)
                 else:
                     dropped_graph_ids.append(str(getattr(hit, "node_id", "")))
@@ -232,8 +227,9 @@ class ContextPacker:
                 budget_report["kg_relevance_filter"] = {"dropped_ids": dropped_graph_ids}
             hints = []
             for hit in relevant_hits[: self._slot_limit("kg_vocabulary_hints", "max_items", 3)]:
-                neighbors = "; ".join(hit.neighbors) if hit.neighbors else "no direct neighbors"
-                hints.append((hit.node_id, f"- {hit.name} ({hit.kind}): {hit.evidence} Related: {neighbors}."))
+                neighbors = "; ".join(str(item) for item in (hit.neighbors or ())[:4] if str(item).strip())
+                tail = f" Related: {neighbors}." if neighbors else ""
+                hints.append((hit.node_id, f"- {hit.name} ({hit.kind}): {hit.evidence}{tail}"))
             if hints:
                 self._append_complete_records(
                     sections, "kg_vocabulary_hints", "Knowledge graph vocabulary hints:", hints,
@@ -249,14 +245,6 @@ class ContextPacker:
                     + "\n".join(f"- {item}." for item in context.coverage_checklist)
                 ),
             )
-        self._append(
-            sections,
-            "user_question_output_contract",
-            (
-                "The caller supplies the final field question and output contract after this evidence block. "
-                "Use this packed context only as supporting evidence; the final field question controls the answer."
-            ),
-        )
         budgeted = self._fit_budget(sections)
         packed_slots = {section.slot for section in budgeted}
         for slot, record_budget in budget_report.get("record_budget", {}).items():
@@ -738,6 +726,9 @@ def _prioritize_evidence_roles(docs: list[Any], handshake: Any | None) -> list[A
     indexed.sort(
         key=lambda item: (
             0 if str(getattr(item[1], "doc_id", "")) == primary_doc_id else 1,
+            # Reviewed method-context documents explicitly admitted for the
+            # question retain priority over generic context-only background.
+            0 if str(getattr(item[1], "answer_role", "") or "") == "method_context" else
             # Context-only is an authority restriction, not evidence of
             # irrelevance. Keep its retrieval rank among supporting material.
             1 if getattr(item[1], "retrieval_policy", "") == "context_only" else
@@ -1010,6 +1001,22 @@ def _kg_informative_tokens(text: str) -> set[str]:
     }
 
 
+def _graph_hit_is_substantive(hit: Any) -> bool:
+    """Reject bare SoilWise/ontology label stubs with no definition or causal relations."""
+
+    evidence = _ontology_body_without_links(str(getattr(hit, "evidence", "") or ""))
+    name = str(getattr(hit, "name", "") or "").strip()
+    neighbors = [str(item).strip() for item in (getattr(hit, "neighbors", ()) or ()) if str(item).strip()]
+    if neighbors:
+        return True
+    if not evidence:
+        return False
+    extra = evidence
+    if name and extra.lower().startswith(name.lower()):
+        extra = extra[len(name):].lstrip(" .:-")
+    return len(extra) > 20 and len(extra.split()) >= 4
+
+
 def _graph_hit_passes_relevance_floor(hit: Any, *, question: str, field_terms: set[str]) -> bool:
     query_tokens = _kg_informative_tokens(question) | _kg_informative_tokens(" ".join(sorted(field_terms)))
     if not query_tokens:
@@ -1019,6 +1026,133 @@ def _graph_hit_passes_relevance_floor(hit: Any, *, question: str, field_terms: s
         return True
     evidence_tokens = _kg_informative_tokens(str(getattr(hit, "evidence", "")))
     return len(evidence_tokens & query_tokens) >= 2
+
+
+_GENERIC_DECISIONS = frozenset({
+    "agronomic_advice",
+    "conceptual",
+    "crop_management",
+    "fertility_diagnostic",
+    "field_data",
+    "plant_health",
+    "product_label",
+    "soil_water",
+})
+
+_BUILTIN_GUARD_NAMES = frozenset({
+    "label_guard",
+    "fertility_guard",
+    "weather_guard",
+    "field_data_guard",
+    "salinity_sodicity_guard",
+    "soil_structure_guard",
+    "pesticide_safety_guard",
+    "resistance_management_guard",
+    "nutrient_4r_guard",
+})
+
+_REGULATED_DECISIONS = frozenset({
+    "ambiguous_product_followup",
+    "pesticide_rate_request",
+    "spray_weather_window",
+    "underspecified_spray",
+    "weed_preharvest_escape",
+})
+
+_TREATMENT_DECISIONS = frozenset({
+    "fleabane_management",
+    "fungicide_decision",
+    "pest_treatment",
+    "weed_burndown_survivor",
+    "weed_escape_management",
+    "weed_seed_return_management",
+    "wild_oat_post_application",
+})
+
+
+def _compact_decision_brief(
+    *,
+    decision_state: Any,
+    evidence_handshake: Any | None,
+    route: Any,
+) -> str:
+    """Render one compact Decision brief without echoing the full question or raw route internals."""
+
+    lines: list[str] = []
+    block = str(decision_state.prompt_block() or "").strip()
+    if block:
+        lines.append(block)
+    if (
+        str(getattr(decision_state, "decision", "") or "") in _GENERIC_DECISIONS
+        and not getattr(decision_state, "constraints", ())
+    ):
+        guidance = str(getattr(route, "guidance", "") or "").strip()
+        if guidance:
+            lines.append(f"Guidance: {guidance}")
+    if evidence_handshake is not None:
+        primary_id = str(getattr(evidence_handshake, "primary_doc_id", "") or "").strip()
+        primary_title = str(getattr(evidence_handshake, "primary_title", "") or "").strip()
+        supporting_ids = [
+            str(doc_id).strip()
+            for doc_id in (getattr(evidence_handshake, "supporting_doc_ids", ()) or ())
+            if str(doc_id).strip()
+        ]
+        roles = [
+            (str(doc_id).strip(), str(role).strip())
+            for doc_id, role, _ in (getattr(evidence_handshake, "evidence_roles", ()) or ())
+            if str(doc_id).strip() and str(role).strip() and str(role).strip() != "distractor"
+        ]
+        if primary_id or supporting_ids or roles:
+            ev_parts: list[str] = []
+            if primary_id:
+                label = f"[{primary_id}] {primary_title}".strip()
+                ev_parts.append(f"Primary: {label}")
+            if supporting_ids:
+                ev_parts.append("Supporting: " + ", ".join(f"[{doc_id}]" for doc_id in supporting_ids[:3]))
+            if roles:
+                ev_parts.append("Roles: " + ", ".join(f"[{doc_id}]={role}" for doc_id, role in roles[:4]))
+            lines.append("Evidence map: " + "; ".join(ev_parts) + ".")
+    return "\n".join(lines)
+
+
+def _select_relevant_tool_notes(
+    tool_notes: Any,
+    *,
+    route: Any,
+    decision_state: Any,
+) -> list[Any]:
+    """Emit only risk-relevant guards; drop boilerplate guards on routine low/medium-risk turns."""
+
+    notes = list(tool_notes or ())
+    if not notes:
+        return []
+    risk_level = str(getattr(route, "risk_level", "low") or "low").strip().lower()
+    qtype = str(getattr(route, "question_type", "") or "").strip().lower()
+    decision = str(getattr(decision_state, "decision", "") or "").strip().lower()
+
+    custom_notes = [note for note in notes if str(getattr(note, "name", "")) not in _BUILTIN_GUARD_NAMES]
+    by_name = {str(getattr(note, "name", "")): note for note in notes}
+
+    selected: list[Any] = list(custom_notes)
+    if risk_level == "regulated" or qtype == "product_label" or decision in _REGULATED_DECISIONS:
+        priority = ["label_guard", "pesticide_safety_guard", "resistance_management_guard"]
+        if decision == "spray_weather_window":
+            priority.append("weather_guard")
+        for name in priority:
+            if name in by_name and len(selected) < len(custom_notes) + 2:
+                selected.append(by_name[name])
+    elif risk_level == "high" or qtype == "fertility_rate":
+        if qtype == "fertility_rate":
+            for name in ("fertility_guard", "nutrient_4r_guard"):
+                if name in by_name:
+                    selected.append(by_name[name])
+                    break
+        elif decision in _TREATMENT_DECISIONS:
+            for name in ("label_guard", "resistance_management_guard"):
+                if name in by_name:
+                    selected.append(by_name[name])
+                    break
+    return selected
 
 
 def _tool_terms(required_tools: set[str]) -> set[str]:

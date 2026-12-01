@@ -17,10 +17,14 @@ from agronomy_agent.corpus_governance import audit_runtime_corpora
 REQUIRED_RUNTIME_ENV = {
     "AGRONOMY_AGENT_DB_PATH=/state/db/open-agronomy.sqlite3",
     "AGRONOMY_AGENT_STATIC_DIR=/app/frontend/dist",
-    "AGRONOMY_AGENT_MODEL_BACKEND=mlx_http",
     "AGRONOMY_AGENT_GEO_CACHE_DIR=/state/cache/geo",
     "AGRONOMY_AGENT_AGNO_INDEX_CACHE_DIR=/state/cache/agno_lexical_index",
     "AGRONOMY_AGENT_TOOL_CACHE_ROOT=/state/cache/public_tools",
+}
+ALLOWED_MODEL_BACKEND_ENV = {
+    "AGRONOMY_AGENT_MODEL_BACKEND=openai_compatible",
+    "AGRONOMY_AGENT_MODEL_BACKEND=http",
+    "AGRONOMY_AGENT_MODEL_BACKEND=mlx_http",
 }
 
 GEOSPATIAL_LINEAGE_MANIFESTS = (
@@ -285,9 +289,15 @@ def validate(root: Path, runtime_manifest_path: Path | None = None) -> dict[str,
     )
     if not all(command in containerfile for command in runtime_access_commands):
         errors.append("Containerfile must make bundled runtime assets readable by the app user")
+    normalized_containerfile = containerfile.replace(" \\\n", " ")
     for value in REQUIRED_RUNTIME_ENV:
-        if value not in containerfile.replace(" \\\n", " "):
+        if value not in normalized_containerfile:
             errors.append(f"Containerfile is missing runtime environment contract: {value}")
+    if not any(value in normalized_containerfile for value in ALLOWED_MODEL_BACKEND_ENV):
+        errors.append(
+            "Containerfile is missing HTTP model backend contract "
+            "(expected AGRONOMY_AGENT_MODEL_BACKEND=openai_compatible|http|mlx_http)"
+        )
 
     for entry in manifest.get("control_files") or []:
         path = str(entry.get("path") or "")

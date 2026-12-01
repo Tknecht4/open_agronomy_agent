@@ -83,7 +83,7 @@ def build_release(
             },
             "application_port": 8080,
             "persistent_mount": "/state",
-            "model_protocol": "OpenAI-compatible HTTP to native MLX host",
+            "model_protocol": "OpenAI-compatible HTTP to native llama-server host",
             "model_weights_in_archive": False,
             "translation_validation": translation_validation.name,
         },

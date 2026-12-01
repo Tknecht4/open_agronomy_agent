@@ -71,17 +71,26 @@ def _excluded(relative: str, patterns: list[str]) -> bool:
 
 
 def _contains_literal(path: Path, literal: str) -> bool:
-    needle = literal.encode("utf-8")
-    if not needle:
-        return False
+    return bool(_find_literals(path, [literal]))
+
+
+def _find_literals(path: Path, literals: list[str]) -> list[str]:
+    needles = [(lit, lit.encode("utf-8")) for lit in literals if lit]
+    if not needles:
+        return []
+    max_overlap = max(len(needle) for _, needle in needles) - 1
+    found: set[str] = set()
     overlap = b""
     with path.open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             value = overlap + block
-            if needle in value:
-                return True
-            overlap = value[-(len(needle) - 1) :] if len(needle) > 1 else b""
-    return False
+            for lit, needle in needles:
+                if lit not in found and needle in value:
+                    found.add(lit)
+            if len(found) == len(needles):
+                break
+            overlap = value[-max_overlap:] if max_overlap > 0 else b""
+    return [lit for lit, _ in needles if lit in found]
 
 
 def _build_timestamp() -> str:
@@ -154,20 +163,34 @@ def _validate_scope(files: list[Path], manifest: dict[str, Any]) -> None:
         str(value) for value in manifest.get("allowed_forbidden_content_paths") or []
     }
     prefix_bytes = {prefix: 0 for prefix in normalized_prefix_budgets}
+    literal_targets: list[tuple[Path, str]] = []
     for path in files:
         relative = _relative(path)
-        if path.stat().st_size > maximum:
-            errors.append(f"oversized:{relative}:{path.stat().st_size}")
+        size = path.stat().st_size
+        if size > maximum:
+            errors.append(f"oversized:{relative}:{size}")
         for prefix in prefix_bytes:
             if relative.startswith(prefix):
-                prefix_bytes[prefix] += path.stat().st_size
+                prefix_bytes[prefix] += size
         for prefix in forbidden:
             if relative.startswith(prefix) and not any(relative.startswith(value) for value in exceptions):
                 errors.append(f"forbidden_prefix:{relative}")
-        if relative not in forbidden_content_exceptions:
-            for literal in forbidden_literals:
-                if _contains_literal(path, literal):
-                    errors.append(f"forbidden_content:{relative}:{literal}")
+        if relative not in forbidden_content_exceptions and forbidden_literals:
+            literal_targets.append((path, relative))
+    if literal_targets:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _scan_one(item: tuple[Path, str]) -> list[str]:
+            p, rel = item
+            return [f"forbidden_content:{rel}:{lit}" for lit in _find_literals(p, forbidden_literals)]
+
+        if len(literal_targets) <= 4:
+            for item in literal_targets:
+                errors.extend(_scan_one(item))
+        else:
+            with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+                for found_errors in pool.map(_scan_one, literal_targets):
+                    errors.extend(found_errors)
     for prefix, total_bytes in prefix_bytes.items():
         if total_bytes > normalized_prefix_budgets[prefix]:
             errors.append(
@@ -249,14 +272,22 @@ def build(destination: Path, manifest_path: Path = DEFAULT_MANIFEST) -> dict[str
     _validate_destination_inventory(destination, {_relative(source) for source in files})
 
     require_public_paths([destination / _relative(source) for source in files], root=destination)
-    records: list[dict[str, Any]] = []
-    total_bytes = 0
-    for source in files:
-        relative = _relative(source)
-        target = destination / relative
-        size = target.stat().st_size
-        total_bytes += size
-        records.append({"path": relative, "bytes": size, "sha256": _sha256(target)})
+    rel_targets = [(_relative(source), destination / _relative(source)) for source in files]
+    if len(rel_targets) <= 4:
+        records = [
+            {"path": rel, "bytes": target.stat().st_size, "sha256": _sha256(target)}
+            for rel, target in rel_targets
+        ]
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _record_one(item: tuple[str, Path]) -> dict[str, Any]:
+            rel, target = item
+            return {"path": rel, "bytes": target.stat().st_size, "sha256": _sha256(target)}
+
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            records = list(pool.map(_record_one, rel_targets))
+    total_bytes = sum(int(row["bytes"]) for row in records)
 
     receipt = {
         "schema_version": "open_agronomy_agent.public_repository_receipt.v1",

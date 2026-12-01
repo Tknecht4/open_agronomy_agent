@@ -357,13 +357,21 @@ _DOMAIN_RULES: tuple[_DomainRule, ...] = (
 )
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2048)
+def _compile_capsule_re(pattern: str, ignorecase: bool = True) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE if ignorecase else 0)
+
+
 def build_decision_capsule(question: str, *, crop: str | None = None) -> DecisionCapsule:
     lower = " ".join(question.lower().split())
     scored: list[tuple[int, int, _DomainRule]] = []
     for order, rule in enumerate(_DOMAIN_RULES):
         if rule.name == "clubroot_containment" and not clubroot_workflow_applicable(question):
             continue
-        score = sum(weight for pattern, weight in rule.signals if re.search(pattern, lower, re.IGNORECASE))
+        score = sum(weight for pattern, weight in rule.signals if _compile_capsule_re(pattern, True).search(lower))
         scored.append((score, -order, rule))
     score, _, rule = max(scored, key=lambda item: (item[0], item[1]))
     if score < 4:
@@ -419,8 +427,9 @@ def _domain_topics(domain: str) -> tuple[str, ...]:
     }.get(domain, ())
 
 
-def _decision_action(lower: str) -> str:
-    patterns: tuple[tuple[str, str], ...] = (
+_DECISION_ACTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern))
+    for name, pattern in (
         ("select_or_purchase", r"\b(?:buy|purchase|order|select|choose|discount|worthwhile)\b"),
         ("plant_or_establish", r"\b(?:plant|transplant|establish|replant)\w*\b"),
         ("harvest_or_hold", r"\b(?:harvest|hold|segregate|wash)\w*\b"),
@@ -428,7 +437,11 @@ def _decision_action(lower: str) -> str:
         ("diagnose", r"\b(?:diagnos|identify|cause|symptom)\w*\b"),
         ("interpret", r"\b(?:interpret|mean|enough reason|substitute)\b"),
     )
-    return next((name for name, pattern in patterns if re.search(pattern, lower)), "advise")
+)
+
+
+def _decision_action(lower: str) -> str:
+    return next((name for name, pattern in _DECISION_ACTION_PATTERNS if pattern.search(lower)), "advise")
 
 
 def _decision_clause(question: str) -> str:

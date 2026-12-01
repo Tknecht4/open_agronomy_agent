@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://open.alberta.ca/dataset/d71d87cc-a740-4db9-98a3-ec552d3743c0",
+  "download_url": "https://open.alberta.ca/dataset/d71d87cc-a740-4db9-98a3-ec552d3743c0/resource/9c88fbb1-9425-4d68-a062-59bf93189291/download/2007-518-19.pdf",
+  "fetched_at": "2026-11-30T03:51:55+00:00",
+  "license_identifier": "Open Government Licence - Alberta",
+  "license_status": "redistributable",
+  "raw_bytes": 140317,
+  "raw_path": "data/raw/canada_agronomy/ab_perennial_forages_saline_seeps_2007/source.pdf",
+  "raw_sha256": "9a28a35408bc64b11bfb18805ca203758d8715bd9704983c48b25b50b62de596",
+  "source_id": "ab_perennial_forages_saline_seeps_2007"
+}

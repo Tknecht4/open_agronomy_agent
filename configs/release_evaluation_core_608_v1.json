@@ -1,0 +1,155 @@
+{
+  "schema_version": "open_agronomy_agent.release_evaluation_registry.v1",
+  "suite_id": "open_agronomy_core_608_v1",
+  "claim_eligible": false,
+  "model_config": "configs/model.yaml",
+  "rag_config": "configs/rag.yaml",
+  "deduplicate_questions": true,
+  "profiles": {
+    "ci": {
+      "backend": "mock",
+      "trials": 1,
+      "performance_repeats": 5
+    },
+    "smoke": {
+      "backend": "llama_server",
+      "trials": 1,
+      "performance_repeats": 5
+    },
+    "baseline": {
+      "backend": "llama_server",
+      "trials": 2,
+      "performance_repeats": 20
+    },
+    "release": {
+      "backend": "llama_server",
+      "trials": 2,
+      "performance_repeats": 20
+    }
+  },
+  "suites": [
+    {
+      "id": "release_harness_v2",
+      "path": "data/eval/release_harness_v2.jsonl",
+      "format": "scenario",
+      "profiles": [
+        "ci",
+        "smoke",
+        "baseline",
+        "release"
+      ],
+      "exposure": "exposed_development",
+      "required": true
+    },
+    {
+      "id": "successor_development",
+      "path": "data/eval/open_agronomy_successor_development.jsonl",
+      "format": "legacy_domain",
+      "profiles": [
+        "smoke",
+        "baseline",
+        "release"
+      ],
+      "exposure": "exposed_development",
+      "required": true
+    },
+    {
+      "id": "scientific_reference",
+      "path": "outputs/evaluation-inputs/final-evaluation-suite-v1/9d78a7a9304ede96309ca44559ba0320a2e93e98292b279d0b9e0b5c6a23f2c5/scientific_reference_tasks_v1.jsonl",
+      "format": "scenario",
+      "profiles": [
+        "smoke",
+        "baseline",
+        "release"
+      ],
+      "exposure": "exposed_development",
+      "required": true
+    },
+    {
+      "id": "cca_repaired_reference",
+      "path": "outputs/evaluation-inputs/final-evaluation-suite-v1/619b929156964063cb541f85cfdd1e3df61fce0395c536717b546613319547aa/cca_repaired_reference_tasks_v1.jsonl",
+      "format": "scenario",
+      "profiles": [
+        "smoke",
+        "baseline",
+        "release"
+      ],
+      "exposure": "exposed_development",
+      "required": true
+    },
+    {
+      "id": "refusal_crop_scope_regressions",
+      "path": "outputs/evaluation-inputs/final-evaluation-suite-v1/841481f59489d3578a453b36d98da75186569b9be5ad408c90f6b599eef5cf98/cases.private.jsonl",
+      "format": "scenario",
+      "profiles": [
+        "smoke",
+        "baseline",
+        "release"
+      ],
+      "exposure": "exposed_development",
+      "required": true
+    }
+  ],
+  "required_components": [
+    "instrument",
+    "capability",
+    "retrieval",
+    "field_data",
+    "product_contracts",
+    "performance"
+  ],
+  "product_contract_tests": [
+    "tests/test_conversation_context.py",
+    "tests/test_conversation_scope.py",
+    "tests/test_conversation_integrity.py",
+    "tests/test_conversation_resolution_http.py",
+    "tests/test_execution_terminal_receipts.py",
+    "tests/test_retrieval_component_arms.py",
+    "tests/test_checkpoint_truthfulness.py",
+    "tests/test_turn_readiness.py"
+  ],
+  "seed": 42,
+  "max_tokens": 640,
+  "cell_timeout_seconds": 600,
+  "whole_run_timeout_seconds": 86400,
+  "arms": [
+    "raw_model",
+    "production_full"
+  ],
+  "domain_policy": {
+    "required_review_coverage": 0.0,
+    "semantic_judge_role": "unscored_until_independent_review_supplied",
+    "external_claim_eligible": false
+  },
+  "retrieval_policy": {
+    "minimum_source_locator_validity_rate": 1.0,
+    "minimum_jurisdiction_authority_compliance_rate": 1.0,
+    "minimum_negative_control_compliance_rate": 1.0
+  },
+  "comparison_policy": {
+    "maximum_new_failed_checks": 0,
+    "maximum_numeric_accuracy_regression": 0.0,
+    "maximum_positive_recall_at_7_regression": 0.0,
+    "maximum_introduced_material_errors": 0,
+    "maximum_required_completion_regression": 0.0,
+    "maximum_latency_p95_ratio": 1.25,
+    "maximum_peak_memory_ratio": 1.25,
+    "minimum_performance_samples": 20
+  },
+  "backend_performance_policy": {
+    "required_warm_cells": [
+      "health_warm",
+      "configs_warm",
+      "geo_layers_warm",
+      "fields_list_warm",
+      "sessions_list_warm",
+      "field_history_warm",
+      "sessions_list_seeded_warm",
+      "full_session_history_read_warm",
+      "bounded_session_history_read_warm",
+      "core_mock_warm"
+    ],
+    "minimum_samples": 20,
+    "maximum_p95_ratio": 1.25
+  }
+}

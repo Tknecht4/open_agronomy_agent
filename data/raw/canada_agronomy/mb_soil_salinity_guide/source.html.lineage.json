@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/environment/soil-management/soil-management-guide/soil-salinity.html",
+  "download_url": "https://www.gov.mb.ca/agriculture/environment/soil-management/soil-management-guide/soil-salinity.html",
+  "fetched_at": "2026-11-30T03:51:55+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 65903,
+  "raw_path": "data/raw/canada_agronomy/mb_soil_salinity_guide/source.html",
+  "raw_sha256": "7882c1183e4e772733845a98e5fd7b6b24d1ce4c0d36ee61bd7aa82bc27579b0",
+  "source_id": "mb_soil_salinity_guide"
+}

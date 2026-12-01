@@ -1,24 +1,2945 @@
 {
   "nodes": [
-    {"id": "crop_corn", "name": "corn", "kind": "crop", "description": "Major row crop with fertility, disease, insect, and herbicide decisions tied to growth stage.", "aliases": ["maize"]},
-    {"id": "crop_soybean", "name": "soybean", "kind": "crop", "description": "Legume crop where variety, disease pressure, iron chlorosis risk, and herbicide tolerance traits often shape advice.", "aliases": ["soybeans"]},
-    {"id": "nutrient_n", "name": "nitrogen", "kind": "nutrient", "description": "Mobile macronutrient; recommendations depend on crop uptake timing, credits, yield goal, and loss risk.", "aliases": ["N", "nitrate"]},
-    {"id": "nutrient_p", "name": "phosphorus", "kind": "nutrient", "description": "Relatively immobile nutrient interpreted through calibrated soil-test methods and crop removal.", "aliases": ["P", "phosphate"]},
-    {"id": "soil_ph", "name": "soil pH", "kind": "soil property", "description": "Controls nutrient availability, herbicide behavior, and risks such as soybean iron deficiency chlorosis.", "aliases": ["pH"]},
-    {"id": "constraint_label", "name": "current local product label", "kind": "constraint", "description": "Legal and stewardship source for crop, site, pest, rate, timing, buffer, and restriction decisions.", "aliases": ["label", "registration"]},
-    {"id": "constraint_weather", "name": "spray weather window", "kind": "constraint", "description": "Wind, rain, temperature, and inversion context affecting application safety and efficacy.", "aliases": ["wind", "rainfast", "drift"]},
-    {"id": "disease_gls", "name": "gray leaf spot", "kind": "disease", "description": "Corn foliar disease with rectangular lesions; fungicide decisions require stage, severity, hybrid risk, and weather.", "aliases": ["GLS"]},
-    {"id": "issue_idc", "name": "iron deficiency chlorosis", "kind": "plant health issue", "description": "Soybean chlorosis risk associated with high pH, carbonate, wet soils, nitrate, salinity, and variety susceptibility.", "aliases": ["IDC"]},
-    {"id": "workflow_vra", "name": "variable-rate prescription", "kind": "workflow", "description": "Data workflow that converts validated field layers and zones into auditable application recommendations.", "aliases": ["VRA", "prescription"]}
+    {
+      "id": "crop_corn",
+      "name": "corn",
+      "kind": "crop",
+      "description": "Major row crop with fertility, disease, insect, and herbicide decisions tied to growth stage and heat units.",
+      "aliases": [
+        "maize",
+        "grain corn",
+        "silage corn"
+      ],
+      "labels_fr": [
+        "maïs",
+        "maïs-grain"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_soybean",
+      "name": "soybean",
+      "kind": "crop",
+      "description": "Legume oilseed crop where variety maturity, rhizobium nodulation, iron chlorosis risk, and disease pressure shape management.",
+      "aliases": [
+        "soybeans",
+        "soya"
+      ],
+      "labels_fr": [
+        "soya",
+        "soja"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "nutrient_n",
+      "name": "nitrogen",
+      "kind": "nutrient",
+      "description": "Mobile macronutrient; recommendations depend on soil nitrate test, crop uptake timing, legume credits, yield goal, and loss risk.",
+      "aliases": [
+        "N",
+        "nitrate",
+        "soil nitrogen",
+        "ammonium",
+        "urea",
+        "UAN",
+        "anhydrous ammonia"
+      ],
+      "labels_fr": [
+        "azote",
+        "nitrate"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_p",
+      "name": "phosphorus",
+      "kind": "nutrient",
+      "description": "Relatively immobile macronutrient interpreted through calibrated soil-test methods, seed-row safety, and crop removal.",
+      "aliases": [
+        "P",
+        "phosphate",
+        "P2O5",
+        "MAP",
+        "monoammonium phosphate"
+      ],
+      "labels_fr": [
+        "phosphore",
+        "phosphate"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_ph",
+      "name": "soil pH",
+      "kind": "soil property",
+      "description": "Measures soil acidity or alkalinity and controls nutrient availability, herbicide persistence, clubroot pressure, and iron chlorosis risk.",
+      "aliases": [
+        "pH",
+        "soil acidity",
+        "soil alkalinity",
+        "acidic soil",
+        "alkaline soil",
+        "calcareous soil"
+      ],
+      "labels_fr": [
+        "pH du sol",
+        "acidité du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "fertility"
+      ]
+    },
+    {
+      "id": "constraint_label",
+      "name": "current local product label",
+      "kind": "constraint",
+      "description": "Legal and stewardship authority for registered crop, site, pest, application rate, timing, buffer zone, and pre-harvest interval decisions.",
+      "aliases": [
+        "label",
+        "registration",
+        "pesticide label",
+        "PMRA label",
+        "product label"
+      ],
+      "labels_fr": [
+        "étiquette du produit",
+        "homologation"
+      ],
+      "namespaces": [
+        "label_boundary",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "constraint_weather",
+      "name": "spray weather window",
+      "kind": "constraint",
+      "description": "Wind speed, rainfall, temperature, humidity, and thermal inversion context governing pesticide application safety and efficacy.",
+      "aliases": [
+        "wind",
+        "rainfast",
+        "drift",
+        "spray drift",
+        "temperature inversion"
+      ],
+      "labels_fr": [
+        "fenêtre de pulvérisation",
+        "dérive de pulvérisation"
+      ],
+      "namespaces": [
+        "product_stewardship",
+        "label_boundary"
+      ]
+    },
+    {
+      "id": "disease_gls",
+      "name": "gray leaf spot",
+      "kind": "disease",
+      "description": "Corn foliar fungal disease causing rectangular tan lesions between leaf veins; fungicide decisions require growth stage, severity, hybrid risk, and weather.",
+      "aliases": [
+        "GLS",
+        "grey leaf spot",
+        "rectangular corn leaf lesions"
+      ],
+      "labels_fr": [
+        "tache grise du maïs"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "issue_idc",
+      "name": "iron deficiency chlorosis",
+      "kind": "plant health issue",
+      "description": "Soybean interveinal yellowing on upper leaves associated with high pH, carbonates, wet soils, elevated nitrate, soil salinity, and variety susceptibility.",
+      "aliases": [
+        "IDC",
+        "iron chlorosis",
+        "soybean yellowing",
+        "interveinal chlorosis"
+      ],
+      "labels_fr": [
+        "chlorose ferrique"
+      ],
+      "namespaces": [
+        "plant_health",
+        "soil_health",
+        "fertility"
+      ]
+    },
+    {
+      "id": "workflow_vra",
+      "name": "variable-rate prescription",
+      "kind": "workflow",
+      "description": "Precision agriculture workflow converting validated field management zones, soil tests, and yield layers into auditable variable-rate application prescriptions.",
+      "aliases": [
+        "VRA",
+        "prescription",
+        "variable rate application",
+        "variable rate fertility",
+        "management zones"
+      ],
+      "labels_fr": [
+        "application à taux variable",
+        "prescription à taux variable"
+      ],
+      "namespaces": [
+        "precision_ag",
+        "fertility",
+        "field_data_boundary"
+      ]
+    },
+    {
+      "id": "crop_canola",
+      "name": "canola",
+      "kind": "crop",
+      "description": "Major Western Canadian brassica oilseed crop with high sulphur and nitrogen demand and sensitivity to flea beetles, clubroot, blackleg, and sclerotinia.",
+      "aliases": [
+        "rapeseed",
+        "Brassica napus",
+        "oilseed rape",
+        "argentine canola"
+      ],
+      "labels_fr": [
+        "canola",
+        "colza"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_spring_wheat",
+      "name": "spring wheat",
+      "kind": "crop",
+      "description": "Primary Canadian Prairie cereal crop managed for grain yield and protein through balanced nitrogen fertility, seeding rate, and fusarium head blight protection.",
+      "aliases": [
+        "CWRS",
+        "hard red spring wheat",
+        "wheat",
+        "CPS wheat"
+      ],
+      "labels_fr": [
+        "blé de printemps",
+        "blé"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_winter_wheat",
+      "name": "winter wheat",
+      "kind": "crop",
+      "description": "Fall-seeded cereal crop requiring timely early-autumn establishment, stubble snow-trapping for winter survival, and early spring nitrogen top-dressing.",
+      "aliases": [
+        "fall wheat",
+        "hard red winter wheat",
+        "CWRW"
+      ],
+      "labels_fr": [
+        "blé d'automne",
+        "blé d'hiver"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_durum_wheat",
+      "name": "durum wheat",
+      "kind": "crop",
+      "description": "Amber durum cereal grown in brown and dark brown Prairie soil zones with elevated susceptibility to fusarium head blight and ergot.",
+      "aliases": [
+        "durum",
+        "CWAD",
+        "amber durum"
+      ],
+      "labels_fr": [
+        "blé dur"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_barley",
+      "name": "barley",
+      "kind": "crop",
+      "description": "Versatile Canadian feed and malt cereal crop with strong relative salinity tolerance and strict nitrogen limits when grown for malting quality.",
+      "aliases": [
+        "malt barley",
+        "feed barley",
+        "spring barley"
+      ],
+      "labels_fr": [
+        "orge",
+        "orge brassicole"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_oats",
+      "name": "oats",
+      "kind": "crop",
+      "description": "Cool-season Canadian milling and feed cereal adapted to moist soils with moderate nitrogen requirements to avoid lodging.",
+      "aliases": [
+        "oat",
+        "milling oats"
+      ],
+      "labels_fr": [
+        "avoine"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_field_pea",
+      "name": "field pea",
+      "kind": "crop",
+      "description": "Cool-season pulse legume that fixes atmospheric nitrogen with rhizobium inoculant and requires wide rotations to limit aphanomyces root rot and mycosphaerella.",
+      "aliases": [
+        "field peas",
+        "yellow pea",
+        "green pea",
+        "dry pea",
+        "peas"
+      ],
+      "labels_fr": [
+        "pois de grande culture",
+        "pois sec"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_lentil",
+      "name": "lentil",
+      "kind": "crop",
+      "description": "Pulse legume grown mainly in semi-arid Prairie zones that fixes nitrogen via rhizobia and is sensitive to waterlogging, salinity, aphanomyces, and anthracnose.",
+      "aliases": [
+        "lentils",
+        "red lentil",
+        "green lentil"
+      ],
+      "labels_fr": [
+        "lentille"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_flax",
+      "name": "flax",
+      "kind": "crop",
+      "description": "Prairie oilseed crop with strong mycorrhizal dependence, low seed-row fertilizer tolerance, and sensitivity to zinc deficiency and pasmo.",
+      "aliases": [
+        "flaxseed",
+        "linseed"
+      ],
+      "labels_fr": [
+        "lin"
+      ],
+      "namespaces": [
+        "crop_management",
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "crop_alfalfa",
+      "name": "alfalfa",
+      "kind": "crop",
+      "description": "Deep-rooted perennial forage legume valued for nitrogen fixation, high water use in dryland saline seep recharge zones, and soil structure improvement.",
+      "aliases": [
+        "lucerne",
+        "perennial forage legume"
+      ],
+      "labels_fr": [
+        "luzerne"
+      ],
+      "namespaces": [
+        "crop_management",
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "pest_flea_beetle",
+      "name": "flea beetle",
+      "kind": "pest",
+      "description": "Small jumping crucifer beetles that chew shot-hole pits in emerging canola cotyledons and stems; foliar action threshold is commonly 25 percent cotyledon defoliation.",
+      "aliases": [
+        "flea beetles",
+        "crucifer flea beetle",
+        "striped flea beetle",
+        "shot-holing",
+        "shot holing",
+        "cotyledon pitting",
+        "pitted cotyledons",
+        "canola flea beetle"
+      ],
+      "labels_fr": [
+        "altise des crucifères",
+        "altise"
+      ],
+      "aliases_fr": [
+        "criblure des cotylédons"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_bertha_armyworm",
+      "name": "bertha armyworm",
+      "kind": "pest",
+      "description": "Climbing noctuid caterpillar that defoliates canola leaves and chews green pods in mid-to-late summer; managed via pheromone trap monitoring and larval sweep counts.",
+      "aliases": [
+        "bertha armyworms",
+        "Mamestra configurata",
+        "pod feeding caterpillar"
+      ],
+      "labels_fr": [
+        "légionnaire bertha"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_wheat_midge",
+      "name": "wheat midge",
+      "kind": "pest",
+      "description": "Tiny orange fly that lays eggs on emerging wheat heads at dusk; larvae shrivel developing kernels between heading and early anthesis.",
+      "aliases": [
+        "orange wheat blossom midge",
+        "Sitodiplosis mosellana",
+        "midge tolerant wheat"
+      ],
+      "labels_fr": [
+        "cécidomyie orangée du blé"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_pea_aphid",
+      "name": "pea aphid",
+      "kind": "pest",
+      "description": "Sap-feeding green aphid colonizing field pea and lentil tips during flowering and pod fill; economic thresholds are based on sweep-net or plant-tip counts.",
+      "aliases": [
+        "pea aphids",
+        "Acyrthosiphon pisum",
+        "aphids on peas"
+      ],
+      "labels_fr": [
+        "puceron du pois"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_grasshopper",
+      "name": "grasshopper",
+      "kind": "pest",
+      "description": "Chewing insect pest of cereals, pulses, and canola margins during warm dry seasons; early nymph scouting along ditches and headlands guides threshold decisions.",
+      "aliases": [
+        "grasshoppers",
+        "two-striped grasshopper",
+        "migratory grasshopper",
+        "clear-winged grasshopper",
+        "nymphs on field margins"
+      ],
+      "labels_fr": [
+        "criquet",
+        "sauterelle"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_cutworm",
+      "name": "cutworm",
+      "kind": "pest",
+      "description": "Soil-dwelling moth larvae that clip seedlings at or below the soil line in spring, creating bare patches in cereals, canola, and pulses.",
+      "aliases": [
+        "cutworms",
+        "redbacked cutworm",
+        "pale western cutworm",
+        "dingy cutworm",
+        "clipped seedlings",
+        "cut stems at soil line"
+      ],
+      "labels_fr": [
+        "ver gris"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_diamondback_moth",
+      "name": "diamondback moth",
+      "kind": "pest",
+      "description": "Migratory brassica pest whose small green wriggling larvae cause window-pane feeding on canola leaves, buds, and pods.",
+      "aliases": [
+        "diamondback moth larvae",
+        "Plutella xylostella",
+        "window-pane leaf feeding"
+      ],
+      "labels_fr": [
+        "fausse-teigne des crucifères"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_lygus_bug",
+      "name": "lygus bug",
+      "kind": "pest",
+      "description": "Piercing-sucking plant bug that feeds on canola buds, flowers, and young pods, causing bud blasting and shriveled seed.",
+      "aliases": [
+        "lygus bugs",
+        "tarnished plant bug",
+        "bud blasting"
+      ],
+      "labels_fr": [
+        "punaise terne",
+        "lygus"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_wireworm",
+      "name": "wireworm",
+      "kind": "pest",
+      "description": "Hard-bodied click beetle larvae that bore into germinating cereal seeds and seedling stems, causing thin patchy stands and dead central leaves.",
+      "aliases": [
+        "wireworms",
+        "click beetle larvae",
+        "shredded seedling stems"
+      ],
+      "labels_fr": [
+        "ver fil-de-fer",
+        "taupin"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "pest_soybean_aphid",
+      "name": "soybean aphid",
+      "kind": "pest",
+      "description": "Small yellow-green aphid with black cornicles that colonizes soybean undersides during vegetative to early pod stages; threshold decisions account for natural enemies.",
+      "aliases": [
+        "soybean aphids",
+        "Aphis glycines"
+      ],
+      "labels_fr": [
+        "puceron du soya"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_clubroot",
+      "name": "clubroot",
+      "kind": "disease",
+      "description": "Soil-borne plasmodiophorid disease of canola and brassicas causing swollen root galls, wilting, and premature ripening; managed via resistant cultivars, sanitation, and wide rotations.",
+      "aliases": [
+        "Plasmodiophora brassicae",
+        "swollen root galls",
+        "clubbed roots",
+        "root galls",
+        "canola clubroot"
+      ],
+      "labels_fr": [
+        "hernie des crucifères"
+      ],
+      "aliases_fr": [
+        "galles racinaires"
+      ],
+      "namespaces": [
+        "plant_health",
+        "soil_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_blackleg",
+      "name": "blackleg",
+      "kind": "disease",
+      "description": "Stubble-borne fungal disease of canola causing pale leaf lesions with pycnidia and blackened stem base cankers that restrict water transport and cause lodging.",
+      "aliases": [
+        "Leptosphaeria maculans",
+        "stem canker",
+        "blackened crown",
+        "blackened stem base",
+        "girdled canola stem"
+      ],
+      "labels_fr": [
+        "jambe noire"
+      ],
+      "aliases_fr": [
+        "chancre de la tige"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_sclerotinia",
+      "name": "sclerotinia stem rot",
+      "kind": "disease",
+      "description": "Fungal disease of canola, soybean, and pulses thriving in dense humid canopies during flowering, causing bleached shredding stems containing hard black sclerotia.",
+      "aliases": [
+        "sclerotinia",
+        "white mould",
+        "white mold",
+        "bleached stems",
+        "hard black sclerotia",
+        "Sclerotinia sclerotiorum"
+      ],
+      "labels_fr": [
+        "sclérotiniose",
+        "pourriture à sclérotes",
+        "moisissure blanche"
+      ],
+      "aliases_fr": [
+        "tiges blanchies"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_fusarium_head_blight",
+      "name": "fusarium head blight",
+      "kind": "disease",
+      "description": "Cereal head fungal disease infecting during flowering under warm humid conditions, causing bleached spikelets, pink-orange spores, fusarium-damaged kernels, and DON mycotoxin.",
+      "aliases": [
+        "FHB",
+        "head scab",
+        "Fusarium graminearum",
+        "bleached heads",
+        "bleached spikelets",
+        "pink spores on wheat head",
+        "pink spores",
+        "tombstone kernels",
+        "fusarium damaged kernels",
+        "FDK",
+        "DON mycotoxin"
+      ],
+      "labels_fr": [
+        "fusariose de l'épi"
+      ],
+      "aliases_fr": [
+        "épis blanchis"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_stripe_rust",
+      "name": "stripe rust",
+      "kind": "disease",
+      "description": "Wind-borne cereal rust producing linear rows of bright yellow-orange pustules along leaf veins under cool moist conditions.",
+      "aliases": [
+        "yellow rust",
+        "Puccinia striiformis",
+        "yellow stripes on wheat leaves"
+      ],
+      "labels_fr": [
+        "rouille jaune",
+        "rouille striée"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_aphanomyces_root_rot",
+      "name": "aphanomyces root rot",
+      "kind": "disease",
+      "description": "Water-mold root rot of field pea and lentil causing honey-brown water-soaked roots and yellow stunted patches in wet compacted fields, requiring 6 to 8 year host breaks.",
+      "aliases": [
+        "aphanomyces",
+        "root rot",
+        "Aphanomyces euteiches",
+        "pea root rot",
+        "lentil root rot",
+        "honey-brown roots",
+        "yellow stunted peas"
+      ],
+      "labels_fr": [
+        "pourriture racinaire aphanomyces",
+        "pourriture des racines"
+      ],
+      "namespaces": [
+        "plant_health",
+        "soil_water",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_mycosphaerella",
+      "name": "mycosphaerella blight",
+      "kind": "disease",
+      "description": "Residue-borne foliar and foot-rot disease complex of field pea causing purplish-brown flecking and dark lower stem girdling under frequent rainfall.",
+      "aliases": [
+        "ascochyta blight",
+        "pea blight",
+        "foot rot",
+        "Peyronellaea pinodes"
+      ],
+      "labels_fr": [
+        "ascochytose du pois",
+        "brûlure ascochytique"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_anthracnose",
+      "name": "anthracnose",
+      "kind": "disease",
+      "description": "Aggressive stubble-borne fungal disease of lentil causing sunken tan stem lesions with tiny black microsclerotia and rapid canopy dieback.",
+      "aliases": [
+        "lentil anthracnose",
+        "Colletotrichum lentis",
+        "sunken lentil stem lesions"
+      ],
+      "labels_fr": [
+        "anthracnose de la lentille"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_ergot",
+      "name": "ergot",
+      "kind": "disease",
+      "description": "Cereal fungal disease replacing grain kernels with dark purple-black sclerotia bodies containing toxic alkaloids, favored by cool wet flowering and open-pollinated florets.",
+      "aliases": [
+        "Claviceps purpurea",
+        "ergot bodies",
+        "purple black grain bodies"
+      ],
+      "labels_fr": [
+        "ergot des céréales"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_tan_spot",
+      "name": "tan spot",
+      "kind": "disease",
+      "description": "Stubble-borne wheat leaf spot causing diamond-shaped tan lesions with yellow halos, prevalent in tight wheat-on-wheat rotations.",
+      "aliases": [
+        "Pyrenophora tritici-repentis",
+        "wheat leaf spot",
+        "septoria leaf blotch"
+      ],
+      "labels_fr": [
+        "tache auréolée"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "disease_pasmo",
+      "name": "pasmo",
+      "kind": "disease",
+      "description": "Fungal disease of flax causing alternating brown and green banded stems late in the season that weaken stalks and reduce seed fill.",
+      "aliases": [
+        "Septoria linicola",
+        "banded flax stems"
+      ],
+      "labels_fr": [
+        "pasmo du lin"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "issue_nitrogen_deficiency",
+      "name": "nitrogen deficiency",
+      "kind": "plant health issue",
+      "description": "Mobile nutrient deficiency causing pale green canopies and uniform V-shaped or tip yellowing starting on older lower leaves, often following leaching or denitrification.",
+      "aliases": [
+        "N deficiency",
+        "yellow lower leaves",
+        "lower leaf yellowing",
+        "older leaf yellowing",
+        "pale yellowing wheat"
+      ],
+      "labels_fr": [
+        "carence en azote"
+      ],
+      "aliases_fr": [
+        "jaunissement des feuilles inférieures"
+      ],
+      "namespaces": [
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_sulphur_deficiency",
+      "name": "sulphur deficiency",
+      "kind": "plant health issue",
+      "description": "Immobile nutrient deficiency causing pale yellowing or purpling on youngest upper leaves, cupped canola leaves, pale flowers, and aborted pods.",
+      "aliases": [
+        "sulfur deficiency",
+        "S deficiency",
+        "purple canola leaves",
+        "pale upper leaves",
+        "pale canola flowers",
+        "cupped canola leaves"
+      ],
+      "labels_fr": [
+        "carence en soufre"
+      ],
+      "namespaces": [
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_phosphorus_deficiency",
+      "name": "phosphorus deficiency",
+      "kind": "plant health issue",
+      "description": "Early-season nutrient deficiency in cool low-P soils causing stunted seedlings, delayed maturity, and purplish leaf margins on young cereals and corn.",
+      "aliases": [
+        "P deficiency",
+        "purple corn seedlings",
+        "stunted early growth"
+      ],
+      "labels_fr": [
+        "carence en phosphore"
+      ],
+      "namespaces": [
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_potassium_deficiency",
+      "name": "potassium deficiency",
+      "kind": "plant health issue",
+      "description": "Nutrient deficiency causing scorching and yellowing along outer margins of older leaves and increased stalk lodging.",
+      "aliases": [
+        "K deficiency",
+        "leaf margin scorch",
+        "potash deficiency"
+      ],
+      "labels_fr": [
+        "carence en potassium"
+      ],
+      "namespaces": [
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_waterlogging",
+      "name": "waterlogging",
+      "kind": "plant health issue",
+      "description": "Root-zone oxygen depletion in saturated poorly drained soils causing stunted yellowing crops, nitrate denitrification losses, and root disease outbreaks.",
+      "aliases": [
+        "excess moisture",
+        "standing water",
+        "saturated soil",
+        "ponding",
+        "wet soil stress"
+      ],
+      "labels_fr": [
+        "engorgement en eau",
+        "excès d'eau"
+      ],
+      "namespaces": [
+        "soil_water",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_lodging",
+      "name": "crop lodging",
+      "kind": "plant health issue",
+      "description": "Flattening or bending of cereal or canola stems driven by excessive nitrogen, tall cultivars, high seeding density, windstorms, or stem disease.",
+      "aliases": [
+        "lodging",
+        "flattened wheat",
+        "stalk lodging"
+      ],
+      "labels_fr": [
+        "verse des cultures"
+      ],
+      "namespaces": [
+        "crop_management",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "issue_heat_blast",
+      "name": "heat stress at flowering",
+      "kind": "plant health issue",
+      "description": "High daytime and nighttime temperatures during canola or pulse flowering that cause flower abortion, blank pod sections, and reduced seed set.",
+      "aliases": [
+        "heat blast",
+        "flower abortion",
+        "missing pods on canola"
+      ],
+      "labels_fr": [
+        "stress thermique à la floraison"
+      ],
+      "namespaces": [
+        "crop_management",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "soil_salinity",
+      "name": "soil salinity",
+      "kind": "soil property",
+      "description": "Accumulation of soluble salts in the root zone measured by electrical conductivity that causes osmotic water stress, patchy emergence, and white surface salt crusts.",
+      "aliases": [
+        "salinity",
+        "saline soil",
+        "saline soils",
+        "soil salinisation",
+        "soil salinization",
+        "white salt crust",
+        "white crust",
+        "salt crust",
+        "salt-affected soil",
+        "soluble salts"
+      ],
+      "labels_fr": [
+        "salinité du sol",
+        "salinisation du sol"
+      ],
+      "aliases_fr": [
+        "croûte de sel blanche"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_dryland_saline_seep",
+      "name": "dryland saline seep",
+      "kind": "soil process",
+      "description": "Prairie groundwater discharge zone where excess moisture infiltrating upslope recharge areas moves downslope over impermeable subsoils and evaporates at slough margins, concentrating salts.",
+      "aliases": [
+        "saline seep",
+        "dryland salinity",
+        "slough ring",
+        "slough rings",
+        "saline slough",
+        "saline discharge area",
+        "recharge discharge salinity"
+      ],
+      "labels_fr": [
+        "suintement salin en culture sèche"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_sodicity",
+      "name": "soil sodicity",
+      "kind": "soil property",
+      "description": "Excess exchangeable sodium relative to calcium and magnesium that disperses clay particles, seals soil pores, causes hard surface crusting, and restricts infiltration.",
+      "aliases": [
+        "sodic soil",
+        "sodic soils",
+        "sodium dispersion",
+        "surface crusting",
+        "soil crusting",
+        "crusting",
+        "dispersed clay"
+      ],
+      "labels_fr": [
+        "sodicité du sol",
+        "sol sodique"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_solonetzic",
+      "name": "solonetzic soil",
+      "kind": "soil property",
+      "description": "Western Canadian sodium-affected soil order featuring a hard columnar Bnt claypan horizon that impedes root penetration and internal drainage.",
+      "aliases": [
+        "solonetzic soils",
+        "solonetz",
+        "burnout soil",
+        "hardpan Bnt",
+        "columnar subsoil"
+      ],
+      "labels_fr": [
+        "sol solonetzique"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_electrical_conductivity",
+      "name": "electrical conductivity",
+      "kind": "soil measurement",
+      "description": "Laboratory and field measurement of soluble salt concentration in soil solution expressed in dS/m (typically saturated paste ECe or 1:1/1:2 extract) to classify crop salinity risk.",
+      "aliases": [
+        "EC",
+        "soil EC",
+        "ECe",
+        "dS/m",
+        "mS/cm",
+        "saturated paste EC",
+        "saturated paste electrical conductivity"
+      ],
+      "labels_fr": [
+        "conductivité électrique"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_sar",
+      "name": "sodium adsorption ratio",
+      "kind": "soil measurement",
+      "description": "Ratio of soluble sodium to calcium and magnesium used alongside exchangeable sodium percentage (ESP) and EC to diagnose soil sodicity and dispersion risk.",
+      "aliases": [
+        "SAR",
+        "ESP",
+        "exchangeable sodium percentage",
+        "sodium ratio"
+      ],
+      "labels_fr": [
+        "rapport d'adsorption du sodium"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_organic_matter",
+      "name": "soil organic matter",
+      "kind": "soil property",
+      "description": "Decomposed plant and microbial carbon pool that improves soil aggregation, water-holding capacity, cation exchange capacity, and nitrogen and sulphur mineralization.",
+      "aliases": [
+        "SOM",
+        "soil organic carbon",
+        "SOC",
+        "organic matter",
+        "humus"
+      ],
+      "labels_fr": [
+        "matière organique du sol",
+        "carbone organique du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "fertility"
+      ]
+    },
+    {
+      "id": "soil_cec",
+      "name": "cation exchange capacity",
+      "kind": "soil property",
+      "description": "Soil capacity to retain and exchange positively charged nutrients such as calcium, magnesium, potassium, and ammonium, driven by clay mineralogy and organic matter.",
+      "aliases": [
+        "CEC",
+        "meq/100g",
+        "cmol/kg"
+      ],
+      "labels_fr": [
+        "capacité d'échange cationique"
+      ],
+      "namespaces": [
+        "soil_health",
+        "fertility"
+      ]
+    },
+    {
+      "id": "soil_texture",
+      "name": "soil texture",
+      "kind": "soil property",
+      "description": "Relative proportion of sand, silt, and clay particles governing available water capacity, drainage rate, leaching risk, and herbicide or fertilizer behavior.",
+      "aliases": [
+        "sand silt clay",
+        "sandy loam",
+        "clay loam",
+        "heavy clay",
+        "surface texture"
+      ],
+      "labels_fr": [
+        "texture du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_drainage",
+      "name": "soil drainage",
+      "kind": "soil property",
+      "description": "Rate and extent of water removal through surface runoff and internal percolation; poor or imperfect drainage elevates waterlogging, denitrification, and root rot risk.",
+      "aliases": [
+        "poor drainage",
+        "imperfect drainage",
+        "well drained",
+        "drainage class",
+        "internal drainage"
+      ],
+      "labels_fr": [
+        "drainage du sol",
+        "mauvais drainage"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_water_table",
+      "name": "water table",
+      "kind": "soil property",
+      "description": "Depth to saturated groundwater zone; a shallow water table within capillary rise distance drives upward salt wicking in dryland saline seeps and limits rooting depth.",
+      "aliases": [
+        "shallow water table",
+        "high water table",
+        "groundwater table",
+        "capillary rise"
+      ],
+      "labels_fr": [
+        "nappe phréatique"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_bulk_density",
+      "name": "bulk density",
+      "kind": "soil measurement",
+      "description": "Dry mass of soil per unit bulk volume (g/cm3) used as a physical indicator of porosity, root impedance, and soil compaction.",
+      "aliases": [
+        "soil bulk density",
+        "porosity",
+        "soil density"
+      ],
+      "labels_fr": [
+        "densité apparente"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_compaction",
+      "name": "soil compaction",
+      "kind": "soil degradation",
+      "description": "Compression of soil aggregates by axle loads or tillage on wet soils that raises bulk density, restricts root exploration, and reduces water infiltration.",
+      "aliases": [
+        "compaction",
+        "root restriction",
+        "tillage pan",
+        "plow pan",
+        "hardpan",
+        "subsoil compaction",
+        "wheel track compaction"
+      ],
+      "labels_fr": [
+        "compaction du sol",
+        "tassement du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_erosion",
+      "name": "soil erosion",
+      "kind": "soil degradation",
+      "description": "Detachment and loss of fertile topsoil by wind, water runoff, or tillage on exposed slopes, reduced by standing stubble, reduced tillage, and perennial cover.",
+      "aliases": [
+        "wind erosion",
+        "water erosion",
+        "tillage erosion",
+        "topsoil loss"
+      ],
+      "labels_fr": [
+        "érosion du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_fertility",
+      "name": "soil fertility",
+      "kind": "soil property",
+      "description": "Combined chemical, physical, and biological capacity of a soil to supply essential plant nutrients in available forms without toxicities.",
+      "aliases": [
+        "nutrient availability",
+        "soil nutrient status",
+        "fertility status"
+      ],
+      "labels_fr": [
+        "fertilité du sol"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_topography_slope",
+      "name": "topography and slope",
+      "kind": "soil property",
+      "description": "Landscape relief and slope gradient controlling surface runoff, snowmelt redistribution, erosion risk, and recharge-to-discharge salt movement.",
+      "aliases": [
+        "slope",
+        "topography",
+        "knoll",
+        "hilltop",
+        "depression",
+        "landscape position"
+      ],
+      "labels_fr": [
+        "topographie",
+        "pente"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_coarse_fragments",
+      "name": "coarse mineral fragments",
+      "kind": "soil property",
+      "description": "Gravel, cobbles, and stones within the soil profile that dilute available water-holding volume and affect tillage and seeding equipment.",
+      "aliases": [
+        "stoniness",
+        "gravelly soil",
+        "rock fragments",
+        "coarse fragments"
+      ],
+      "labels_fr": [
+        "fragments grossiers",
+        "pierrosité"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "soil_moisture",
+      "name": "soil moisture",
+      "kind": "soil property",
+      "description": "Plant-available water stored in the root zone that drives seed germination, yield potential, fertilizer response, and nitrate mineralization or leaching.",
+      "aliases": [
+        "available soil water",
+        "soil water content",
+        "subsoil moisture",
+        "seedbed moisture"
+      ],
+      "labels_fr": [
+        "humidité du sol",
+        "réserve en eau du sol"
+      ],
+      "namespaces": [
+        "soil_water",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "soil_temperature",
+      "name": "soil temperature",
+      "kind": "soil property",
+      "description": "Seed-zone temperature governing germination speed, seedling vigor, phosphorus availability, and microbial nitrification rates in spring.",
+      "aliases": [
+        "seedbed temperature",
+        "cold soil"
+      ],
+      "labels_fr": [
+        "température du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "nutrient_topdress_n",
+      "name": "top-dress nitrogen",
+      "kind": "management practice",
+      "description": "In-crop split nitrogen application to cereals or corn matched to moisture conditions, growth stage (tillering to flag leaf), and volatilization risk using urease inhibitors or dribble-band UAN.",
+      "aliases": [
+        "top-dress N",
+        "topdress nitrogen",
+        "split nitrogen",
+        "split N",
+        "in-crop nitrogen",
+        "side-dress nitrogen",
+        "midseason nitrogen",
+        "foliar nitrogen"
+      ],
+      "labels_fr": [
+        "azote en postlevée",
+        "fractionnement de l'azote"
+      ],
+      "namespaces": [
+        "fertility",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "nutrient_k",
+      "name": "potassium",
+      "kind": "nutrient",
+      "description": "Macronutrient essential for stomatal water regulation, straw strength, and winter hardiness, commonly supplied as potash on sandy or low-K soils.",
+      "aliases": [
+        "K",
+        "potash",
+        "K2O",
+        "muriate of potash"
+      ],
+      "labels_fr": [
+        "potassium",
+        "potasse"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_s",
+      "name": "sulphur",
+      "kind": "nutrient",
+      "description": "Essential secondary nutrient with high demand in canola and alfalfa; sulphate forms are immediately plant-available whereas elemental sulphur requires microbial oxidation.",
+      "aliases": [
+        "sulfur",
+        "S",
+        "sulphate",
+        "sulfate",
+        "ammonium sulphate",
+        "elemental sulphur",
+        "SO4-S"
+      ],
+      "labels_fr": [
+        "soufre",
+        "sulfate"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_b",
+      "name": "boron",
+      "kind": "nutrient",
+      "description": "Micronutrient involved in cell wall integrity and pollen tube development; deficiency is uncommon on most Prairie soils except low-organic-matter coarse soils and excess rates are toxic.",
+      "aliases": [
+        "B",
+        "boron micronutrient"
+      ],
+      "labels_fr": [
+        "bore"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_zn",
+      "name": "zinc",
+      "kind": "nutrient",
+      "description": "Micronutrient most likely to limit corn, edible beans, and flax on high-pH calcareous or high-phosphorus soils.",
+      "aliases": [
+        "Zn",
+        "zinc deficiency"
+      ],
+      "labels_fr": [
+        "zinc"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_cu",
+      "name": "copper",
+      "kind": "nutrient",
+      "description": "Micronutrient needed for cereal pollen viability and stem strength; deficiency occurs mainly on sandy, peat, or high-organic-matter soils causing pig-tailing and ergot.",
+      "aliases": [
+        "Cu",
+        "copper deficiency",
+        "pig-tailing wheat"
+      ],
+      "labels_fr": [
+        "cuivre"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_fe",
+      "name": "iron",
+      "kind": "nutrient",
+      "description": "Micronutrient required for chlorophyll synthesis whose availability drops sharply in calcareous high-pH soils, triggering soybean iron deficiency chlorosis.",
+      "aliases": [
+        "Fe",
+        "iron chelate",
+        "Fe-EDDHA"
+      ],
+      "labels_fr": [
+        "fer"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "nutrient_4r_stewardship",
+      "name": "4R nutrient stewardship",
+      "kind": "management practice",
+      "description": "Nutrient management framework combining Right Source, Right Rate, Right Time, and Right Place to maximize crop uptake while minimizing volatilization, leaching, and denitrification.",
+      "aliases": [
+        "4R",
+        "right source right rate right time right place",
+        "enhanced efficiency fertilizer",
+        "urease inhibitor",
+        "nitrification inhibitor",
+        "nitrogen loss"
+      ],
+      "labels_fr": [
+        "gestion des nutriments 4B"
+      ],
+      "namespaces": [
+        "fertility",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "soil_nitrate_test",
+      "name": "residual soil nitrate test",
+      "kind": "soil measurement",
+      "description": "Fall or early-spring soil sampling (0 to 60 cm / 0 to 24 in) measuring carryover nitrate-N to calibrate fertilizer rates and avoid over-application on pulses or cereals.",
+      "aliases": [
+        "soil nitrate",
+        "0-24 inch soil test",
+        "soil test nitrate",
+        "residual soil nitrogen",
+        "fall soil sampling"
+      ],
+      "labels_fr": [
+        "analyse des nitrates du sol",
+        "azote résiduel du sol"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "soil_liming",
+      "name": "agricultural liming",
+      "kind": "management practice",
+      "description": "Application of calcitic or dolomitic lime to raise acidic soil pH (below 5.5 to 6.0), improve phosphorus and nodulation efficiency, and suppress clubroot severity.",
+      "aliases": [
+        "lime",
+        "liming",
+        "calcium carbonate",
+        "acid soil amendment"
+      ],
+      "labels_fr": [
+        "chaulage",
+        "chaux agricole"
+      ],
+      "namespaces": [
+        "soil_health",
+        "fertility"
+      ]
+    },
+    {
+      "id": "soil_gypsum_amendment",
+      "name": "gypsum reclamation",
+      "kind": "management practice",
+      "description": "Application of calcium sulphate (gypsum) to supply soluble calcium that displaces exchangeable sodium in sodic soils when adequate internal drainage allows leaching.",
+      "aliases": [
+        "gypsum",
+        "calcium sulphate",
+        "calcium sulfate",
+        "sodic soil reclamation"
+      ],
+      "labels_fr": [
+        "gypse agricole"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water"
+      ]
+    },
+    {
+      "id": "mgmt_band_placement",
+      "name": "fertilizer band placement",
+      "kind": "management practice",
+      "description": "Side-banding or mid-row banding nitrogen and phosphorus away from sensitive seeds to prevent seedling ammonia or salt toxicity while reducing volatilization.",
+      "aliases": [
+        "side-banding",
+        "mid-row banding",
+        "seed-placed fertilizer",
+        "safe seed-row rate",
+        "seedling burn"
+      ],
+      "labels_fr": [
+        "fertilisation en bande"
+      ],
+      "namespaces": [
+        "fertility",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "bio_rhizobium_nodulation",
+      "name": "rhizobium nodulation",
+      "kind": "biological process",
+      "description": "Symbiotic root nodule formation by crop-specific rhizobia bacteria in peas, lentils, soybeans, and alfalfa that converts atmospheric nitrogen into plant-available ammonium.",
+      "aliases": [
+        "nodulation",
+        "nodules",
+        "pink nodules",
+        "inoculant",
+        "legume inoculation",
+        "rhizobia",
+        "biological nitrogen fixation",
+        "nitrogen fixation",
+        "peat inoculant",
+        "granular inoculant"
+      ],
+      "labels_fr": [
+        "nodulation",
+        "inoculation des légumineuses"
+      ],
+      "aliases_fr": [
+        "nodules roses",
+        "fixation biologique de l'azote"
+      ],
+      "namespaces": [
+        "fertility",
+        "crop_management",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "mgmt_seeding_rate_tkw",
+      "name": "seeding rate and thousand kernel weight",
+      "kind": "management practice",
+      "description": "Calculating seeding rate in lb/ac or kg/ha from target plant stand density, thousand kernel weight (TKW), germination percentage, and expected seedling emergence mortality.",
+      "aliases": [
+        "seeding rate",
+        "thousand kernel weight",
+        "1000 kernel weight",
+        "TKW",
+        "plant stand",
+        "target plant density",
+        "plants per square foot",
+        "seed mortality",
+        "emergence rate"
+      ],
+      "labels_fr": [
+        "taux de semis",
+        "poids de mille grains"
+      ],
+      "aliases_fr": [
+        "PMG",
+        "peuplement cible"
+      ],
+      "namespaces": [
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_crop_rotation",
+      "name": "crop rotation",
+      "kind": "management practice",
+      "description": "Sequencing non-host crop families across years (such as 3 to 4 year canola breaks or 6 to 8 year pea breaks) to suppress soil- and stubble-borne diseases, weeds, and insects.",
+      "aliases": [
+        "rotation",
+        "crop sequence",
+        "host break",
+        "canola rotation",
+        "pulse rotation"
+      ],
+      "labels_fr": [
+        "rotation des cultures"
+      ],
+      "namespaces": [
+        "crop_management",
+        "plant_health",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "mgmt_economic_threshold",
+      "name": "economic threshold",
+      "kind": "management practice",
+      "description": "Pest density or crop damage level at which control action is warranted before populations reach the economic injury level, verified by structured field scouting.",
+      "aliases": [
+        "action threshold",
+        "economic injury level",
+        "scouting threshold",
+        "insect threshold",
+        "sweep net count"
+      ],
+      "labels_fr": [
+        "seuil d'intervention",
+        "seuil économique"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_fungicide_timing",
+      "name": "fungicide staging and timing",
+      "kind": "management practice",
+      "description": "Aligning protective fungicide decisions with susceptible crop growth stages (such as 20 to 50 percent canola bloom for sclerotinia or wheat anthesis for FHB), disease risk checklists, and label intervals.",
+      "aliases": [
+        "fungicide timing",
+        "anthesis",
+        "flowering spray window",
+        "BBCH stage",
+        "sclerotinia checklist",
+        "FHB risk map"
+      ],
+      "labels_fr": [
+        "stade d'application des fongicides"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "mgmt_seed_treatment",
+      "name": "seed treatment",
+      "kind": "management practice",
+      "description": "Fungicidal or insecticidal seed coatings that protect germinating seeds and seedlings from early-season soil-borne pathogens, wireworms, and flea beetles within label limits.",
+      "aliases": [
+        "seed treatments",
+        "seed-applied insecticide",
+        "seed-applied fungicide"
+      ],
+      "labels_fr": [
+        "traitement de semences"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "mgmt_forage_salinity_control",
+      "name": "vegetative salinity management",
+      "kind": "management practice",
+      "description": "Establishing deep-rooted perennial forages such as alfalfa in upslope recharge zones and salt-tolerant grasses (tall wheatgrass, AC Saltlander) in saline discharge margins to lower the water table.",
+      "aliases": [
+        "salt-tolerant forage",
+        "AC Saltlander",
+        "tall wheatgrass",
+        "saline forage",
+        "recharge zone alfalfa",
+        "perennial forage for salinity"
+      ],
+      "labels_fr": [
+        "gestion végétative de la salinité"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_subsurface_tile_drainage",
+      "name": "subsurface tile drainage",
+      "kind": "management practice",
+      "description": "Installed perforated drainage pipes that lower perched water tables, reduce waterlogging, and enable leaching of soluble salts where outlet regulations and soil permeability permit.",
+      "aliases": [
+        "tile drainage",
+        "subsurface drainage",
+        "surface drainage"
+      ],
+      "labels_fr": [
+        "drainage souterrain"
+      ],
+      "namespaces": [
+        "soil_water",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "mgmt_conservation_tillage",
+      "name": "conservation tillage and residue management",
+      "kind": "management practice",
+      "description": "No-till or direct seeding systems retaining standing stubble to conserve moisture, trap snow, build soil organic matter, and protect against wind and water erosion.",
+      "aliases": [
+        "no-till",
+        "zero-till",
+        "direct seeding",
+        "stubble management",
+        "crop residue"
+      ],
+      "labels_fr": [
+        "semis direct",
+        "travail réduit du sol"
+      ],
+      "namespaces": [
+        "soil_health",
+        "soil_water",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_herbicide_resistance",
+      "name": "herbicide resistance management",
+      "kind": "management practice",
+      "description": "Rotating effective herbicide modes of action (WSSA/HRAC groups), layering pre-seed and in-crop tactics, and using competitive crop stands to delay resistant weeds like kochia and wild oat.",
+      "aliases": [
+        "herbicide resistance",
+        "herbicide group rotation",
+        "mode of action",
+        "resistant kochia",
+        "resistant wild oat",
+        "weed resistance"
+      ],
+      "labels_fr": [
+        "résistance aux herbicides"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "mgmt_soil_sampling",
+      "name": "soil sampling and lab analysis",
+      "kind": "management practice",
+      "description": "Collecting representative composite or zone soil cores at consistent depths (0 to 15 cm and 15 to 60 cm) to quantify nutrients, pH, organic matter, EC, and SAR.",
+      "aliases": [
+        "soil test",
+        "soil testing",
+        "soil analysis",
+        "soil lab report",
+        "composite sampling",
+        "zone sampling"
+      ],
+      "labels_fr": [
+        "échantillonnage de sol",
+        "analyse de sol"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health",
+        "precision_ag"
+      ]
+    },
+    {
+      "id": "mgmt_tissue_testing",
+      "name": "plant tissue testing",
+      "kind": "management practice",
+      "description": "Paired sampling of healthy and symptomatic crop tissue at defined growth stages to confirm suspected macronutrient or micronutrient deficiencies alongside soil tests.",
+      "aliases": [
+        "tissue test",
+        "foliar analysis",
+        "plant analysis"
+      ],
+      "labels_fr": [
+        "analyse foliaire",
+        "analyse de tissu végétal"
+      ],
+      "namespaces": [
+        "fertility",
+        "plant_health"
+      ]
+    },
+    {
+      "id": "mgmt_legume_n_credit",
+      "name": "legume nitrogen credit",
+      "kind": "management practice",
+      "description": "Mineralizable nitrogen contribution from previous well-nodulated pulse or forage legume stubble that reduces synthetic nitrogen fertilizer requirements for the following cereal or oilseed.",
+      "aliases": [
+        "pulse N credit",
+        "alfalfa nitrogen credit",
+        "stubble nitrogen credit",
+        "previous crop credit"
+      ],
+      "labels_fr": [
+        "crédit d'azote des légumineuses"
+      ],
+      "namespaces": [
+        "fertility",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_manure_nutrient_credit",
+      "name": "manure nutrient management",
+      "kind": "management practice",
+      "description": "Accounting for available ammonium-N, organic-N mineralization, phosphorus, and salt load from livestock manure based on lab analysis, incorporation timing, and soil P thresholds.",
+      "aliases": [
+        "manure credit",
+        "livestock manure",
+        "manure application"
+      ],
+      "labels_fr": [
+        "gestion des fumiers",
+        "engrais de ferme"
+      ],
+      "namespaces": [
+        "fertility",
+        "soil_health"
+      ]
+    },
+    {
+      "id": "mgmt_pre_harvest_staging",
+      "name": "pre-harvest staging and harvest management",
+      "kind": "management practice",
+      "description": "Assessing seed colour change in canola or kernel moisture below 30 percent in cereals before swathing, desiccation, or straight-cutting to protect grade and respect pre-harvest intervals.",
+      "aliases": [
+        "swathing",
+        "seed colour change",
+        "desiccation timing",
+        "pre-harvest interval",
+        "PHI",
+        "straight-cutting"
+      ],
+      "labels_fr": [
+        "andainage",
+        "délai avant récolte"
+      ],
+      "namespaces": [
+        "crop_management",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "mgmt_ipm",
+      "name": "integrated pest management",
+      "kind": "management practice",
+      "description": "Decision framework combining resistant genetics, crop rotation, biological control, field scouting, economic thresholds, and label-compliant chemical intervention only when needed.",
+      "aliases": [
+        "IPM",
+        "field scouting",
+        "beneficial insects",
+        "natural enemies"
+      ],
+      "labels_fr": [
+        "lutte intégrée",
+        "dépistage au champ"
+      ],
+      "namespaces": [
+        "plant_health",
+        "crop_management",
+        "product_stewardship"
+      ]
+    },
+    {
+      "id": "mgmt_cover_crop",
+      "name": "cover cropping",
+      "kind": "management practice",
+      "description": "Growing non-cash cover species between main crops to scavenge residual nitrate, protect soil from erosion, suppress weeds, and support soil microbial activity.",
+      "aliases": [
+        "cover crop",
+        "cover crops",
+        "intercropping",
+        "green manure"
+      ],
+      "labels_fr": [
+        "culture de couverture",
+        "engrais vert"
+      ],
+      "namespaces": [
+        "soil_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_canola_sanitation",
+      "name": "equipment sanitation and biosecurity",
+      "kind": "management practice",
+      "description": "Removing soil and crop debris from tillage and seeding machinery between fields to prevent moving clubroot resting spores, aphanomyces oospores, and resistant weed seeds.",
+      "aliases": [
+        "biosecurity",
+        "soil sanitation",
+        "machinery sanitation",
+        "clubroot sanitation"
+      ],
+      "labels_fr": [
+        "biosécurité",
+        "nettoyage de la machinerie"
+      ],
+      "namespaces": [
+        "plant_health",
+        "soil_health",
+        "crop_management"
+      ]
+    },
+    {
+      "id": "mgmt_foliar_feeding",
+      "name": "foliar nutrient application",
+      "kind": "management practice",
+      "description": "Targeted leaf-applied micronutrient or late-season nitrogen sprays that can correct verified minor shortages but cannot replace bulk soil macronutrient programs.",
+      "aliases": [
+        "foliar fertilizer",
+        "foliar spray",
+        "foliar micronutrient"
+      ],
+      "labels_fr": [
+        "fertilisation foliaire"
+      ],
+      "namespaces": [
+        "fertility",
+        "crop_management"
+      ]
+    }
   ],
   "edges": [
-    {"source": "crop_corn", "target": "nutrient_n", "relation": "requires_fertility_planning_for"},
-    {"source": "crop_corn", "target": "disease_gls", "relation": "can_be_affected_by"},
-    {"source": "crop_soybean", "target": "issue_idc", "relation": "can_be_affected_by"},
-    {"source": "issue_idc", "target": "soil_ph", "relation": "risk_increases_with"},
-    {"source": "nutrient_p", "target": "soil_ph", "relation": "interpretation_depends_on"},
-    {"source": "constraint_label", "target": "constraint_weather", "relation": "may_define_limits_for"},
-    {"source": "workflow_vra", "target": "nutrient_n", "relation": "can_generate_prescription_for"},
-    {"source": "workflow_vra", "target": "nutrient_p", "relation": "can_generate_prescription_for"}
+    {
+      "source": "crop_corn",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_corn",
+      "target": "disease_gls",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_soybean",
+      "target": "issue_idc",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "issue_idc",
+      "target": "soil_ph",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "nutrient_p",
+      "target": "soil_ph",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "constraint_label",
+      "target": "constraint_weather",
+      "relation": "may_define_limits_for"
+    },
+    {
+      "source": "workflow_vra",
+      "target": "nutrient_n",
+      "relation": "can_generate_prescription_for"
+    },
+    {
+      "source": "workflow_vra",
+      "target": "nutrient_p",
+      "relation": "can_generate_prescription_for"
+    },
+    {
+      "source": "crop_canola",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_canola",
+      "target": "nutrient_s",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_canola",
+      "target": "nutrient_p",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_canola",
+      "target": "mgmt_seeding_rate_tkw",
+      "relation": "managed_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "nutrient_topdress_n",
+      "relation": "managed_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "mgmt_seeding_rate_tkw",
+      "relation": "managed_by"
+    },
+    {
+      "source": "crop_winter_wheat",
+      "target": "nutrient_topdress_n",
+      "relation": "managed_by"
+    },
+    {
+      "source": "crop_durum_wheat",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_barley",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_barley",
+      "target": "soil_salinity",
+      "relation": "related_to"
+    },
+    {
+      "source": "crop_oats",
+      "target": "nutrient_n",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_oats",
+      "target": "issue_lodging",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_field_pea",
+      "target": "bio_rhizobium_nodulation",
+      "relation": "requires"
+    },
+    {
+      "source": "crop_lentil",
+      "target": "bio_rhizobium_nodulation",
+      "relation": "requires"
+    },
+    {
+      "source": "crop_soybean",
+      "target": "bio_rhizobium_nodulation",
+      "relation": "requires"
+    },
+    {
+      "source": "crop_alfalfa",
+      "target": "bio_rhizobium_nodulation",
+      "relation": "requires"
+    },
+    {
+      "source": "crop_flax",
+      "target": "nutrient_zn",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_corn",
+      "target": "nutrient_topdress_n",
+      "relation": "managed_by"
+    },
+    {
+      "source": "crop_corn",
+      "target": "nutrient_zn",
+      "relation": "requires_fertility_planning_for"
+    },
+    {
+      "source": "crop_canola",
+      "target": "pest_flea_beetle",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "pest_bertha_armyworm",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "pest_diamondback_moth",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "pest_lygus_bug",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "pest_cutworm",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "pest_wheat_midge",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "pest_grasshopper",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "pest_wireworm",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_durum_wheat",
+      "target": "pest_wheat_midge",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_barley",
+      "target": "pest_wireworm",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_field_pea",
+      "target": "pest_pea_aphid",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_lentil",
+      "target": "pest_pea_aphid",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_lentil",
+      "target": "pest_grasshopper",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_soybean",
+      "target": "pest_soybean_aphid",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "disease_clubroot",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "disease_blackleg",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "disease_sclerotinia",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "issue_sulphur_deficiency",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_canola",
+      "target": "issue_heat_blast",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "disease_fusarium_head_blight",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "disease_stripe_rust",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "disease_tan_spot",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "disease_ergot",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_spring_wheat",
+      "target": "issue_nitrogen_deficiency",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_winter_wheat",
+      "target": "disease_stripe_rust",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_durum_wheat",
+      "target": "disease_fusarium_head_blight",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_barley",
+      "target": "disease_fusarium_head_blight",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_field_pea",
+      "target": "disease_aphanomyces_root_rot",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_field_pea",
+      "target": "disease_mycosphaerella",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_lentil",
+      "target": "disease_aphanomyces_root_rot",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_lentil",
+      "target": "disease_anthracnose",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_soybean",
+      "target": "disease_sclerotinia",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_flax",
+      "target": "disease_pasmo",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_corn",
+      "target": "issue_nitrogen_deficiency",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_corn",
+      "target": "issue_phosphorus_deficiency",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "crop_corn",
+      "target": "issue_potassium_deficiency",
+      "relation": "can_be_affected_by"
+    },
+    {
+      "source": "pest_flea_beetle",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_flea_beetle",
+      "target": "mgmt_seed_treatment",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_flea_beetle",
+      "target": "mgmt_seeding_rate_tkw",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_bertha_armyworm",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_wheat_midge",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_pea_aphid",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_grasshopper",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_cutworm",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_diamondback_moth",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_lygus_bug",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_wireworm",
+      "target": "mgmt_seed_treatment",
+      "relation": "managed_by"
+    },
+    {
+      "source": "pest_soybean_aphid",
+      "target": "mgmt_economic_threshold",
+      "relation": "managed_by"
+    },
+    {
+      "source": "mgmt_economic_threshold",
+      "target": "mgmt_ipm",
+      "relation": "part_of"
+    },
+    {
+      "source": "mgmt_ipm",
+      "target": "constraint_label",
+      "relation": "related_to"
+    },
+    {
+      "source": "disease_clubroot",
+      "target": "soil_ph",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "disease_clubroot",
+      "target": "soil_liming",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_clubroot",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_clubroot",
+      "target": "mgmt_canola_sanitation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_blackleg",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_sclerotinia",
+      "target": "mgmt_fungicide_timing",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_sclerotinia",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_fusarium_head_blight",
+      "target": "mgmt_fungicide_timing",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_fusarium_head_blight",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_stripe_rust",
+      "target": "mgmt_fungicide_timing",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_aphanomyces_root_rot",
+      "target": "soil_drainage",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "disease_aphanomyces_root_rot",
+      "target": "soil_compaction",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "disease_aphanomyces_root_rot",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_aphanomyces_root_rot",
+      "target": "mgmt_canola_sanitation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_mycosphaerella",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_anthracnose",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_ergot",
+      "target": "nutrient_cu",
+      "relation": "related_to"
+    },
+    {
+      "source": "disease_tan_spot",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_pasmo",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "disease_gls",
+      "target": "mgmt_fungicide_timing",
+      "relation": "managed_by"
+    },
+    {
+      "source": "mgmt_fungicide_timing",
+      "target": "constraint_label",
+      "relation": "requires"
+    },
+    {
+      "source": "mgmt_fungicide_timing",
+      "target": "constraint_weather",
+      "relation": "requires"
+    },
+    {
+      "source": "soil_salinity",
+      "target": "soil_electrical_conductivity",
+      "relation": "measured_by"
+    },
+    {
+      "source": "soil_salinity",
+      "target": "soil_dryland_saline_seep",
+      "relation": "caused_by"
+    },
+    {
+      "source": "soil_salinity",
+      "target": "soil_water_table",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "soil_salinity",
+      "target": "mgmt_forage_salinity_control",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_salinity",
+      "target": "soil_drainage",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_dryland_saline_seep",
+      "target": "soil_salinity",
+      "relation": "causes"
+    },
+    {
+      "source": "soil_dryland_saline_seep",
+      "target": "soil_water_table",
+      "relation": "caused_by"
+    },
+    {
+      "source": "soil_dryland_saline_seep",
+      "target": "soil_topography_slope",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_dryland_saline_seep",
+      "target": "mgmt_forage_salinity_control",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_dryland_saline_seep",
+      "target": "crop_alfalfa",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_electrical_conductivity",
+      "target": "soil_salinity",
+      "relation": "measures"
+    },
+    {
+      "source": "soil_electrical_conductivity",
+      "target": "mgmt_soil_sampling",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_sodicity",
+      "target": "soil_sar",
+      "relation": "measured_by"
+    },
+    {
+      "source": "soil_sodicity",
+      "target": "soil_solonetzic",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_sodicity",
+      "target": "soil_gypsum_amendment",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_sodicity",
+      "target": "soil_drainage",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_sar",
+      "target": "soil_sodicity",
+      "relation": "measures"
+    },
+    {
+      "source": "soil_solonetzic",
+      "target": "soil_sodicity",
+      "relation": "caused_by"
+    },
+    {
+      "source": "soil_solonetzic",
+      "target": "soil_compaction",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_drainage",
+      "target": "issue_waterlogging",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_drainage",
+      "target": "mgmt_subsurface_tile_drainage",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_drainage",
+      "target": "soil_water_table",
+      "relation": "related_to"
+    },
+    {
+      "source": "soil_drainage",
+      "target": "soil_texture",
+      "relation": "depends_on"
+    },
+    {
+      "source": "issue_waterlogging",
+      "target": "issue_nitrogen_deficiency",
+      "relation": "causes"
+    },
+    {
+      "source": "issue_waterlogging",
+      "target": "disease_aphanomyces_root_rot",
+      "relation": "causes"
+    },
+    {
+      "source": "issue_waterlogging",
+      "target": "issue_idc",
+      "relation": "causes"
+    },
+    {
+      "source": "issue_idc",
+      "target": "soil_salinity",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "issue_idc",
+      "target": "nutrient_fe",
+      "relation": "related_to"
+    },
+    {
+      "source": "issue_idc",
+      "target": "soil_nitrate_test",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "soil_compaction",
+      "target": "soil_bulk_density",
+      "relation": "measured_by"
+    },
+    {
+      "source": "soil_compaction",
+      "target": "soil_drainage",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_bulk_density",
+      "target": "soil_compaction",
+      "relation": "measures"
+    },
+    {
+      "source": "soil_organic_matter",
+      "target": "soil_cec",
+      "relation": "supports"
+    },
+    {
+      "source": "soil_organic_matter",
+      "target": "soil_fertility",
+      "relation": "supports"
+    },
+    {
+      "source": "soil_organic_matter",
+      "target": "soil_moisture",
+      "relation": "supports"
+    },
+    {
+      "source": "soil_organic_matter",
+      "target": "mgmt_conservation_tillage",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_cec",
+      "target": "soil_texture",
+      "relation": "depends_on"
+    },
+    {
+      "source": "soil_cec",
+      "target": "soil_organic_matter",
+      "relation": "depends_on"
+    },
+    {
+      "source": "soil_cec",
+      "target": "soil_fertility",
+      "relation": "supports"
+    },
+    {
+      "source": "soil_texture",
+      "target": "soil_moisture",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_texture",
+      "target": "soil_cec",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_erosion",
+      "target": "soil_topography_slope",
+      "relation": "risk_increases_with"
+    },
+    {
+      "source": "soil_erosion",
+      "target": "mgmt_conservation_tillage",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_erosion",
+      "target": "mgmt_cover_crop",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_coarse_fragments",
+      "target": "soil_moisture",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_temperature",
+      "target": "nutrient_p",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_temperature",
+      "target": "mgmt_seeding_rate_tkw",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_ph",
+      "target": "soil_liming",
+      "relation": "managed_by"
+    },
+    {
+      "source": "soil_ph",
+      "target": "soil_fertility",
+      "relation": "affects"
+    },
+    {
+      "source": "soil_ph",
+      "target": "bio_rhizobium_nodulation",
+      "relation": "affects"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "soil_nitrate_test",
+      "relation": "measured_by"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "nutrient_topdress_n",
+      "relation": "narrower"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "nutrient_4r_stewardship",
+      "relation": "managed_by"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "mgmt_band_placement",
+      "relation": "managed_by"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "mgmt_legume_n_credit",
+      "relation": "supports"
+    },
+    {
+      "source": "nutrient_n",
+      "target": "mgmt_manure_nutrient_credit",
+      "relation": "supports"
+    },
+    {
+      "source": "nutrient_topdress_n",
+      "target": "nutrient_n",
+      "relation": "broader"
+    },
+    {
+      "source": "nutrient_topdress_n",
+      "target": "soil_moisture",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "nutrient_topdress_n",
+      "target": "nutrient_4r_stewardship",
+      "relation": "managed_by"
+    },
+    {
+      "source": "issue_nitrogen_deficiency",
+      "target": "nutrient_n",
+      "relation": "indicates"
+    },
+    {
+      "source": "issue_nitrogen_deficiency",
+      "target": "nutrient_topdress_n",
+      "relation": "managed_by"
+    },
+    {
+      "source": "issue_sulphur_deficiency",
+      "target": "nutrient_s",
+      "relation": "indicates"
+    },
+    {
+      "source": "issue_phosphorus_deficiency",
+      "target": "nutrient_p",
+      "relation": "indicates"
+    },
+    {
+      "source": "issue_potassium_deficiency",
+      "target": "nutrient_k",
+      "relation": "indicates"
+    },
+    {
+      "source": "nutrient_s",
+      "target": "soil_organic_matter",
+      "relation": "related_to"
+    },
+    {
+      "source": "nutrient_p",
+      "target": "mgmt_band_placement",
+      "relation": "managed_by"
+    },
+    {
+      "source": "nutrient_k",
+      "target": "soil_cec",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "nutrient_b",
+      "target": "mgmt_tissue_testing",
+      "relation": "measured_by"
+    },
+    {
+      "source": "nutrient_zn",
+      "target": "soil_ph",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "nutrient_cu",
+      "target": "soil_organic_matter",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "nutrient_fe",
+      "target": "soil_ph",
+      "relation": "interpretation_depends_on"
+    },
+    {
+      "source": "soil_fertility",
+      "target": "mgmt_soil_sampling",
+      "relation": "measured_by"
+    },
+    {
+      "source": "soil_fertility",
+      "target": "nutrient_4r_stewardship",
+      "relation": "managed_by"
+    },
+    {
+      "source": "mgmt_soil_sampling",
+      "target": "soil_nitrate_test",
+      "relation": "narrower"
+    },
+    {
+      "source": "mgmt_soil_sampling",
+      "target": "workflow_vra",
+      "relation": "supports"
+    },
+    {
+      "source": "mgmt_tissue_testing",
+      "target": "mgmt_foliar_feeding",
+      "relation": "related_to"
+    },
+    {
+      "source": "bio_rhizobium_nodulation",
+      "target": "mgmt_legume_n_credit",
+      "relation": "causes"
+    },
+    {
+      "source": "bio_rhizobium_nodulation",
+      "target": "soil_nitrate_test",
+      "relation": "affected_by"
+    },
+    {
+      "source": "mgmt_herbicide_resistance",
+      "target": "mgmt_crop_rotation",
+      "relation": "managed_by"
+    },
+    {
+      "source": "mgmt_herbicide_resistance",
+      "target": "constraint_label",
+      "relation": "requires"
+    },
+    {
+      "source": "mgmt_pre_harvest_staging",
+      "target": "constraint_label",
+      "relation": "requires"
+    },
+    {
+      "source": "mgmt_cover_crop",
+      "target": "soil_organic_matter",
+      "relation": "supports"
+    },
+    {
+      "source": "mgmt_cover_crop",
+      "target": "soil_nitrate_test",
+      "relation": "affects"
+    },
+    {
+      "source": "workflow_vra",
+      "target": "soil_salinity",
+      "relation": "related_to"
+    },
+    {
+      "source": "workflow_vra",
+      "target": "nutrient_s",
+      "relation": "can_generate_prescription_for"
+    },
+    {
+      "source": "workflow_vra",
+      "target": "nutrient_k",
+      "relation": "can_generate_prescription_for"
+    }
   ]
 }

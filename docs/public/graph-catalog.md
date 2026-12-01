@@ -8,8 +8,8 @@ The licence column belongs to each pinned graph artifact. The curated seed graph
 
 | Graph | Version | Namespaces | Authority | Nodes | Edges | Source | License | SHA-256 |
 |---|---|---|---|---:|---:|---|---|---|
-| `open_agronomy.curated_seed` | `1.0.0` | crop_management, fertility, field_data_boundary, label_boundary, plant_health, precision_ag, product_stewardship, soil_health, soil_water | vocabulary_hint | 10 | 8 | Open Agronomy Agent curated seed graph | Apache-2.0 | `e293a7327ed0763807a90d93f43dc65b6b7d67bc0d9c5791adcb26070df50dea` |
-| `soilwise.soil_health` | `15593868+9e73db954212` | fertility, regional_environment, soil_health, soil_water | vocabulary_hint | 1784 | 1450 | https://zenodo.org/records/15593868 | CC-BY-4.0 | `9e73db954212216241b4b77d63088d4671fa017539e5309ee71e444b086a618b` |
+| `open_agronomy.curated_seed` | `2.0.0+d0ad7fb60c32` | crop_management, fertility, field_data_boundary, label_boundary, plant_health, precision_ag, product_stewardship, soil_health, soil_water | vocabulary_hint | 98 | 186 | Open Agronomy Agent curated Canadian agronomy seed graph | Apache-2.0 | `d0ad7fb60c32bcd4ed841596baa0dbf1a304b3211572906e1509a6fc5c8b3658` |
+| `soilwise.soil_health` | `15593868+764c9b97564b` | fertility, regional_environment, soil_health, soil_water | vocabulary_hint | 1784 | 3915 | https://zenodo.org/records/15593868 | CC-BY-4.0 | `764c9b97564b06e855c0a7012bacba5bf1834af9b5350d5f0537319ffa633655` |
 
 <!-- END GENERATED CAPABILITY REGISTRY -->
 

@@ -14,7 +14,7 @@ requirement files declare compatible ranges rather than a complete, hash-locked
 transitive environment. `requirements/requirements-benchmark-analysis.txt` pins the two
 direct libraries used to regenerate the RC3 figures, but it is not a complete
 transitive application lock. Replacing the broader declarations with a lock
-generated from one Apple Silicon machine would overstate portability, so this
+generated from a single host platform would overstate portability, so this
 release records the exact installed Python packages instead.
 
 `capture_release_environment.py` creates that observation receipt without filesystem paths or secrets. It must remain described as **one observed environment, not a portable Python lock**. A benchmark run must retain the receipt and its hash with the model, code, configuration, and run identities.

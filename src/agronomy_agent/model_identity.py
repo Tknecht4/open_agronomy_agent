@@ -10,6 +10,7 @@ from agronomy_agent.paths import minimized_path_reference, repo_path
 
 
 MODEL_HOST_IDENTITY_SCHEMA = "open_agronomy_agent.model_host_identity.v2"
+LLAMA_SERVER_RUNTIME_IDENTITY_SCHEMA = "open_agronomy_agent.llama_server_runtime_identity.v1"
 MODEL_IDENTITY_CONTRACT_SCHEMA = "open_agronomy_agent.model_identity_contract.v1"
 
 
@@ -88,8 +89,8 @@ def model_identity_contract(
         "verification_errors": [],
     }
 
-    if backend == "mlx_local":
-        contract["status"] = "verified_direct_loader"
+    if backend == "llama_server_local" and not receipt_path:
+        contract["status"] = "pending_launch"
         contract["parametric_adaptation"] = {
             "mode": "base_only",
             "adapter_path": None,
@@ -113,7 +114,10 @@ def model_identity_contract(
         errors.append("model identity receipt path is not configured")
 
     if receipt is not None:
-        if receipt.get("schema_version") != MODEL_HOST_IDENTITY_SCHEMA:
+        if receipt.get("schema_version") not in {
+            MODEL_HOST_IDENTITY_SCHEMA,
+            LLAMA_SERVER_RUNTIME_IDENTITY_SCHEMA,
+        }:
             errors.append("model identity receipt schema is not supported")
         if receipt.get("status") != "ready":
             errors.append("model identity receipt is not ready")
@@ -125,17 +129,32 @@ def model_identity_contract(
         endpoint_port = _endpoint_port(endpoint)
         if endpoint_port is not None and receipt_port is not None and int(receipt_port) != endpoint_port:
             errors.append("model identity receipt port does not match generation endpoint")
+        is_llama_runtime_receipt = receipt.get("schema_version") == LLAMA_SERVER_RUNTIME_IDENTITY_SCHEMA
         required_receipt_fields = (
-            "model_config_sha256",
-            "server_command_sha256",
-            "model_artifact_manifest_sha256",
-            "parametric_adaptation",
-            "process_id",
+            (
+                "gguf_sha256",
+                "binary_sha256",
+                "server_command_sha256",
+                "parametric_adaptation",
+                "pid",
+            )
+            if is_llama_runtime_receipt
+            else (
+                "model_config_sha256",
+                "server_command_sha256",
+                "model_artifact_manifest_sha256",
+                "parametric_adaptation",
+                "process_id",
+            )
         )
         missing = [field for field in required_receipt_fields if not receipt.get(field)]
         if missing:
             errors.append("model identity receipt is incomplete: " + ", ".join(missing))
-        if contract["model_config_sha256"] and receipt.get("model_config_sha256") != contract["model_config_sha256"]:
+        if (
+            not is_llama_runtime_receipt
+            and contract["model_config_sha256"]
+            and receipt.get("model_config_sha256") != contract["model_config_sha256"]
+        ):
             errors.append("model identity receipt config hash does not match application config")
         adaptation = receipt.get("parametric_adaptation")
         if (
@@ -146,10 +165,10 @@ def model_identity_contract(
             errors.append(
                 "model identity receipt does not verify the base-only adaptation policy"
             )
-        contract["runtime"] = {
+        runtime_payload: dict[str, Any] = {
             "model_id": receipt.get("model_id"),
             "model_revision": receipt.get("model_revision"),
-            "process_id": receipt.get("process_id"),
+            "process_id": receipt.get("process_id") or receipt.get("pid"),
             "port": receipt.get("port"),
             "server_command_sha256": receipt.get("server_command_sha256"),
             "model_artifact_manifest_sha256": receipt.get("model_artifact_manifest_sha256"),
@@ -157,6 +176,21 @@ def model_identity_contract(
             "parametric_adaptation": adaptation,
             "created_at": receipt.get("created_at"),
         }
+        for optional_key in (
+            "gguf_sha256",
+            "gguf_filename",
+            "gguf_path",
+            "mmproj_sha256",
+            "binary_sha256",
+            "binary_path",
+            "binary_source",
+            "release_tag",
+            "platform_key",
+            "gpu_backend",
+        ):
+            if receipt.get(optional_key) is not None:
+                runtime_payload[optional_key] = receipt.get(optional_key)
+        contract["runtime"] = runtime_payload
 
     contract["verification_errors"] = errors
     if not errors:

@@ -16,9 +16,28 @@ from typing import Any, Iterable, Mapping
 from agronomy_agent.paths import minimized_path_reference
 
 
-TOKEN_RE = re.compile(r"[^\W\d_][\w+-]{2,}", re.UNICODE)
+TOKEN_RE = re.compile(r"4[rR]\b|[^\W\d_][\w-]*", re.UNICODE)
 MLRA_CODE_RE = re.compile(r"\b0?(\d{2,3}[A-Za-z])\b")
-INDEX_CACHE_VERSION = "agno_lexical_index_v21"
+_POSSESSIVE_RE = re.compile(r"(?<=[^\W\d_])['’]s\b", re.UNICODE)
+_FRENCH_ELISION_RE = re.compile(
+    r"(?<![^\W\d_])(?:qu|[ldscjnm])['’](?=[^\W\d_])",
+    re.IGNORECASE | re.UNICODE,
+)
+_UNIT_LB_AC_RE = re.compile(r"\blb\s*/\s*ac\b", re.IGNORECASE)
+_UNIT_KG_HA_RE = re.compile(r"\bkg\s*/\s*ha\b", re.IGNORECASE)
+_UNIT_DS_M_RE = re.compile(r"\bds\s*/\s*m\b", re.IGNORECASE)
+_UNIT_OM_PCT_RE = re.compile(r"\bom%", re.IGNORECASE)
+INDEX_CACHE_VERSION = "agno_lexical_index_v22_bm25f"
+BM25F_K1 = 1.2
+BM25F_W_TITLE = 2.8
+BM25F_W_META = 1.8
+BM25F_W_BODY = 1.0
+BM25F_B_TITLE = 0.5
+BM25F_B_META = 0.5
+BM25F_B_BODY = 0.75
+BM25F_BIGRAM_TITLE_BOOST = 0.24
+BM25F_BIGRAM_BODY_BOOST = 0.18
+DEFAULT_QUERY_EXPANSION_WEIGHT = 0.40
 LOW_SIGNAL_SCORING_IDF = 0.25
 HIGH_FANOUT_SCORING_RATIO = 0.35
 HIGH_FANOUT_SCORING_MIN_POSTINGS = 1000
@@ -32,29 +51,193 @@ REGIONAL_MLRA_ELIGIBLE_CACHE_MAX_ENTRIES = 512
 NAMESPACE_PREFILTER_MIN_ELIGIBLE_DOCS = 65
 NAMESPACE_PREFILTER_MIN_MATCHES = 8
 QUERY_FOCUS_NAMESPACE_PREFILTER_MIN_MATCHES = 8
+AGRO_SHORT_TOKENS = frozenset(
+    {
+        "ph",
+        "ec",
+        "n",
+        "p",
+        "k",
+        "s",
+        "zn",
+        "cu",
+        "mn",
+        "fe",
+        "cl",
+        "ca",
+        "mg",
+        "om",
+        "lb",
+        "ac",
+        "kg",
+        "ha",
+        "bu",
+        "4r",
+    }
+)
+_PROTECTED_STEM_TOKENS = frozenset(
+    {
+        *AGRO_SHORT_TOKENS,
+        "no3",
+        "nh4",
+        "so4",
+        "p2o5",
+        "k2o",
+        "n2o",
+        "om_pct",
+        "lb_ac",
+        "kg_ha",
+        "ds_m",
+        "ppm",
+        "sar",
+        "esp",
+        "cec",
+        "tkw",
+        "fhb",
+        "idc",
+        "vra",
+        "phi",
+        "rei",
+        "pmra",
+        "ipm",
+        "mlra",
+        "aafc",
+        "nrcs",
+        "nass",
+        "cdl",
+        "slc",
+        "vsmb",
+        "ndvi",
+        "roi",
+    }
+)
+KNOWLEDGE_BUCKET_ALIASES: dict[str, tuple[str, ...]] = {
+    "farmer_knowledge": ("farmer_knowledge", "canadian_official_guidance"),
+    "regional_environment_context": ("regional_environment_context", "canadian_official_guidance"),
+    "canadian_official_guidance": (
+        "canadian_official_guidance",
+        "farmer_knowledge",
+        "regional_environment_context",
+    ),
+}
 STOPWORDS = {
+    "a",
+    "about",
+    "above",
     "after",
-    "before",
-    "can",
-    "heavy",
-    "how",
-    "near",
-    "the",
+    "again",
+    "all",
+    "also",
+    "am",
+    "an",
     "and",
+    "any",
+    "are",
+    "as",
+    "at",
+    "be",
+    "been",
+    "before",
+    "being",
+    "below",
+    "between",
+    "both",
+    "but",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "during",
+    "each",
+    "else",
+    "few",
     "for",
-    "with",
     "from",
+    "further",
+    "had",
+    "has",
+    "have",
+    "he",
+    "here",
+    "how",
+    "i",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "its",
+    "just",
+    "may",
+    "me",
+    "might",
+    "more",
+    "most",
+    "must",
+    "my",
+    "near",
+    "need",
+    "no",
+    "nor",
+    "not",
+    "of",
+    "off",
+    "on",
+    "once",
+    "only",
+    "onto",
+    "or",
+    "other",
+    "our",
+    "out",
+    "over",
+    "own",
+    "per",
+    "same",
+    "shall",
+    "should",
+    "so",
+    "some",
+    "such",
+    "than",
     "that",
+    "the",
+    "their",
+    "them",
+    "then",
+    "there",
+    "these",
+    "they",
     "this",
-    "field",
+    "those",
+    "through",
+    "to",
+    "too",
+    "under",
+    "up",
+    "us",
+    "verify",
+    "versus",
+    "very",
+    "vs",
+    "was",
+    "we",
+    "were",
     "what",
     "when",
     "where",
-    "should",
-    "verify",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "will",
+    "with",
     "would",
-    "could",
-    "need",
+    "you",
+    "your",
     "avec",
     "avant",
     "comment",
@@ -164,9 +347,105 @@ TOKEN_NORMALIZATIONS = {
     "sulphur": "sulfur",
     "sulphate": "sulfate",
     "sulphuric": "sulfuric",
+    "fertiliser": "fertilizer",
+    "fertilisers": "fertilizers",
+    "mould": "mold",
+    "moulds": "molds",
+    "mouldy": "moldy",
+    "colour": "color",
+    "colours": "colors",
+    "coloured": "colored",
+    "discolouration": "discoloration",
+    "analyse": "analyze",
+    "analysed": "analyzed",
+    "analysing": "analyzing",
+    "analyses": "analyzes",
     "mobilisation": "mobilization",
     "mineralisation": "mineralization",
+    "volatilisation": "volatilization",
+    "neutralisation": "neutralization",
+    "neutralising": "neutralizing",
+    "odour": "odor",
+    "odours": "odors",
+    "favoured": "favored",
+    "vapour": "vapor",
+    "neighbour": "neighbor",
+    "neighbouring": "neighboring",
 }
+_AGRO_STEM_OVERRIDES = {
+    "saline": "salin",
+    "salinity": "salin",
+    "salinization": "salin",
+    "sodic": "sodic",
+    "sodicity": "sodic",
+    "nodule": "nodul",
+    "nodules": "nodul",
+    "nodulated": "nodul",
+    "nodulating": "nodul",
+    "nodulation": "nodul",
+    "gall": "gall",
+    "galls": "gall",
+    "leaf": "leaf",
+    "leaves": "leaf",
+    "foliage": "leaf",
+    "beetle": "beetle",
+    "beetles": "beetle",
+    "aphid": "aphid",
+    "aphids": "aphid",
+    "seed": "seed",
+    "seeds": "seed",
+    "seeded": "seed",
+    "seeding": "seed",
+    "rot": "rot",
+    "rots": "rot",
+    "rotted": "rot",
+    "rotting": "rot",
+    "fertilize": "fertiliz",
+    "fertilized": "fertiliz",
+    "fertilizing": "fertiliz",
+    "fertilizer": "fertiliz",
+    "fertilizers": "fertiliz",
+    "fertilization": "fertiliz",
+    "inoculate": "inocul",
+    "inoculated": "inocul",
+    "inoculating": "inocul",
+    "inoculant": "inocul",
+    "inoculants": "inocul",
+    "inoculation": "inocul",
+    "scout": "scout",
+    "scouts": "scout",
+    "scouted": "scout",
+    "scouting": "scout",
+    "leach": "leach",
+    "leaches": "leach",
+    "leached": "leach",
+    "leaching": "leach",
+    "swollen": "swell",
+    "fungi": "fung",
+    "fungal": "fung",
+    "fungus": "fung",
+    "larvae": "larva",
+    "spores": "spore",
+    "liming": "lime",
+    "limed": "lime",
+    "acidic": "acid",
+    "acidity": "acid",
+    "acidification": "acid",
+    "acidified": "acid",
+    "erosion": "erod",
+    "eroded": "erod",
+    "eroding": "erod",
+    "erodibility": "erod",
+    "chlorotic": "chloros",
+    "chlorosis": "chloros",
+    "compacted": "compact",
+    "compacting": "compact",
+    "compaction": "compact",
+    "applied": "apply",
+    "applying": "apply",
+    "applies": "apply",
+}
+_DOUBLE_CONSONANT_RE = re.compile(r"([bcdfghjklmnpqrstvwxz])\1$")
 NUTRIENT_TOKENS = {
     "boron",
     "calcium",
@@ -212,7 +491,7 @@ NAMESPACE_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("label_boundary", ("label", "registration", "jurisdiction", "regulated", "buffer", "ppe", "restricted entry", "preharvest")),
     ("plant_health", ("disease", "pest", "aphid", "leaf", "chlorosis", "gray leaf spot", "white mold", "photo diagnosis", "scouting", "fungicide")),
     ("crop_management", ("hybrid", "variety", "planting", "stand", "replant", "harvest", "storage", "establishment", "crop management")),
-    ("precision_ag", ("variable rate", "prescription", "yield map", "ndvi", "soil ec", "as-applied", "georeference", "field data", "precision")),
+    ("precision_ag", ("variable rate", "prescription", "yield map", "ndvi", "soil ec", "as-applied", "as_applied", "georeference", "field data", "precision")),
     ("economics", ("economics", "profit", "roi", "partial budget", "cost", "price", "yield response", "check strip")),
     ("soil_health", ("soil health", "soilwise", "soil organic", "soil function", "soil property", "soil attribute")),
     (
@@ -269,8 +548,151 @@ NAMESPACE_PHRASE_TOKEN_TABLE: tuple[tuple[str, frozenset[str], tuple[str, ...], 
 )
 
 
+@lru_cache(maxsize=8192)
+def stem_token(word: str) -> str:
+    """Lightweight deterministic morphological normalizer for agronomy tokens."""
+
+    if not word:
+        return ""
+    w = TOKEN_NORMALIZATIONS.get(word.lower(), word.lower())
+    if w in _PROTECTED_STEM_TOKENS or _looks_like_mlra_token(w):
+        return w
+    if w in _AGRO_STEM_OVERRIDES:
+        return _AGRO_STEM_OVERRIDES[w]
+    if "_" in w:
+        parts = [stem_token(part) for part in w.split("_") if part]
+        return "_".join(parts) if parts else w
+    if len(w) <= 3:
+        return w
+    # Preserve non-ASCII accented words (e.g. French) from English suffix stripping.
+    if not w.isascii():
+        return w
+    for suffix, repl, min_stem in (
+        ("ization", "iz", 4),
+        ("isation", "iz", 4),
+        ("ification", "if", 4),
+        ("ations", "at", 4),
+        ("itions", "it", 4),
+        ("ating", "at", 4),
+        ("izing", "iz", 4),
+        ("ising", "iz", 4),
+        ("icity", "ic", 3),
+        ("inity", "in", 3),
+        ("ivity", "iv", 4),
+        ("ation", "at", 4),
+        ("ition", "it", 4),
+        ("ments", "", 4),
+        ("ment", "", 4),
+        ("ness", "", 4),
+        ("ying", "y", 3),
+        ("ies", "y", 3),
+        ("ied", "y", 3),
+    ):
+        if w.endswith(suffix) and len(w) - len(suffix) >= min_stem:
+            w = w[: -len(suffix)] + repl
+            break
+    else:
+        if w.endswith("ing") and len(w) - 3 >= 4:
+            base = w[:-3]
+            if _DOUBLE_CONSONANT_RE.search(base) and not base.endswith(("ll", "ss")):
+                base = base[:-1]
+            w = base
+        elif w.endswith("ed") and len(w) - 2 >= 4:
+            base = w[:-2]
+            if _DOUBLE_CONSONANT_RE.search(base) and not base.endswith(("ll", "ss")):
+                base = base[:-1]
+            w = base
+        elif w.endswith(("shes", "ches", "xes", "zes", "sses")) and len(w) - 2 >= 4:
+            w = w[:-2]
+        elif w.endswith("s") and len(w) >= 4 and not w.endswith(("ss", "us", "is", "os")):
+            w = w[:-1]
+    if w in _AGRO_STEM_OVERRIDES:
+        return _AGRO_STEM_OVERRIDES[w]
+    if len(w) >= 5 and w.endswith("e") and not w.endswith(("ee", "oe", "ye", "le")):
+        w = w[:-1]
+    return w
+
+
+_LEGACY_TOKEN_RE = re.compile(r"[^\W\d_][\w+-]{2,}", re.UNICODE)
+_LEGACY_TOKEN_NORMALIZATIONS = {
+    "sulphur": "sulfur",
+    "sulphate": "sulfate",
+    "sulphuric": "sulfuric",
+    "mobilisation": "mobilization",
+    "mineralisation": "mineralization",
+}
+_LEGACY_STOPWORDS = frozenset(
+    {
+        "after",
+        "before",
+        "can",
+        "heavy",
+        "how",
+        "near",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "field",
+        "what",
+        "when",
+        "where",
+        "should",
+        "verify",
+        "would",
+        "could",
+        "need",
+        "avec",
+        "avant",
+        "comment",
+        "dans",
+        "des",
+        "dois",
+        "doit",
+        "est",
+        "les",
+        "pour",
+        "pourquoi",
+        "quelle",
+        "quelles",
+        "quels",
+        "sont",
+        "une",
+        "vérifier",
+    }
+)
+
+
 def tokenize(text: str) -> list[str]:
+    """Legacy tokenizer preserved for frozen on-demand NRCS BM25 statistics.
+
+    Active BM25F indexing and retrieval use :func:`agro_tokenize` and
+    :func:`tokenize_stemmed`.
+    """
+
+    return list(_legacy_tokenize_cached(text))
+
+
+def agro_tokenize(text: str, *, stem: bool = False) -> list[str]:
+    """Agronomy-safe tokenizer preserving short chemistry/unit tokens and splitting compounds."""
+
+    if stem:
+        return list(_tokenize_stemmed_cached(text))
     return list(_tokenize_cached(text))
+
+
+def tokenize_stemmed(text: str) -> list[str]:
+    return list(_tokenize_stemmed_cached(text))
+
+
+def extract_bigrams(tokens: Iterable[str]) -> list[str]:
+    """Return adjacent token bigrams, skipping synthetic underscore compounds."""
+
+    seq = [tok for tok in tokens if tok and "_" not in tok]
+    return [f"{seq[index]}_{seq[index + 1]}" for index in range(len(seq) - 1)]
 
 
 def _detect_query_language(text: str) -> str | None:
@@ -294,23 +716,101 @@ def _detect_query_language(text: str) -> str | None:
     return None
 
 
+def _emit_normalized_token(raw_token: str, out: list[str]) -> None:
+    token = TOKEN_NORMALIZATIONS.get(raw_token.lower(), raw_token.lower())
+    if not token or token in STOPWORDS or token.isdigit():
+        return
+    if len(token) < 3 and token not in AGRO_SHORT_TOKENS:
+        return
+    out.append(token)
+
+
 @lru_cache(maxsize=4096)
 def _tokenize_cached(text: str) -> tuple[str, ...]:
+    if not text:
+        return ()
+    cleaned = _FRENCH_ELISION_RE.sub(" ", text)
+    cleaned = _POSSESSIVE_RE.sub("", cleaned)
+    unit_compounds: list[str] = []
+    if "/" in cleaned or "%" in cleaned:
+        def _replace_lb_ac(_match: re.Match[str]) -> str:
+            unit_compounds.append("lb_ac")
+            return " lb ac "
+
+        def _replace_kg_ha(_match: re.Match[str]) -> str:
+            unit_compounds.append("kg_ha")
+            return " kg ha "
+
+        def _replace_ds_m(_match: re.Match[str]) -> str:
+            unit_compounds.append("ds_m")
+            return " "
+
+        def _replace_om_pct(_match: re.Match[str]) -> str:
+            unit_compounds.append("om_pct")
+            return " om "
+
+        cleaned = _UNIT_LB_AC_RE.sub(_replace_lb_ac, cleaned)
+        cleaned = _UNIT_KG_HA_RE.sub(_replace_kg_ha, cleaned)
+        cleaned = _UNIT_DS_M_RE.sub(_replace_ds_m, cleaned)
+        cleaned = _UNIT_OM_PCT_RE.sub(_replace_om_pct, cleaned)
+    tokens: list[str] = []
+    for raw in TOKEN_RE.findall(cleaned):
+        lower = raw.lower()
+        if "_" in lower:
+            for part in lower.split("_"):
+                if "-" in part:
+                    subparts = [sub for sub in part.split("-") if sub]
+                    valid_subparts: list[str] = []
+                    for sub in subparts:
+                        before_len = len(tokens)
+                        _emit_normalized_token(sub, tokens)
+                        if len(tokens) > before_len:
+                            valid_subparts.append(tokens[-1])
+                    if 2 <= len(valid_subparts) <= 3:
+                        tokens.append("_".join(valid_subparts))
+                else:
+                    _emit_normalized_token(part, tokens)
+        elif "-" in lower:
+            subparts = [sub for sub in lower.split("-") if sub]
+            valid_subparts = []
+            for sub in subparts:
+                before_len = len(tokens)
+                _emit_normalized_token(sub, tokens)
+                if len(tokens) > before_len:
+                    valid_subparts.append(tokens[-1])
+            if 2 <= len(valid_subparts) <= 3:
+                tokens.append("_".join(valid_subparts))
+        else:
+            _emit_normalized_token(lower, tokens)
+    if unit_compounds:
+        tokens.extend(unit_compounds)
+    for raw in MLRA_CODE_RE.findall(text):
+        tokens.append(raw.lower().zfill(4))
+    return tuple(tokens)
+
+
+@lru_cache(maxsize=4096)
+def _legacy_tokenize_cached(text: str) -> tuple[str, ...]:
     tokens = []
-    for raw in TOKEN_RE.findall(text):
-        token = TOKEN_NORMALIZATIONS.get(raw.lower(), raw.lower())
-        if token not in STOPWORDS:
+    for raw in _LEGACY_TOKEN_RE.findall(text):
+        token = _LEGACY_TOKEN_NORMALIZATIONS.get(raw.lower(), raw.lower())
+        if token not in _LEGACY_STOPWORDS:
             tokens.append(token)
     for raw in MLRA_CODE_RE.findall(text):
         tokens.append(raw.lower().zfill(4))
     return tuple(tokens)
 
 
+@lru_cache(maxsize=4096)
+def _tokenize_stemmed_cached(text: str) -> tuple[str, ...]:
+    return tuple(stem_token(tok) for tok in _tokenize_cached(text))
+
+
 @lru_cache(maxsize=2048)
 def _source_name_trigrams(source_id: str) -> frozenset[tuple[str, str, str]]:
     """Find distinctive three-word names in a source identifier."""
 
-    words = tokenize(source_id.replace("_", " ").replace("-", " "))
+    words = agro_tokenize(source_id.replace("_", " ").replace("-", " "))
     return frozenset(
         tuple(words[index : index + 3])
         for index in range(max(0, len(words) - 2))
@@ -328,31 +828,80 @@ def load_jsonl(path: Path) -> list[dict]:
 
 
 class LexicalRetriever:
-    """Local BM25-like index used by the Agno compatibility Knowledge layer."""
+    """Local field-weighted BM25F + bigram index used by the Agno compatibility Knowledge layer."""
 
     def __init__(self, docs: Iterable[dict]) -> None:
         self.docs = list(docs)
+        n_docs = len(self.docs)
         doc_texts = [_doc_search_text(doc) for doc in self.docs]
-        doc_tokens = [
-            tokenize(text)
-            for text in doc_texts
+        self.doc_token_sets = [tuple(sorted(set(agro_tokenize(text)))) for text in doc_texts]
+
+        title_tokens_list = [tokenize_stemmed(_doc_title_text(doc)) for doc in self.docs]
+        meta_tokens_list = [tokenize_stemmed(_doc_meta_text(doc)) for doc in self.docs]
+        body_tokens_list = [tokenize_stemmed(_doc_body_text(doc)) for doc in self.docs]
+
+        title_lens = [len(toks) for toks in title_tokens_list]
+        meta_lens = [len(toks) for toks in meta_tokens_list]
+        body_lens = [len(toks) for toks in body_tokens_list]
+        self.avg_title_len = max(1.0, sum(title_lens) / max(1, n_docs))
+        self.avg_meta_len = max(1.0, sum(meta_lens) / max(1, n_docs))
+        self.avg_body_len = max(1.0, sum(body_lens) / max(1, n_docs))
+        self.doc_lengths = [t + m + b for t, m, b in zip(title_lens, meta_lens, body_lens)]
+        self.avg_len = sum(self.doc_lengths) / max(1, n_docs)
+
+        self.doc_title_bigrams = [frozenset(extract_bigrams(toks)) for toks in title_tokens_list]
+        self.doc_body_bigrams = [
+            frozenset(extract_bigrams(m_toks)) | frozenset(extract_bigrams(b_toks))
+            for m_toks, b_toks in zip(meta_tokens_list, body_tokens_list)
         ]
-        self.doc_lengths = [len(toks) for toks in doc_tokens]
-        self.doc_counts = [dict(Counter(toks)) for toks in doc_tokens]
-        self.doc_token_sets = [tuple(sorted(set(toks))) for toks in doc_tokens]
+
         doc_freq: dict[str, int] = {}
-        self.inverted_index: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        for idx, counts in enumerate(self.doc_counts):
-            for token, count in counts.items():
+        self.doc_term_weights: list[dict[str, float]] = []
+        self.doc_counts: list[dict[str, int]] = []
+        self.inverted_index: dict[str, list[tuple[int, float]]] = defaultdict(list)
+
+        k1 = BM25F_K1
+        k1_plus_1 = k1 + 1.0
+        for idx in range(n_docs):
+            tc = Counter(title_tokens_list[idx])
+            mc = Counter(meta_tokens_list[idx])
+            bc = Counter(body_tokens_list[idx])
+            t_norm = (
+                1.0 - BM25F_B_TITLE + BM25F_B_TITLE * (title_lens[idx] / self.avg_title_len)
+                if title_lens[idx]
+                else 1.0
+            )
+            m_norm = (
+                1.0 - BM25F_B_META + BM25F_B_META * (meta_lens[idx] / self.avg_meta_len)
+                if meta_lens[idx]
+                else 1.0
+            )
+            b_norm = (
+                1.0 - BM25F_B_BODY + BM25F_B_BODY * (body_lens[idx] / self.avg_body_len)
+                if body_lens[idx]
+                else 1.0
+            )
+            term_weights: dict[str, float] = {}
+            raw_counts: dict[str, int] = {}
+            vocab = set(tc) | set(mc) | set(bc)
+            for token in vocab:
+                tf_t = tc.get(token, 0)
+                tf_m = mc.get(token, 0)
+                tf_b = bc.get(token, 0)
+                pseudo_tf = (
+                    (BM25F_W_TITLE * tf_t / t_norm if tf_t else 0.0)
+                    + (BM25F_W_META * tf_m / m_norm if tf_m else 0.0)
+                    + (BM25F_W_BODY * tf_b / b_norm if tf_b else 0.0)
+                )
+                bm25f_tf = (pseudo_tf * k1_plus_1) / (pseudo_tf + k1)
+                term_weights[token] = bm25f_tf
+                raw_counts[token] = tf_t + tf_m + tf_b
                 doc_freq[token] = doc_freq.get(token, 0) + 1
-                self.inverted_index[token].append((idx, count))
-        self.avg_len = sum(self.doc_lengths) / max(1, len(self.doc_lengths))
-        avg_len = max(1.0, self.avg_len)
-        self.bm25_length_norms = [
-            1.2 * (1 - 0.75 + 0.75 * doc_len / avg_len)
-            for doc_len in self.doc_lengths
-        ]
-        total_docs = max(1, len(self.docs))
+                self.inverted_index[token].append((idx, bm25f_tf))
+            self.doc_term_weights.append(term_weights)
+            self.doc_counts.append(raw_counts)
+
+        total_docs = max(1, n_docs)
         self.idf = {
             token: math.log(1 + (total_docs - freq + 0.5) / (freq + 0.5))
             for token, freq in doc_freq.items()
@@ -378,7 +927,7 @@ class LexicalRetriever:
             tuple(_normalize_string_values(doc.get("language")))
             for doc in self.docs
         ]
-        self._all_doc_indices = frozenset(range(len(self.docs)))
+        self._all_doc_indices = frozenset(range(n_docs))
         self._source_type_index = _single_value_index(self.doc_source_types)
         self._allowed_role_index, self._empty_allowed_role_indices = _multi_value_index(self.doc_allowed_roles)
         self._knowledge_domain_index, self._empty_knowledge_domain_indices = _multi_value_index(self.doc_knowledge_domains)
@@ -399,13 +948,13 @@ class LexicalRetriever:
             frozenset[int],
         ] = OrderedDict()
         self._query_scoring_plan_cache: OrderedDict[
-            tuple[tuple[str, ...], int],
+            tuple[tuple[tuple[str, float], ...], int],
             tuple[
-                tuple[tuple[str, int, float, int], ...],
-                tuple[tuple[str, int, float], ...],
-                tuple[tuple[str, int, float], ...],
+                tuple[tuple[str, float, float, int], ...],
+                tuple[tuple[str, float, float], ...],
+                tuple[tuple[str, float, float], ...],
             ],
-        ] = {}
+        ] = OrderedDict()
         self._query_focus_eligible_cache: OrderedDict[
             tuple[frozenset[int], tuple[str, ...], tuple[str, ...]],
             frozenset[int],
@@ -521,6 +1070,7 @@ class LexicalRetriever:
         knowledge_bucket: str | None = None,
         namespaces: Iterable[str] | None = None,
         query_expansion: Iterable[str] | None = None,
+        query_expansion_weights: Mapping[str, float] | None = None,
         source_types: Iterable[str] | None = None,
         retrieval_policies: Iterable[str] | None = None,
         jurisdictions: Iterable[str] | None = None,
@@ -529,15 +1079,47 @@ class LexicalRetriever:
         route_namespaces = set(namespaces or [])
         allowed_role_set = set(self._normalize_roles(allowed_roles))
         knowledge_domain_set = set(self._normalize_knowledge_domains(knowledge_domains))
-        knowledge_bucket = knowledge_bucket or ""
+        knowledge_bucket = (knowledge_bucket or "").strip().lower()
         source_type_set = {str(value).strip().lower() for value in (source_types or []) if str(value).strip()}
         retrieval_policy_set = {
             str(value).strip().lower() for value in (retrieval_policies or []) if str(value).strip()
         }
         jurisdiction_set = set(_normalize_string_values(jurisdictions))
-        expanded_query = " ".join([query, " ".join(query_expansion or [])]).strip()
-        query_tokens = tokenize(expanded_query)
-        if not query_tokens:
+
+        raw_query_tokens = agro_tokenize(query)
+        raw_stemmed_tokens = [stem_token(tok) for tok in raw_query_tokens]
+        weighted_query_terms: dict[str, float] = {}
+        for tok in raw_stemmed_tokens:
+            weighted_query_terms[tok] = weighted_query_terms.get(tok, 0.0) + 1.0
+        original_stemmed_set = set(raw_stemmed_tokens)
+
+        expansion_raw_tokens: list[str] = []
+        if query_expansion:
+            for item in query_expansion:
+                item_tokens = agro_tokenize(str(item))
+                expansion_raw_tokens.extend(item_tokens)
+                for tok in item_tokens:
+                    stemmed = stem_token(tok)
+                    if stemmed not in original_stemmed_set:
+                        weighted_query_terms[stemmed] = max(
+                            weighted_query_terms.get(stemmed, 0.0),
+                            DEFAULT_QUERY_EXPANSION_WEIGHT,
+                        )
+        if query_expansion_weights:
+            for term_text, raw_weight in query_expansion_weights.items():
+                clamped_weight = max(0.25, min(0.45, float(raw_weight)))
+                item_tokens = agro_tokenize(str(term_text))
+                expansion_raw_tokens.extend(item_tokens)
+                for tok in item_tokens:
+                    stemmed = stem_token(tok)
+                    if stemmed not in original_stemmed_set:
+                        weighted_query_terms[stemmed] = max(
+                            weighted_query_terms.get(stemmed, 0.0),
+                            clamped_weight,
+                        )
+
+        all_query_tokens = [*raw_query_tokens, *expansion_raw_tokens]
+        if not weighted_query_terms:
             self._record_search_stats(
                 query_token_count=0,
                 eligible_doc_count=0,
@@ -550,12 +1132,13 @@ class LexicalRetriever:
             )
             return []
         self._ensure_runtime_caches()
-        query_token_set = set(query_tokens)
-        named_source_tokens = tokenize(query)
+        query_token_set = set(all_query_tokens)
+        named_source_tokens = raw_query_tokens
         query_trigrams = {
             tuple(named_source_tokens[index : index + 3])
             for index in range(max(0, len(named_source_tokens) - 2))
         }
+        query_bigrams = frozenset(extract_bigrams(raw_stemmed_tokens))
         eligible_indices = self._eligible_indices_for_filters(
             allowed_role_set=allowed_role_set,
             knowledge_domain_set=knowledge_domain_set,
@@ -578,25 +1161,26 @@ class LexicalRetriever:
         )
         query_nutrients = query_token_set & NUTRIENT_TOKENS
         query_language = _detect_query_language(query)
-        score_normalizer = 1.0 / max(1.0, len(query_tokens))
+        total_query_weight = sum(weighted_query_terms.values())
+        score_normalizer = 1.0 / max(1.0, total_query_weight)
         candidate_scores: dict[int, float] = {}
         eligible_contains = eligible_indices.__contains__
         inverted_index = self.inverted_index
-        doc_counts = self.doc_counts
+        doc_term_weights = self.doc_term_weights
         doc_lengths = self.doc_lengths
-        bm25_length_norms = self.bm25_length_norms
         high_fanout_limit = max(HIGH_FANOUT_SCORING_MIN_POSTINGS, int(len(eligible_indices) * HIGH_FANOUT_SCORING_RATIO))
+        weighted_term_tuple = tuple(sorted(weighted_query_terms.items()))
         if len(eligible_indices) <= DIRECT_SCORING_ALWAYS_ELIGIBLE_DOCS:
             scoring_terms = tuple(
-                (token, query_count, self.idf[token], len(inverted_index.get(token, ())))
-                for token, query_count in Counter(query_tokens).items()
+                (token, query_weight, self.idf[token], len(inverted_index.get(token, ())))
+                for token, query_weight in weighted_term_tuple
                 if token in self.idf
             )
-            deferred_low_signal_terms = ()
-            deferred_high_fanout_terms = ()
+            deferred_low_signal_terms: tuple[tuple[str, float, float], ...] = ()
+            deferred_high_fanout_terms: tuple[tuple[str, float, float], ...] = ()
         else:
             scoring_terms, deferred_low_signal_terms, deferred_high_fanout_terms = self._query_scoring_plan(
-                tuple(query_tokens),
+                weighted_term_tuple,
                 high_fanout_limit=high_fanout_limit,
             )
         scoring_strategy = "none"
@@ -605,49 +1189,45 @@ class LexicalRetriever:
             _score_eligible_docs(
                 candidate_scores,
                 eligible_indices=eligible_indices,
-                doc_counts=doc_counts,
+                doc_term_weights=doc_term_weights,
                 doc_lengths=doc_lengths,
-                bm25_length_norms=bm25_length_norms,
                 scoring_terms=scoring_terms,
             )
         else:
             scoring_strategy = "postings" if scoring_terms else "none"
-            for token, query_count, idf, _posting_count in scoring_terms:
+            for token, query_weight, idf, _posting_count in scoring_terms:
                 _score_token_postings(
                     candidate_scores,
                     postings=inverted_index.get(token, ()),
                     eligible_contains=eligible_contains,
                     doc_lengths=doc_lengths,
-                    bm25_length_norms=bm25_length_norms,
-                    query_count=query_count,
+                    query_weight=query_weight,
                     idf=idf,
                 )
         deferred_fallback_terms = [*deferred_high_fanout_terms, *deferred_low_signal_terms]
         if not candidate_scores and deferred_fallback_terms:
             fallback_terms = [
-                (token, query_count, idf, len(inverted_index.get(token, ())))
-                for token, query_count, idf in deferred_fallback_terms
+                (token, query_weight, idf, len(inverted_index.get(token, ())))
+                for token, query_weight, idf in deferred_fallback_terms
             ]
             if _should_score_eligible_docs_directly(eligible_indices, fallback_terms):
                 scoring_strategy = "fallback_direct"
                 _score_eligible_docs(
                     candidate_scores,
                     eligible_indices=eligible_indices,
-                    doc_counts=doc_counts,
+                    doc_term_weights=doc_term_weights,
                     doc_lengths=doc_lengths,
-                    bm25_length_norms=bm25_length_norms,
                     scoring_terms=fallback_terms,
                 )
             else:
                 scoring_strategy = "fallback_postings"
-                for token, query_count, idf, _posting_count in fallback_terms:
+                for token, query_weight, idf, _posting_count in fallback_terms:
                     _score_token_postings(
                         candidate_scores,
                         postings=inverted_index.get(token, ()),
                         eligible_contains=eligible_contains,
                         doc_lengths=doc_lengths,
-                        bm25_length_norms=bm25_length_norms,
-                        query_count=query_count,
+                        query_weight=query_weight,
                         idf=idf,
                     )
         scored: list[tuple[float, int]] = []
@@ -655,6 +1235,8 @@ class LexicalRetriever:
         doc_namespace_sets = self.doc_namespace_sets
         doc_source_types = self.doc_source_types
         doc_languages = self.doc_languages
+        doc_title_bigrams = self.doc_title_bigrams
+        doc_body_bigrams = self.doc_body_bigrams
         applied_route = bool(
             route_namespaces
             & {"crop_management", "fertility", "plant_health", "product_stewardship", "soil_water"}
@@ -662,6 +1244,15 @@ class LexicalRetriever:
         route_label_boundary = bool(route_namespaces & {"label_boundary", "field_data_boundary"})
         sulfur_context_absent = not ({"dioxide", "acid"} & query_token_set)
         for idx, score in candidate_scores.items():
+            if query_bigrams:
+                title_bg_matches = query_bigrams & doc_title_bigrams[idx]
+                body_bg_matches = (query_bigrams - title_bg_matches) & doc_body_bigrams[idx]
+                if title_bg_matches or body_bg_matches:
+                    bg_boost = (
+                        len(title_bg_matches) * BM25F_BIGRAM_TITLE_BOOST
+                        + len(body_bg_matches) * BM25F_BIGRAM_BODY_BOOST
+                    )
+                    score += bg_boost / score_normalizer
             doc_token_set = doc_token_sets[idx]
             if query_nutrients and not any(token in doc_token_set for token in query_nutrients):
                 score *= 0.72
@@ -700,7 +1291,7 @@ class LexicalRetriever:
                 # An explicitly named official guide should outrank a project
                 # synthesis with incidental lexical overlap. This changes
                 # ranking only; later corpus policy still decides authority.
-                score *= 1.25
+                score *= 1.70
             normalized = score * score_normalizer
             if normalized >= min_score:
                 scored.append((normalized, idx))
@@ -751,7 +1342,7 @@ class LexicalRetriever:
                 )
             )
         self._record_search_stats(
-            query_token_count=len(query_tokens),
+            query_token_count=len(all_query_tokens),
             eligible_doc_count=len(eligible_indices),
             scoring_term_count=len(scoring_terms),
             deferred_low_signal_term_count=len(deferred_low_signal_terms),
@@ -764,21 +1355,21 @@ class LexicalRetriever:
 
     def _query_scoring_plan(
         self,
-        query_token_tuple: tuple[str, ...],
+        weighted_term_tuple: tuple[tuple[str, float], ...],
         *,
         high_fanout_limit: int,
     ) -> tuple[
-        tuple[tuple[str, int, float, int], ...],
-        tuple[tuple[str, int, float], ...],
-        tuple[tuple[str, int, float], ...],
+        tuple[tuple[str, float, float, int], ...],
+        tuple[tuple[str, float, float], ...],
+        tuple[tuple[str, float, float], ...],
     ]:
         self._ensure_runtime_caches()
-        key = (query_token_tuple, high_fanout_limit)
+        key = (weighted_term_tuple, high_fanout_limit)
         cached = self._query_scoring_plan_cache.get(key)
         if cached is not None:
             self._query_scoring_plan_cache.move_to_end(key)
             return cached
-        plan = self._build_query_scoring_plan(query_token_tuple, high_fanout_limit=high_fanout_limit)
+        plan = self._build_query_scoring_plan(weighted_term_tuple, high_fanout_limit=high_fanout_limit)
         if len(self._query_scoring_plan_cache) >= QUERY_SCORING_PLAN_CACHE_MAX_ENTRIES:
             self._query_scoring_plan_cache.popitem(last=False)
         self._query_scoring_plan_cache[key] = plan
@@ -804,29 +1395,29 @@ class LexicalRetriever:
 
     def _build_query_scoring_plan(
         self,
-        query_token_tuple: tuple[str, ...],
+        weighted_term_tuple: tuple[tuple[str, float], ...],
         *,
         high_fanout_limit: int,
     ) -> tuple[
-        tuple[tuple[str, int, float, int], ...],
-        tuple[tuple[str, int, float], ...],
-        tuple[tuple[str, int, float], ...],
+        tuple[tuple[str, float, float, int], ...],
+        tuple[tuple[str, float, float], ...],
+        tuple[tuple[str, float, float], ...],
     ]:
-        scoring_terms: list[tuple[str, int, float, int]] = []
-        deferred_low_signal_terms: list[tuple[str, int, float]] = []
-        deferred_high_fanout_terms: list[tuple[str, int, float]] = []
-        for token, query_count in Counter(query_token_tuple).items():
+        scoring_terms: list[tuple[str, float, float, int]] = []
+        deferred_low_signal_terms: list[tuple[str, float, float]] = []
+        deferred_high_fanout_terms: list[tuple[str, float, float]] = []
+        for token, query_weight in weighted_term_tuple:
             idf = self.idf.get(token, 0.0)
             if idf <= 0:
                 continue
             postings = self.inverted_index.get(token, ())
             if idf < LOW_SIGNAL_SCORING_IDF:
-                deferred_low_signal_terms.append((token, query_count, idf))
+                deferred_low_signal_terms.append((token, query_weight, idf))
                 continue
             if len(postings) > high_fanout_limit:
-                deferred_high_fanout_terms.append((token, query_count, idf))
+                deferred_high_fanout_terms.append((token, query_weight, idf))
                 continue
-            scoring_terms.append((token, query_count, idf, len(postings)))
+            scoring_terms.append((token, query_weight, idf, len(postings)))
         return (
             tuple(scoring_terms),
             tuple(deferred_low_signal_terms),
@@ -892,10 +1483,29 @@ class LexicalRetriever:
             eligible &= jurisdiction_matches if strict_jurisdictions else self._empty_jurisdiction_indices | jurisdiction_matches
         if allowed_role_set:
             eligible &= self._empty_allowed_role_indices | _union_index_values(self._allowed_role_index, allowed_role_set)
+        boundary_or_decisive = (
+            self._source_type_index.get("boundary", frozenset())
+            | self._retrieval_policy_index.get("decisive", frozenset())
+        )
         if knowledge_domain_set:
-            eligible &= self._empty_knowledge_domain_indices | _union_index_values(self._knowledge_domain_index, knowledge_domain_set)
+            eligible &= (
+                self._empty_knowledge_domain_indices
+                | boundary_or_decisive
+                | _union_index_values(self._knowledge_domain_index, knowledge_domain_set)
+            )
         if knowledge_bucket:
-            eligible &= self._empty_knowledge_bucket_indices | self._knowledge_bucket_index.get(knowledge_bucket, frozenset())
+            accepted_buckets = KNOWLEDGE_BUCKET_ALIASES.get(
+                knowledge_bucket.strip().lower(),
+                (knowledge_bucket.strip().lower(),),
+            )
+            eligible &= (
+                self._empty_knowledge_bucket_indices
+                | boundary_or_decisive
+                | _union_index_values(
+                    self._knowledge_bucket_index,
+                    accepted_buckets,
+                )
+            )
         if route_namespace_set and len(eligible) >= NAMESPACE_PREFILTER_MIN_ELIGIBLE_DOCS:
             namespace_matches = _union_index_values(self._namespace_index, route_namespace_set)
             narrowed = eligible & namespace_matches
@@ -1019,7 +1629,7 @@ def _prioritized_query_focus_namespaces(focus_namespaces: set[str], query_token_
 
 
 def _infer_namespaces_from_text(doc: dict, text: str) -> list[str]:
-    return _infer_namespaces_from_token_set(doc, text, set(tokenize(text)))
+    return _infer_namespaces_from_token_set(doc, text, set(agro_tokenize(text)))
 
 
 def _infer_namespaces_from_token_set(doc: dict, text: str, token_set: set[str]) -> list[str]:
@@ -1118,34 +1728,29 @@ def _looks_like_mlra_token(token: str) -> bool:
 def _score_token_postings(
     candidate_scores: dict[int, float],
     *,
-    postings: Iterable[tuple[int, int]],
+    postings: Iterable[tuple[int, float]],
     eligible_contains: Any,
     doc_lengths: list[int],
-    bm25_length_norms: list[float],
-    query_count: int,
+    query_weight: float,
     idf: float,
 ) -> None:
-    for idx, tf in postings:
-        if eligible_contains(idx):
-            if not doc_lengths[idx]:
-                continue
-            denom = tf + bm25_length_norms[idx]
-            candidate_scores[idx] = (
-                candidate_scores.get(idx, 0.0)
-                + idf * ((tf * 2.2) / denom) * query_count
-            )
+    term_scale = idf * query_weight
+    for idx, bm25f_tf in postings:
+        if eligible_contains(idx) and doc_lengths[idx]:
+            candidate_scores[idx] = candidate_scores.get(idx, 0.0) + term_scale * bm25f_tf
 
 
 def _should_score_eligible_docs_directly(
     eligible_indices: frozenset[int],
-    scoring_terms: list[tuple[str, int, float, int]],
+    scoring_terms: Iterable[tuple[str, float, float, int]],
 ) -> bool:
-    if not scoring_terms or len(eligible_indices) > DIRECT_SCORING_MAX_ELIGIBLE_DOCS:
+    terms = tuple(scoring_terms)
+    if not terms or len(eligible_indices) > DIRECT_SCORING_MAX_ELIGIBLE_DOCS:
         return False
     if len(eligible_indices) <= DIRECT_SCORING_ALWAYS_ELIGIBLE_DOCS:
         return True
-    direct_cost = len(eligible_indices) * len(scoring_terms)
-    postings_cost = sum(posting_count for _token, _query_count, _idf, posting_count in scoring_terms)
+    direct_cost = len(eligible_indices) * len(terms)
+    postings_cost = sum(posting_count for _token, _query_weight, _idf, posting_count in terms)
     return direct_cost < postings_cost * DIRECT_SCORING_COST_RATIO
 
 
@@ -1153,33 +1758,55 @@ def _score_eligible_docs(
     candidate_scores: dict[int, float],
     *,
     eligible_indices: frozenset[int],
-    doc_counts: list[dict[str, int]],
+    doc_term_weights: list[dict[str, float]],
     doc_lengths: list[int],
-    bm25_length_norms: list[float],
-    scoring_terms: list[tuple[str, int, float, int]],
+    scoring_terms: Iterable[tuple[str, float, float, int]],
 ) -> None:
+    term_scales = [(token, idf * query_weight) for token, query_weight, idf, _posting_count in scoring_terms]
     for idx in eligible_indices:
         if not doc_lengths[idx]:
             continue
-        counts = doc_counts[idx]
-        norm = bm25_length_norms[idx]
+        weights = doc_term_weights[idx]
         score = 0.0
-        for token, query_count, idf, _posting_count in scoring_terms:
-            tf = counts.get(token, 0)
-            if tf:
-                score += idf * ((tf * 2.2) / (tf + norm)) * query_count
+        for token, term_scale in term_scales:
+            bm25f_tf = weights.get(token, 0.0)
+            if bm25f_tf:
+                score += term_scale * bm25f_tf
         if score:
             candidate_scores[idx] = candidate_scores.get(idx, 0.0) + score
 
 
+def _doc_title_text(doc: dict) -> str:
+    return str(doc.get("title", "") or "")
+
+
+def _doc_meta_text(doc: dict) -> str:
+    parts = [
+        str(doc.get("section", "") or ""),
+        str(doc.get("section_heading", "") or ""),
+        " ".join(_preserve_string_values(doc.get("topic"))),
+        " ".join(_preserve_string_values(doc.get("topics"))),
+        " ".join(str(tag) for tag in (doc.get("tags") or [])),
+        " ".join(_preserve_string_values(doc.get("crops"))),
+        str(doc.get("source_id", "") or ""),
+        str(doc.get("doc_id", "") or ""),
+    ]
+    return " ".join(part for part in parts if part)
+
+
+def _doc_body_text(doc: dict) -> str:
+    return str(doc.get("text", "") or "")
+
+
 def _doc_search_text(doc: dict) -> str:
     return " ".join(
-        [
-            str(doc.get("doc_id", "")),
-            str(doc.get("title", "")),
-            str(doc.get("text", "")),
-            " ".join(str(tag) for tag in doc.get("tags", [])),
-        ]
+        part
+        for part in (
+            _doc_title_text(doc),
+            _doc_meta_text(doc),
+            _doc_body_text(doc),
+        )
+        if part
     )
 
 

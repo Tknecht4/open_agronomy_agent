@@ -260,7 +260,9 @@ def test_completed_rc3_contract_stays_frozen_when_current_public_release_advance
     frozen_artifact_sha256 = "df0e6b5d77a8ade022b075541046fefc07059ac0b14e36f1593130354a0c75ba"
     assert plan["egress"]["egress_artifact_contract_sha256"] == frozen_artifact_sha256
     assert artifact["sha256"] != frozen_artifact_sha256
-    assert plan["egress"]["static_prompt_contract_sha256"] == static["sha256"]
+    frozen_static_prompt_sha256 = "a6b2788d4751ae809f363cc7fa0f8a5d775212a2977208ddd52cce5550e7c47e"
+    assert plan["egress"]["static_prompt_contract_sha256"] == frozen_static_prompt_sha256
+    assert static["sha256"] != frozen_static_prompt_sha256
     assert plan["private_knowledge_policy"]["child_cli_value"] == "disabled"
     assert plan["private_knowledge_policy"]["required_process_environment"] == {
         "AGRONOMY_AGENT_PRIVATE_KNOWLEDGE": "disabled"
@@ -291,7 +293,7 @@ def test_completed_rc3_contract_stays_frozen_when_current_public_release_advance
         "suite_case_contract_sha256"
     ]
     assert template["egress_artifact_contract_sha256"] == frozen_artifact_sha256
-    assert template["static_prompt_contract_sha256"] == static["sha256"]
+    assert template["static_prompt_contract_sha256"] == frozen_static_prompt_sha256
 
 
 def test_readiness_contract_resource_load_forces_private_overlay_off_and_restores_env(

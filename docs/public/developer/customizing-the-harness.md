@@ -9,10 +9,10 @@ This repository can be forked as a field workspace or as a governed agent resear
 | Workspace and API presentation | `frontend/src/OpenAgronomyApp.tsx`, `FieldSetupDialog.tsx`, `LeafletFieldMap.tsx`, `api.ts`, `types.ts` | Preserve empty, offline, unauthorized, and unavailable states; test desktop/mobile and keyboard flows. |
 | Product request execution | `src/agronomy_agent/server/app.py`, `server/services/chat_service.py::execute_agent_request`, `execution_core.py` | Keep auth/workspace checks at the API edge and the ordered production-stage receipt intact. |
 | Intent, risk, and capability selection | `router.py`, `decision_contract.py`, `capability_registry.py`, `capability_planner.py`, `tool_planner.py` | Router classifies; registry-driven planners select. Add a named natural-language integration test. |
-| Local model | `configs/model.yaml`, `configs/runtime_profiles.json`, `scripts/download_model.py`, `agent.py` | Pin a revision, provision explicitly, test generation and model identity, then evaluate quality under a new run identity. |
+| Local model | `configs/model.yaml`, `configs/runtime_profiles.json`, `scripts/download_model.py`, `inference/`, `agent.py` | Pin GGUF SHA-256 / catalog metadata (or configure `AGRONOMY_LLM_BASE_URL` / drop-in `.gguf` / optional `--mmproj`), verify generation and identity receipts, then evaluate quality under a new run identity. |
 | Documents and graphs | `configs/rag.yaml`, `data/manifests/runtime_corpus_policy.json`, `data/derived/rag/`, `agno_runtime/` | Bind source bytes, rights, jurisdiction, locators, graph manifests, hashes, and admission before runtime use. |
 | Typed tools and adapters | `capability_registry.py`, `tools/`, `local_tools.py`, `agno_runtime/tool_adapters.py` | One canonical specification, typed result and invocation IDs, offline/failure behavior, planner, evidence, renderer, and trace tests. |
-| Persistence and private state | `server/storage/db.py` (`sqlite_base.py`, `schema.py`, `session_store.py`, `local_workspace_store.py`, `field_store.py`), field-event and export services | Preserve actor/workspace checks, append history, receipt lineage, and explicit migration. |
+| Persistence and private state | `server/storage/db.py` (`sqlite_base.py`, `schema.py`, `session_store.py`, `local_workspace_store.py`, `field_store.py`, `backup.py`), `server/services/workspace_backup_service.py` | Preserve actor/workspace checks, append history, receipt lineage, `.zip` backup/restore integrity, and explicit migration. |
 
 The active model, RAG, and runtime-profile registry are `configs/model.yaml`, `configs/rag.yaml`, and `configs/runtime_profiles.json`. A newer-looking candidate file is not active by filename. Frozen benchmark configurations and artifacts are evidence; a fork should give new experiments new identities rather than editing them.
 
@@ -39,8 +39,8 @@ quality and budget-fit evaluation separate from fake-editor regression tests.
 
 | Input path | How to use it | What it does not do |
 |---|---|---|
-| Field geometry | Workspace pin/draw or `/api/geo/boundary-upload` for GeoJSON, JSON, ZIP, or GPKG | A boundary or map layer does not establish a soil test or make a source model-visible. |
-| Field records and soil tests | **Fields → Records & soil tests**, append-only field events, import/export sync | A measurement is a dated user observation, not a source document or a model-training row. |
+| Field geometry | Inline polygon draw/edit or `/api/geo/boundary-upload` for GeoJSON, JSON, ZIP, or GPKG | A boundary or map layer does not establish a soil test or make a source model-visible. |
+| Field records and soil tests | **Farms → Open field → Records**, append-only field events, inline recovery, and `.zip` workspace backup/restore | A measurement is a dated user observation, not a source document or a model-training row. |
 | Private reference | **Data** and `/api/private-knowledge/inspect` for bounded PDF/text/Markdown/JSON | Inspection is ephemeral, context-only, and not a governed public-corpus admission. |
 | Workspace attachment or source | Authenticated attachment/data-source routes, ingestion job status, storage | Availability and use depend on workspace policy and configured services; a queued job is not completed ingestion. |
 | Field imagery jobs | `server/imagery_job_routes.py` and isolated imagery worker | A processed spectral observation is not a field diagnosis, representative sample, or admitted public document. |
@@ -54,9 +54,10 @@ For a new shared source, record publisher, URL or exact bytes, retrieval date, r
 
 Graphs require a stable graph ID, version, source and licence, namespace/relation ownership, checksum, and collision policy in a manifest. The runtime must fail closed on an invalid required graph. A capability requires a canonical registry specification and typed executor before adding an API button or chat trigger; see [extending the system](extending.md).
 
-Artifacts use the local filesystem and application state lives in local SQLite.
-Postgres, Redis, S3 backend selection, hosted rate limiting, and the standalone
-queue worker were removed; do not build extensions around those retired paths.
+Artifacts use the local filesystem and application state lives in local SQLite,
+with crash-safe `.zip` workspace backup and restore in
+`server/services/workspace_backup_service.py` and app-managed offline Spatial
+Data Packs under `<app_data_dir>/spatial-packs/`.
 
 ## Measure before changing answer behavior
 

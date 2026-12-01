@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://open.canada.ca/data/en/dataset/ca874ba4-e459-48c3-9f13-2dc443c97750",
+  "download_url": "https://agriculture.canada.ca/atlas/data_donnees/agriEnvironmentalIndicators/supportdocument_documentdesupport/en/Residual%20Soil%20Nitrogen%20Technical%20Chapter%202021.pdf",
+  "fetched_at": "2026-11-30T03:51:55+00:00",
+  "license_identifier": "Open Government Licence - Canada",
+  "license_status": "redistributable",
+  "raw_bytes": 1484907,
+  "raw_path": "data/raw/canada_agronomy/ca_aafc_residual_soil_nitrogen_2021/source.pdf",
+  "raw_sha256": "583901f8f405bd96398d7b006240177184d9cea2b2eac0463e8bcbbbb2266503",
+  "source_id": "ca_aafc_residual_soil_nitrogen_2021"
+}

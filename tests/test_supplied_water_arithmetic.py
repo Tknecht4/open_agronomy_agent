@@ -51,7 +51,7 @@ def test_full_production_response_keeps_all_typed_units_and_limits(tmp_path, mon
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'arithmetic.sqlite3';store = TraceStore(database)
     try:
         session = store.create_session('Synthetic arithmetic', {}, {})

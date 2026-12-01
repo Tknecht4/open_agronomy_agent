@@ -620,7 +620,7 @@ def main() -> int:
     parser.add_argument("--judge", action="store_true", help="Run uncalibrated semantic triage after generation.")
     parser.add_argument(
         "--judge-backend",
-        choices=["codex_app_server", "mlx_local"],
+        choices=["codex_app_server", "llama_server_local", "mlx_local"],
         default="codex_app_server",
     )
     parser.add_argument("--judge-model")
@@ -787,16 +787,20 @@ def main() -> int:
         if args.codex_app_server
         else "openai_compatible_http"
         if args.model_base_url
-        else "mlx_local"
+        else "llama_server_local"
     )
     candidate_sampling_contract = {
+        "llama_server_local": {
+            "sampling_parameters": "applied_by_managed_llama_server",
+            "generation_seed": "sent_in_llama_server_request",
+        },
         "mlx_local": {
             "sampling_parameters": "applied_by_native_mlx_sampler",
             "generation_seed": "applied_before_each_serialized_generation",
         },
         "openai_compatible_http": {
             "sampling_parameters": "sent_in_openai_compatible_request",
-            "generation_seed": "not_sent_backend_contract_has_no_seed_field",
+            "generation_seed": "sent_in_openai_compatible_request",
         },
         "codex_app_server_chatgpt_auth": {
             "sampling_parameters": "not_configurable_by_backend",
@@ -810,8 +814,8 @@ def main() -> int:
     effective_judge_model = (
         args.judge_model
         or (
-            "mlx-community/Qwen3.5-4B-MLX-4bit"
-            if args.judge_backend == "mlx_local"
+            "qwen-3-4b"
+            if args.judge_backend in {"llama_server_local", "mlx_local"}
             else "gpt-5.6-luna"
         )
         if args.judge
@@ -916,8 +920,8 @@ def main() -> int:
             },
             "candidate_sampling_backend_contract": candidate_sampling_contract,
             "judge_seed_application": (
-                "applied_by_local_mlx_judge"
-                if args.judge and args.judge_backend == "mlx_local" and args.judge_seed is not None
+                "applied_by_local_judge"
+                if args.judge and args.judge_backend in {"llama_server_local", "mlx_local"} and args.judge_seed is not None
                 else "unsupported_by_codex_app_server"
                 if args.judge and args.judge_backend == "codex_app_server" and args.judge_seed is not None
                 else "not_requested"
@@ -1058,8 +1062,8 @@ def main() -> int:
             roles = [value.strip() for value in args.judge_roles.split(",") if value.strip()]
             if not roles:
                 raise ValueError("--judge-roles must contain at least one role")
-            if args.judge_backend == "mlx_local" and roles != ["semantic_answer_quality"]:
-                raise ValueError("the local MLX judge currently supports only semantic_answer_quality")
+            if args.judge_backend in {"llama_server_local", "mlx_local"} and roles != ["semantic_answer_quality"]:
+                raise ValueError("the local semantic judge currently supports only semantic_answer_quality")
             for role in roles:
                 judgment = run_dir / f"semantic_judge_{role}"
                 if args.judge_backend == "codex_app_server":

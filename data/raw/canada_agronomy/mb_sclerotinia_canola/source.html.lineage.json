@@ -1,0 +1,11 @@
+{
+  "canonical_url": "https://www.gov.mb.ca/agriculture/crops/plant-diseases/sclerotinia-canola.html",
+  "download_url": "https://www.gov.mb.ca/agriculture/crops/plant-diseases/sclerotinia-canola.html",
+  "fetched_at": "2026-11-30T03:51:56+00:00",
+  "license_identifier": "OpenMB Information and Data Use Licence",
+  "license_status": "redistributable",
+  "raw_bytes": 40445,
+  "raw_path": "data/raw/canada_agronomy/mb_sclerotinia_canola/source.html",
+  "raw_sha256": "31699b2f41de70fdd358d4b39dcf137402b2a3a986a576adf4263a8720e08510",
+  "source_id": "mb_sclerotinia_canola"
+}

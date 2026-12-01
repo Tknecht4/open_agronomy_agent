@@ -13,8 +13,12 @@ from typing import Any
 REQUIRED_ENV = {
     "AGRONOMY_AGENT_DB_PATH=/state/db/open-agronomy.sqlite3",
     "AGRONOMY_AGENT_STATIC_DIR=/app/frontend/dist",
-    "AGRONOMY_AGENT_MODEL_BACKEND=mlx_http",
     "AGRONOMY_AGENT_TOOL_CACHE_ROOT=/state/cache/public_tools",
+}
+ALLOWED_MODEL_BACKEND_ENV = {
+    "AGRONOMY_AGENT_MODEL_BACKEND=openai_compatible",
+    "AGRONOMY_AGENT_MODEL_BACKEND=http",
+    "AGRONOMY_AGENT_MODEL_BACKEND=mlx_http",
 }
 
 
@@ -129,6 +133,11 @@ def validate_archive(
     missing_env = sorted(REQUIRED_ENV - env)
     if missing_env:
         errors.append("OCI image is missing runtime environment entries: " + ", ".join(missing_env))
+    if not (ALLOWED_MODEL_BACKEND_ENV & env):
+        errors.append(
+            "OCI image is missing HTTP model backend contract "
+            "(expected AGRONOMY_AGENT_MODEL_BACKEND=openai_compatible|http|mlx_http)"
+        )
     if image_config.get("Entrypoint") != ["/app/container/entrypoint.sh"]:
         errors.append("OCI image entrypoint does not match the release contract")
     if "/state" not in (image_config.get("Volumes") or {}):

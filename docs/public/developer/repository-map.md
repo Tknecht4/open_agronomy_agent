@@ -54,13 +54,14 @@ dependence and Gemma 4 full-system repeatability remained open at that checkpoin
 
 ## Local-private infrastructure and training boundaries
 
-The product runtime uses local SQLite persistence and a permission-restricted
-filesystem artifact root. The earlier Postgres, Redis queue/rate-limit,
-S3-compatible storage, and hosted identity-provider alternatives, along with
-their preflight commands and standalone queue worker, were removed after the
-project consolidated on the local-private deployment model. Retired
-`AGRONOMY_AGENT_*` backend environment variables fail closed so an old
-deployment cannot silently write somewhere different than its operator expects.
+The product runtime is strictly local-private: application state lives in local
+SQLite (`server/storage/`), attachments and caches live under a
+permission-restricted local artifact root, full workspace backups use verified
+`.zip` archives (`server/services/workspace_backup_service.py`), and managed
+`llama-server` binaries, GGUF models, and offline Spatial Data Packs live under
+the platform app-data directory (`<app_data_dir>/bin/llama-server/`, `models/`,
+`spatial-packs/`). Any legacy hosted-backend environment variables fail closed
+so an operator cannot accidentally expect remote persistence.
 
 `src/agronomy_agent/training/` is offline maintainer tooling, not part of the
 answer path. No current Canadian source is admitted for model training;

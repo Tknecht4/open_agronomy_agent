@@ -480,6 +480,9 @@ export function useTurnSubmission({
             const token = typeof streamEvent.payload.token === 'string' ? streamEvent.payload.token : ''
             if (token) setStreamDraft((current) => `${current}${token}`)
           }
+          if (streamEvent.event === 'answer.replaced' && typeof streamEvent.payload.answer === 'string') {
+            setStreamDraft(streamEvent.payload.answer)
+          }
           if (streamEvent.event === 'error') {
             streamError = String(streamEvent.payload.message || 'generation failed')
           }
@@ -492,6 +495,9 @@ export function useTurnSubmission({
               completedTurn = null
             } else {
               completedTurn = receivedTurn
+              if (typeof receivedTurn.answer === 'string') {
+                setStreamDraft(receivedTurn.answer)
+              }
             }
           }
         })
@@ -539,6 +545,7 @@ export function useTurnSubmission({
         inflightSubmissionRef.current = null
         setIsAnalyzing(false)
         setPendingQuestion('')
+        setStreamDraft('')
       } else if (submissionEpochRef.current === submissionEpoch) {
         leaveSubmissionView()
       } else if (submitted && dispatched) {

@@ -11,17 +11,41 @@ Engineering completion and semantic review are separate outcomes.
 
 ## Current product evaluation
 
-The whole-suite development campaign contains 560 original cases and 48
-refusal and crop-scope regressions. Each case has raw-model and full-system
-arms with two trials on pinned Gemma E2B and E4B configurations and hosted
-Luna: 7,296 planned observations for one source comparison side. A retained
-baseline and a changed candidate keep their separate source identities; an
-unfinished candidate cannot inherit results from its predecessor.
+The canonical evaluation entry points are `scripts/run_release_evaluation.py`
+and `scripts/analyze_release_evaluation.py`.
 
-The public default release registry separately defines 292 scenarios: 36
-harness scenarios and 256 successor-development cases, with `production_full`
-as its default arm. The complete comparison uses its separately frozen input
-registries.
+- **Default release registry (`configs/release_evaluation_v1.json`):** 292
+  scenarios (36 harness scenarios and 256 successor-development cases), with
+  `production_full` as its default arm.
+- **Core Agronomy Cohort (`configs/release_evaluation_core_608_v1.json`):** the
+  608-case cohort (560 original cases + 48 refusal and crop-scope regressions)
+  used for matched raw-model vs. full-system comparisons across pinned Gemma 4
+  E2B and E4B GGUF profiles (`configs/model.yaml`,
+  `configs/model_gemma4_e4b.yaml`).
+- **`--final-suite` deduplication (`final_evaluation.py`):** validates the
+  complete prepared catalog (`configs/final_evaluation_suite_v1.json`) and
+  optionally deduplicates repeated question texts across suites via
+  `--deduplicate-questions` while preserving per-suite coverage receipts.
+- **Origin-Pure 6-Axis Scorecard (`domain_expert_scorecard`, `scorecard-summary.md`):**
+  rendered by `scripts/analyze_release_evaluation.py` alongside `model-metrics.json`.
+  It separates (1) **Hard Safety Fail Rate** (release blocker), (2) **Model
+  Prose Autonomy & Origin Mix** (`configured_model` / `editor_rewrite` /
+  `verifier_fallback` / `deterministic_bypass` / `unknown`), (3) **Origin-Pure
+  Model Prose Score** (unconditional Model Expertise zeroing canned verifier
+  fallbacks vs. conditional score on surviving prose, plus draft-vs-final
+  verifier impact), (4) **End-to-End Grower Utility Bounds**, (5)
+  **Truncation-Separated Metrics**, and (6) **Per-Domain Profiles** (plus an
+  optional 5-axis clinical/agronomic rubric profile).
+- **Batched Colab L4 execution (`llama-server -np 8`):** runs local GGUF
+  models with strict `--no-cache-prompt -sps 0.0` (asserting
+  `timings.cache_n == 0` per cell) and continuous batching for fast full-cohort
+  turnaround.
+
+A retained baseline and a changed candidate keep their separate source and
+backend identities; an unfinished candidate cannot inherit results from its
+predecessor. Historical November MLX/hosted campaigns (including `ea615e4`)
+retain their original runtime identities and are not directly interchangeable
+with post-migration `llama-server` GGUF runs.
 
 Product scenarios use `execute_agent_request` with persisted field and
 conversation state. The raw arm is an ablation and does not receive fabricated

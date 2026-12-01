@@ -24,10 +24,16 @@ def main() -> int:
     parser.add_argument("--model-policy", type=Path, help="Explicit project weighting/missingness policy JSON.")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--export-review-packet", action="store_true")
+    parser.add_argument(
+        "--markdown-output",
+        type=Path,
+        help="Optional additional destination path for the rendered Domain-Expert Scorecard Markdown summary.",
+    )
     args = parser.parse_args()
     if args.inventory:
         if any((args.run_dir, args.diagnostic_closeout, args.development_panel, args.reviews, args.reference,
-                args.export_review_packet, args.model_rubrics, args.criterion_reviews, args.model_policy)):
+                args.export_review_packet, args.model_rubrics, args.criterion_reviews, args.model_policy,
+                args.markdown_output)):
             parser.error("--inventory cannot be mixed with retained-run analysis inputs")
         inventory = evaluation_entrypoints()
         if args.output_dir:
@@ -36,6 +42,14 @@ def main() -> int:
             write_new_json(args.output_dir / "execution-inventory.json", inventory)
         print(json.dumps(inventory, indent=2))
         return 0
+
+    def _copy_markdown_if_requested(output_dir: Path) -> None:
+        if args.markdown_output is not None:
+            summary_path = output_dir / "scorecard-summary.md"
+            if summary_path.is_file():
+                args.markdown_output.parent.mkdir(parents=True, exist_ok=True)
+                args.markdown_output.write_text(summary_path.read_text(encoding="utf-8"), encoding="utf-8")
+
     if args.development_panel:
         if any((args.run_dir, args.diagnostic_closeout, args.reviews, args.reference,
                 args.export_review_packet, args.model_rubrics, args.criterion_reviews)) or not args.output_dir:
@@ -44,8 +58,10 @@ def main() -> int:
 
         report = analyze_development_panel(directory=args.development_panel,
                                            output_dir=args.output_dir, policy_path=args.model_policy)
+        _copy_markdown_if_requested(args.output_dir)
         print(json.dumps({"output_dir": str(args.output_dir), "status": report["status"],
-                          "synthetic_fixture_only": True, "inference_executed": False}))
+                          "synthetic_fixture_only": True, "inference_executed": False,
+                          "scorecard_markdown": str(args.output_dir / "scorecard-summary.md")}))
         return 0 if report["status"] == "descriptive_complete" else 1
     if args.diagnostic_closeout:
         if any((args.run_dir, args.reviews, args.reference, args.export_review_packet)) or not args.output_dir:
@@ -57,8 +73,10 @@ def main() -> int:
             rubrics_path=args.model_rubrics, reviews_path=args.criterion_reviews,
             policy_path=args.model_policy,
         )
+        _copy_markdown_if_requested(args.output_dir)
         print(json.dumps({"output_dir": str(args.output_dir), "status": report["status"],
-                          "inference_executed": False, "full_suite_executed": False}))
+                          "inference_executed": False, "full_suite_executed": False,
+                          "scorecard_markdown": str(args.output_dir / "scorecard-summary.md")}))
         return 0 if report["status"] == "descriptive_complete" else 1
     if not args.run_dir or not args.output_dir:
         parser.error("--run-dir and --output-dir are required for retained analysis")
@@ -74,6 +92,7 @@ def main() -> int:
         criterion_reviews_path=args.criterion_reviews,
         model_policy_path=args.model_policy,
     )
+    _copy_markdown_if_requested(args.output_dir)
     metrics_path = args.output_dir / "model-metrics.json"
     metrics_status = json.loads(metrics_path.read_text())["status"] if metrics_path.is_file() else None
     print(
@@ -84,6 +103,7 @@ def main() -> int:
                 "domain_status": report["domain_status"],
                 "inference_executed": False,
                 "model_metrics_status": metrics_status,
+                "scorecard_markdown": str(args.output_dir / "scorecard-summary.md"),
             }
         )
     )

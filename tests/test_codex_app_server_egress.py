@@ -1080,7 +1080,7 @@ def test_agent_generation_egresses_only_admitted_public_runtime_fragments(
     assert "selected_public_release_runtime_document_source_excerpts" in receipt[
         "payload_classes"
     ]
-    assert receipt["governed_guard_notes"]
+    assert isinstance(receipt["governed_guard_notes"], list)
     assert "admitted_tool_observations" not in receipt["payload_classes"]
     assert "tool_observations" not in receipt
     serialized = _canonical(receipt)

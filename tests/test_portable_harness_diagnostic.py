@@ -54,12 +54,14 @@ def test_direct_cache_probe_reuses_identical_prompt_and_scope(
         def __init__(self, enabled: bool) -> None:
             self.enabled = enabled
             self.count = 0
-            self.model_identity = {"status": "test"}
-            self._resolved_model_snapshot = Path("/synthetic/model-snapshot")
+            self.model_identity = {"status": "test", "runtime": {"gguf_path": "/synthetic/model-snapshot"}}
             self.last_generation_stats: dict[str, str] = {}
 
         def set_cache_scope(self, scope: str) -> None:
             self.scope = scope
+
+        def close(self) -> None:
+            pass
 
         def generate(self, messages: list[dict[str, str]]) -> str:
             self.count += 1
@@ -69,7 +71,7 @@ def test_direct_cache_probe_reuses_identical_prompt_and_scope(
             )}
             return "same answer"
 
-    monkeypatch.setattr(runner, "_build_mlx_generator", lambda _id, config, _path: FakeGenerator(config["prompt_cache_enabled"]))
+    monkeypatch.setattr(runner, "_build_diagnostic_generator", lambda _id, config, _path: (FakeGenerator(config["prompt_cache_enabled"]), None))
     messages = [{"role": "system", "content": "Synthetic"}, {"role": "user", "content": "How?"}]
     probe = runner.direct_cache_probe(
         messages=messages, model_id="test", disabled_config_path=paths[0],
@@ -106,6 +108,9 @@ def test_cache_probe_retains_disabled_and_cold_when_warm_fails(
         def set_cache_scope(self, _scope: str) -> None:
             pass
 
+        def close(self) -> None:
+            pass
+
         def generate(self, _messages: list[dict[str, str]]) -> str:
             self.calls += 1
             if self.cache_enabled and self.calls == 2:
@@ -113,7 +118,7 @@ def test_cache_probe_retains_disabled_and_cold_when_warm_fails(
             self.last_generation_stats = {"prompt_cache_status": "prepared_this_request" if self.cache_enabled else "disabled"}
             return "answer"
 
-    monkeypatch.setattr(runner, "_build_mlx_generator", lambda _id, cfg, _path: FakeGenerator(cfg["prompt_cache_enabled"]))
+    monkeypatch.setattr(runner, "_build_diagnostic_generator", lambda _id, cfg, _path: (FakeGenerator(cfg["prompt_cache_enabled"]), None))
     probe = runner.direct_cache_probe(messages=[{"role": "user", "content": "synthetic"}], model_id="test",
                                       disabled_config_path=disabled, enabled_config_path=enabled,
                                       max_tokens=8, session_id="synthetic-session")
@@ -134,6 +139,9 @@ def test_direct_reference_uses_only_fixed_system_and_question(
         model_identity = {"status": "test"}
         last_generation_stats = {"prompt_cache_status": "disabled"}
 
+        def close(self) -> None:
+            pass
+
         def generate(self, messages: list[dict[str, str]]) -> str:
             assert messages == [
                 {"role": "system", "content": runner.DIRECT_REFERENCE_SYSTEM},
@@ -141,7 +149,7 @@ def test_direct_reference_uses_only_fixed_system_and_question(
             ]
             return "Use consistent units."
 
-    monkeypatch.setattr(runner, "_build_mlx_generator", lambda *_args: FakeGenerator())
+    monkeypatch.setattr(runner, "_build_diagnostic_generator", lambda *_args: (FakeGenerator(), None))
     row = runner.direct_reference(question="How do units work?", model_id="test",
                                   model_config_path=model, max_tokens=320)
     assert row["answer"] == "Use consistent units."
@@ -263,22 +271,24 @@ def test_preflight_requires_resolved_snapshot_and_measured_tokens(
                                 "manifest_sha256": "test-manifest"}))
 
     class FakeGenerator:
-        last_generation_stats = {"generation_tokens": 8}
-        model_identity = {"status": "verified_direct_loader"}
-        _resolved_model_snapshot = None
+        last_generation_stats = {"generation_tokens": 0}
+        model_identity = {"status": "verified_managed_sidecar", "runtime": {"gguf_path": "/synthetic/pinned-snapshot"}}
 
         def set_cache_scope(self, _scope: str) -> None:
+            pass
+
+        def close(self) -> None:
             pass
 
         def generate(self, _messages: list[dict[str, str]]) -> str:
             return "Unknown."
 
-    monkeypatch.setattr(runner, "_build_mlx_generator", lambda *_args: FakeGenerator())
-    monkeypatch.setattr(runner, "_runtime_receipt", lambda: {"mlx_device": "Device(gpu, 0)"})
+    monkeypatch.setattr(runner, "_build_diagnostic_generator", lambda *_args: (FakeGenerator(), None))
+    monkeypatch.setattr(runner, "_runtime_receipt", lambda: {"llama_server": {"installed": True}})
     result = tmp_path / "preflight.json"
     assert runner._preflight_child(spec, result) == 1
     assert json.loads(result.read_text())["status"] == "failed"
-    FakeGenerator._resolved_model_snapshot = Path("/synthetic/pinned-snapshot")
+    FakeGenerator.last_generation_stats = {"generation_tokens": 8}
     result2 = tmp_path / "preflight-passed.json"
     assert runner._preflight_child(spec, result2) == 0
     row = json.loads(result2.read_text())

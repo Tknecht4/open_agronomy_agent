@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -20,8 +21,8 @@ from agronomy_agent.server.services.tool_service import run_local_tool
 from agronomy_agent.geospatial.crop_cover import DOMINANT_FRACTION, coverage_facts
 from agronomy_agent.calculator_contracts import TOOL_PLANNER_VERSION, calculation_request_is_complete
 from agronomy_agent.agent import (
+    LlamaServerManager,
     MockGenerator,
-    MLXGenerator,
     OpenAICompatibleGenerator,
     SOURCE_GROUNDED_SYSTEM_PROMPT,
     _build_benchmark_egress_envelope,
@@ -35,6 +36,13 @@ from agronomy_agent.agent import (
     load_model_config,
     system_prompt,
 )
+from agronomy_agent.inference import (
+    default_app_data_dir,
+    find_catalog_model,
+    resolve_external_llm_api_key,
+    resolve_external_llm_base_url,
+)
+from agronomy_agent.model_assets import resolve_catalog_or_dropin_model
 from agronomy_agent.query_context import (
     CANADIAN_PROVINCE_CODES,
     CANADIAN_PROVINCE_NAME_ALIASES,
@@ -210,6 +218,68 @@ def _normalize_route(route_payload: Any) -> dict[str, Any]:
     }
 
 
+_MANAGED_SERVER_LOCK = Lock()
+_MANAGED_SERVER_MANAGERS: dict[str, LlamaServerManager] = {}
+
+
+def _managed_server_key(app_data_dir: str | Path | None = None) -> str:
+    return str(default_app_data_dir(app_data_dir))
+
+
+def register_managed_llama_server_manager(
+    manager: LlamaServerManager,
+    app_data_dir: str | Path | None = None,
+) -> LlamaServerManager:
+    """Register the app-owned ``LlamaServerManager`` for turns sharing ``app_data_dir``."""
+
+    key = _managed_server_key(app_data_dir)
+    with _MANAGED_SERVER_LOCK:
+        _MANAGED_SERVER_MANAGERS[key] = manager
+    return manager
+
+
+def get_managed_llama_server_manager(
+    app_data_dir: str | Path | None = None,
+) -> LlamaServerManager:
+    """Return the active managed ``LlamaServerManager`` for ``app_data_dir``."""
+
+    resolved = default_app_data_dir(app_data_dir)
+    key = str(resolved)
+    with _MANAGED_SERVER_LOCK:
+        manager = _MANAGED_SERVER_MANAGERS.get(key)
+        if manager is None:
+            manager = LlamaServerManager(app_data_dir=resolved)
+            _MANAGED_SERVER_MANAGERS[key] = manager
+        return manager
+
+
+def stop_managed_llama_server_manager(
+    app_data_dir: str | Path | None = None,
+    *,
+    manager: LlamaServerManager | None = None,
+) -> None:
+    """Stop and unregister the managed ``LlamaServerManager`` for ``app_data_dir``."""
+
+    key = _managed_server_key(app_data_dir)
+    with _MANAGED_SERVER_LOCK:
+        registered = _MANAGED_SERVER_MANAGERS.get(key)
+        if manager is None or registered is manager:
+            _MANAGED_SERVER_MANAGERS.pop(key, None)
+    target = manager or registered
+    if target is not None:
+        target.stop()
+
+
+def _supports_on_token(callable_obj: Any) -> bool:
+    try:
+        params = inspect.signature(callable_obj).parameters
+    except (TypeError, ValueError):
+        return False
+    return "on_token" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
 def _generate_with_backend_fallback(
     generator: Any,
     messages: list[dict[str, str]],
@@ -222,7 +292,7 @@ def _generate_with_backend_fallback(
     try:
         if egress_context is not None:
             return _generate_with_benchmark_egress(generator, messages, **egress_context), {}
-        if on_token is not None and isinstance(generator, MLXGenerator):
+        if on_token is not None and _supports_on_token(generator.generate):
             return str(generator.generate(messages, on_token=on_token)), {}
         return str(generator.generate(messages)), {}
     except LocalModelSnapshotUnavailable:
@@ -260,71 +330,121 @@ def _selected_model_revision(model_id: str, model_config: dict[str, Any]) -> str
     serving_model_id = str(model_config.get("serving_model_id") or model_config.get("model_id") or "")
     assistant_model_id = str(model_config.get("assistant_model_id") or "")
     if model_id == serving_model_id or model_id == str(model_config.get("model_id") or ""):
-        return str(model_config.get("model_revision") or "").strip() or None
+        configured = str(model_config.get("model_revision") or "").strip()
+        if configured:
+            return configured
     if model_id == assistant_model_id:
-        return str(model_config.get("assistant_model_revision") or "").strip() or None
+        configured = str(model_config.get("assistant_model_revision") or "").strip()
+        if configured:
+            return configured
+    catalog_spec = find_catalog_model(model_id)
+    if catalog_spec is not None and catalog_spec.revision:
+        return catalog_spec.revision
     return None
 
 
-def _build_mlx_generator(
+def _build_llm_generator(
     model_id: str,
     model_config: dict[str, Any],
     model_config_path: str | None = None,
-) -> Any:
-    backend = os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx").strip().lower()
+    *,
+    server_manager: LlamaServerManager | None = None,
+    app_data_dir: str | Path | None = None,
+    prompt_cache_enabled: bool | None = None,
+    parallel_slots: int = 1,
+    cache_mode: str | None = None,
+) -> OpenAICompatibleGenerator:
+    """Build a managed ``llama-server`` or external OpenAI-compatible generator."""
+
+    default_backend = str(model_config.get("backend") or "llama_server").strip().lower()
+    backend = os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", default_backend).strip().lower()
     effective_config_path = model_config_path or os.getenv(
         "AGRONOMY_AGENT_MODEL_CONFIG", DEFAULT_MODEL_CONFIG
     )
     selected_revision = _selected_model_revision(model_id, model_config)
-    if backend in {"http", "mlx_http", "openai_compatible"}:
-        base_url = os.getenv("AGRONOMY_AGENT_MODEL_BASE_URL", "").strip()
-        if not base_url:
-            raise ValueError("AGRONOMY_AGENT_MODEL_BASE_URL is required for the HTTP model backend")
+    resolved_prompt_cache = (
+        bool(prompt_cache_enabled)
+        if prompt_cache_enabled is not None
+        else bool(model_config.get("prompt_cache_enabled", True))
+    )
+    timeout_seconds = float(os.getenv("AGRONOMY_AGENT_MODEL_TIMEOUT_SECONDS", "180"))
+    max_tokens = int(model_config.get("max_tokens", 640))
+    temperature = float(model_config.get("temperature", 0.0))
+    top_p = float(model_config.get("top_p", 0.9))
+    top_k = int(model_config.get("top_k", 0))
+    seed = int(model_config["seed"]) if model_config.get("seed") is not None else None
+    use_stream_generate = bool(model_config.get("use_stream_generate", True))
+
+    external_base_url = resolve_external_llm_base_url()
+    if backend in {"http", "mlx_http", "openai_compatible"} or external_base_url:
+        if not external_base_url:
+            raise ValueError(
+                "AGRONOMY_LLM_BASE_URL (or AGRONOMY_AGENT_MODEL_BASE_URL) is required for the HTTP model backend"
+            )
+        request_model_id = os.getenv("AGRONOMY_AGENT_MODEL_REQUEST_ID", "").strip() or model_id
         return OpenAICompatibleGenerator(
             model_id,
-            base_url=base_url,
-            request_model_id=os.getenv("AGRONOMY_AGENT_MODEL_REQUEST_ID", "default_model"),
-            api_key=os.getenv("AGRONOMY_AGENT_MODEL_API_KEY") or None,
-            timeout_seconds=float(os.getenv("AGRONOMY_AGENT_MODEL_TIMEOUT_SECONDS", "180")),
-            temperature=float(model_config.get("temperature", 0.0)),
-            top_p=float(model_config.get("top_p", 0.9)),
-            top_k=int(model_config.get("top_k", 0)),
+            base_url=external_base_url,
+            request_model_id=request_model_id,
+            api_key=resolve_external_llm_api_key(),
+            timeout_seconds=timeout_seconds,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            seed=seed,
+            use_stream_generate=use_stream_generate,
+            prompt_cache_enabled=resolved_prompt_cache,
             model_revision=selected_revision,
             model_config_path=effective_config_path,
             identity_receipt_path=os.getenv("AGRONOMY_AGENT_MODEL_IDENTITY_RECEIPT") or None,
             identity_required=os.getenv("AGRONOMY_AGENT_MODEL_IDENTITY_REQUIRED", "").strip().lower()
             in {"1", "true", "yes", "on"},
         )
-    if backend not in {"mlx", "native", "local"}:
+
+    if backend not in {"llama_server", "llama_server_local", "native", "local"}:
         raise ValueError(f"unsupported AGRONOMY_AGENT_MODEL_BACKEND: {backend}")
-    prompt_cache_max_bytes = int(float(model_config.get("prompt_cache_max_bytes_mb", 256)) * 1024 * 1024)
-    generator = MLXGenerator(
+
+    require_mmproj = bool(model_config.get("vlm_mmproj_enabled", False))
+    model_spec = resolve_catalog_or_dropin_model(
         model_id,
-        model_revision=selected_revision,
-        temperature=float(model_config.get("temperature", 0.0)),
-        top_p=float(model_config.get("top_p", 0.9)),
-        top_k=int(model_config.get("top_k", 0)),
-        seed=int(model_config["seed"]) if model_config.get("seed") is not None else None,
-        draft_model_id=model_config.get("draft_model_id") or None,
-        num_draft_tokens=int(model_config.get("num_draft_tokens", 4)),
-        use_stream_generate=bool(model_config.get("use_stream_generate", True)),
-        prompt_cache_enabled=bool(model_config.get("prompt_cache_enabled", False)),
-        prompt_cache_entries=int(model_config.get("prompt_cache_entries", 8)),
-        prompt_cache_max_bytes=prompt_cache_max_bytes,
-        prompt_cache_min_prefix_tokens=int(model_config.get("prompt_cache_min_prefix_tokens", 64)),
-        prefill_step_size=int(model_config.get("prefill_step_size", 2048)),
-        kv_bits=int(model_config["kv_bits"]) if model_config.get("kv_bits") is not None else None,
-        kv_group_size=int(model_config.get("kv_group_size", 64)),
-        quantized_kv_start=int(model_config.get("quantized_kv_start", 0)),
-        max_kv_size=int(model_config["max_kv_size"]) if model_config.get("max_kv_size") is not None else None,
+        revision=selected_revision,
+        app_data_dir=app_data_dir,
+        require_mmproj=require_mmproj,
     )
-    generator.model_identity = model_identity_contract(
-        model_id=model_id,
-        model_revision=selected_revision,
-        backend="mlx_local",
+    context_cfg = model_config.get("context_management")
+    configured_context = (
+        context_cfg.get("context_limit_tokens")
+        if isinstance(context_cfg, dict)
+        else None
+    )
+    context_size = int(
+        model_config.get("context_size")
+        or configured_context
+        or model_spec.context_size
+        or 8192
+    )
+    resolved_cache_mode = cache_mode or ("interactive" if resolved_prompt_cache else "eval")
+    manager = server_manager or get_managed_llama_server_manager(app_data_dir=app_data_dir)
+    return OpenAICompatibleGenerator(
+        model_id,
+        server_manager=manager,
+        model_spec=model_spec,
+        request_model_id=model_spec.model_id,
+        timeout_seconds=timeout_seconds,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        top_p=top_p,
+        top_k=top_k,
+        seed=seed,
+        use_stream_generate=use_stream_generate,
+        prompt_cache_enabled=resolved_prompt_cache,
+        model_revision=model_spec.model_revision or selected_revision,
         model_config_path=effective_config_path,
+        context_size=context_size,
+        parallel_slots=parallel_slots,
+        cache_mode=resolved_cache_mode,
     )
-    return generator
 
 
 def prepare_turn_question(
@@ -674,7 +794,12 @@ def _run_turn_impl_inner(
         with load_span:
             generator = generation_backend_factory() if generation_backend_factory is not None else generation_backend or (
                 MockGenerator() if use_mock_generator
-                else _build_mlx_generator(model_to_use, model_config, settings.model_config_path)
+                else _build_llm_generator(
+                    model_to_use,
+                    model_config,
+                    settings.model_config_path,
+                    app_data_dir=settings.resolved_app_data_dir,
+                )
             )
             if benchmark_eval_id is not None:
                 validate_canonical_backend(generator, eval_id=benchmark_eval_id, question=message,
@@ -1262,7 +1387,6 @@ def _run_turn_impl_inner(
             verification_backend_factory is None
             and generation_backend is None
             and generation_backend_factory is None
-            and isinstance(generator, MLXGenerator)
             and verifier_model_id == model_to_use
             and getattr(generator, "model_id", None) == verifier_model_id
         )
@@ -1272,7 +1396,12 @@ def _run_turn_impl_inner(
             else (
                 generator
                 if reused_editor
-                else _build_mlx_generator(verifier_model_id, model_config, settings.model_config_path)
+                else _build_llm_generator(
+                    verifier_model_id,
+                    model_config,
+                    settings.model_config_path,
+                    app_data_dir=settings.resolved_app_data_dir,
+                )
             )
         )
         editor_max_tokens = int(verification_config.get("max_tokens", 180))
@@ -1320,6 +1449,14 @@ def _run_turn_impl_inner(
                     candidate_draft=candidate_draft, verifier_evidence_text=verifier_evidence_text,
                     candidate_generation_output_sha256=candidate_sha)
             verification_egress["egress_envelope_factory"] = envelope_factory
+        raw_verifier_on_token = getattr(profiler, "on_token_progress", None)
+
+        def _verifier_on_token(token_event: dict[str, Any]) -> None:
+            if raw_verifier_on_token is None:
+                return
+            # Emit live token counters/tps during verification without emitting raw rewrite text as draft tokens.
+            raw_verifier_on_token({**token_event, "text": "", "phase": "evidence_verification"})
+
         try:
             with verify_span:
                 verification = verify_answer(
@@ -1347,6 +1484,7 @@ def _run_turn_impl_inner(
                         if isinstance(field_context, dict)
                         else None
                     ),
+                    on_token=_verifier_on_token if raw_verifier_on_token is not None else None,
                     **({"editor_observation_hook": evaluation_editor_hook} if evaluation_editor_hook is not None else {}),
                 )
             answer = verification.answer
@@ -1540,7 +1678,14 @@ def _run_turn_impl_inner(
         "backend": (
             str(getattr(generation_backend, "backend_id", ""))
             if generation_backend is not None
-            else os.getenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx")
+            else (
+                "openai_compatible_http"
+                if resolve_external_llm_base_url()
+                else os.getenv(
+                    "AGRONOMY_AGENT_MODEL_BACKEND",
+                    str(model_config.get("backend") or "llama_server"),
+                )
+            )
         ),
     }
     trace_store_payload["metadata"]["execution_fingerprints"] = execution_fingerprints(

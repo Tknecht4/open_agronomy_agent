@@ -7,7 +7,6 @@ retrieval:
   - data/derived/rag/offline_agronomy/active/shards/canadian_live-0001.jsonl
   - data/derived/rag/offline_agronomy/active/shards/project_context-0001.jsonl
   - data/derived/rag/offline_agronomy/active/shards/project_decisive-0001.jsonl
-  - data/derived/rag/offline_agronomy/active/shards/soilwise_context-0001.jsonl
   - data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl
   graph_paths:
   - data/seed/agronomy_knowledge_graph.json

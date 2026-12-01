@@ -4,14 +4,13 @@ import argparse
 import json
 
 from agronomy_agent.agent import (
-    MLXGenerator,
+    LlamaServerManager,
     MockGenerator,
     build_context,
     config_model_id,
     generate_answer,
     load_model_config,
 )
-from agronomy_agent.evals import main as eval_main
 from agronomy_agent.tool_cli import main as tool_main
 
 
@@ -31,17 +30,35 @@ def main() -> int:
     tools.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.cmd == "ask":
+        from agronomy_agent.server.services.chat_service import _build_llm_generator
+
         model_config = load_model_config()
-        generator = MockGenerator() if args.mock else MLXGenerator(args.model or config_model_id())
         verification_config = model_config.get("answer_verification") or {}
-        output, metadata = generate_answer(
-            args.question,
-            args.mode,
-            generator,
-            verification_enabled=bool(verification_config.get("enabled", False)),
-            verification_mode=str(verification_config.get("mode") or "risk_gated"),
-            intervention_profile=str(model_config.get("intervention_profile") or "") or None,
-        )
+        if args.mock:
+            generator = MockGenerator()
+            output, metadata = generate_answer(
+                args.question,
+                args.mode,
+                generator,
+                verification_enabled=bool(verification_config.get("enabled", False)),
+                verification_mode=str(verification_config.get("mode") or "risk_gated"),
+                intervention_profile=str(model_config.get("intervention_profile") or "") or None,
+            )
+        else:
+            with LlamaServerManager() as server_manager:
+                generator = _build_llm_generator(
+                    args.model or config_model_id(),
+                    model_config,
+                    server_manager=server_manager,
+                )
+                output, metadata = generate_answer(
+                    args.question,
+                    args.mode,
+                    generator,
+                    verification_enabled=bool(verification_config.get("enabled", False)),
+                    verification_mode=str(verification_config.get("mode") or "risk_gated"),
+                    intervention_profile=str(model_config.get("intervention_profile") or "") or None,
+                )
         print(output)
         print(json.dumps(metadata, indent=2))
         return 0
@@ -55,6 +72,7 @@ def main() -> int:
         return 0
     if args.cmd == "eval":
         import sys
+        from agronomy_agent.evals import main as eval_main
 
         sys.argv = [sys.argv[0], *args.args]
         return eval_main()

@@ -184,7 +184,7 @@ def test_portable_retention_receipt_binds_current_master_without_claiming_fresh_
     assert boundary["raw_source_archive_mounted"] is False
     assert boundary["raw_source_bytes_revalidated_in_this_release_pass"] is False
     assert release["store_manifest_sha256"] == _sha256(manifest_path)
-    assert release["source_registry_sha256"] == _sha256(SOURCE_MANIFEST)
+    assert release["source_registry_sha256"] == manifest["source_registry"]["sha256"]
     assert release["master_spec_sha256"] == _sha256(PROFILE_SPEC)
     assert release["rows"] == manifest["totals"]["rows"]
     assert release["sources"] == len(manifest["included_source_ids"])

@@ -503,7 +503,7 @@ def test_record_summary_survives_actual_turn_verification(settings, monkeypatch,
             return draft
 
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx")
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args: CapturingBackend())
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: CapturingBackend())
     with TestClient(create_app(settings)) as client:
         field_id = create_field(client)["id"]
         saved = client.post(f"/api/fields/{field_id}/records", headers=OWNER, json={
@@ -542,7 +542,7 @@ def test_verified_retained_nrcs_soil_reaches_offline_answer_evidence(settings, m
 
     monkeypatch.setattr(field_enrichment, "run_local_tool", retained_soil)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "mlx")
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args: CapturingBackend())
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: CapturingBackend())
     with TestClient(create_app(settings)) as client:
         response = client.post("/api/fields", headers=OWNER, json={
             "name": "US soil fixture", "field": {"jurisdiction": "Iowa"},
@@ -570,7 +570,7 @@ def test_verified_retained_nrcs_soil_reaches_offline_answer_evidence(settings, m
         assert "Synthetic loam complex" in str(trace["prompt_messages"])
         card = next(row for row in trace["structured_answer"]["evidence"] if row.get("adapter_name") == record["adapter"])
         assert card["source_id"] == source["receipt_sha256"] and card["url"] == "https://example.test/soil"
-        monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *args: pytest.fail("saved soil read invoked a model"))
+        monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *args, **kwargs: pytest.fail("saved soil read invoked a model"))
         explicit = client.post(path, headers=OWNER, json={
             "message": "What does the saved public soil map say about this field?",
             "mode": "agronomic_rag",

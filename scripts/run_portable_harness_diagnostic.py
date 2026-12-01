@@ -27,10 +27,60 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from agronomy_agent.benchmark_rehearsal import ObservedSystemBenchmarkAdapter  # noqa: E402
 from agronomy_agent.execution_core import AgentExecutionRequest  # noqa: E402
+from agronomy_agent.inference import (  # noqa: E402
+    LlamaServerManager,
+    OpenAICompatibleGenerator,
+    resolve_external_llm_api_key,
+    resolve_external_llm_base_url,
+    resolve_llama_server_binary,
+    resolve_local_gguf,
+)
 from agronomy_agent.server.settings import build_settings  # noqa: E402
 from agronomy_agent.server.storage.db import TraceStore  # noqa: E402
-from agronomy_agent.server.services.chat_service import _build_mlx_generator  # noqa: E402
 from agronomy_agent.server.services.conversation_context import cache_scope  # noqa: E402
+
+
+def _build_diagnostic_generator(
+    model_id: str,
+    config: dict[str, Any],
+    config_path: str,
+) -> tuple[OpenAICompatibleGenerator, LlamaServerManager | None]:
+    prompt_cache_enabled = bool(config.get("prompt_cache_enabled", False))
+    seed_val = config.get("seed")
+    seed = int(seed_val) if seed_val is not None and not isinstance(seed_val, bool) else None
+    common = {
+        "temperature": float(config.get("temperature", 0.0)),
+        "top_p": float(config.get("top_p", 0.9)),
+        "top_k": int(config.get("top_k", 0)),
+        "seed": seed,
+        "use_stream_generate": bool(config.get("use_stream_generate", True)),
+        "prompt_cache_enabled": prompt_cache_enabled,
+        "cache_mode": "interactive" if prompt_cache_enabled else "eval",
+        "model_revision": str(config.get("model_revision") or "") or None,
+        "model_config_path": config_path,
+    }
+    external_url = resolve_external_llm_base_url()
+    if external_url:
+        return (
+            OpenAICompatibleGenerator(
+                model_id,
+                base_url=external_url,
+                api_key=resolve_external_llm_api_key(),
+                **common,
+            ),
+            None,
+        )
+    manager = LlamaServerManager()
+    model_spec = resolve_local_gguf(model_id)
+    return (
+        OpenAICompatibleGenerator(
+            model_id,
+            server_manager=manager,
+            model_spec=model_spec,
+            **common,
+        ),
+        manager,
+    )
 
 SCHEMA = "open_agronomy_agent.portable_harness_diagnostic.v1"
 DEFAULT_CASES = ROOT / "data/eval/production_foundations_method_holdout_v3.jsonl"
@@ -147,8 +197,6 @@ def model_config_for_cell(source: Path, *, cache_enabled: bool) -> dict[str, Any
     payload = yaml.safe_load(source.read_text(encoding="utf-8"))
     if not isinstance(payload, dict) or not payload.get("model_revision"):
         raise ValueError("model config must declare a pinned model_revision")
-    if payload.get("draft_model_id"):
-        raise ValueError("diagnostic does not support a draft model")
     if payload.get("answer_verification", {}).get("enabled"):
         verifier = payload["answer_verification"]
         if verifier.get("model_id") != payload.get("serving_model_id", payload.get("model_id")):
@@ -220,17 +268,29 @@ def _source_receipt() -> dict[str, Any]:
 
 def _runtime_receipt() -> dict[str, Any]:
     versions: dict[str, str | None] = {}
-    for package in ("mlx", "mlx-lm", "pyyaml"):
+    for package in ("httpx", "huggingface_hub", "pyyaml"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
             versions[package] = None
+    llama_server: dict[str, Any] = {"installed": False}
     try:
-        import mlx.core as mx
-        device = str(mx.default_device())
-    except (ImportError, RuntimeError) as exc:
-        device = f"unavailable:{type(exc).__name__}"
-    return {"python": sys.version, "platform": platform.platform(), "packages": versions, "mlx_device": device}
+        verified = resolve_llama_server_binary()
+        llama_server = {
+            "installed": True,
+            "release_tag": verified.release_tag,
+            "binary_sha256": verified.sha256,
+            "platform_key": verified.platform_key,
+            "gpu_backend": verified.gpu_backend,
+        }
+    except Exception as exc:
+        llama_server = {"installed": False, "error": type(exc).__name__}
+    return {
+        "python": sys.version,
+        "platform": platform.platform(),
+        "packages": versions,
+        "llama_server": llama_server,
+    }
 
 
 def _preflight_child(spec_path: Path, output_path: Path) -> int:
@@ -240,25 +300,26 @@ def _preflight_child(spec_path: Path, output_path: Path) -> int:
     messages = [{"role": "system", "content": DIRECT_REFERENCE_SYSTEM},
                 {"role": "user", "content": "State that an unmeasured synthetic field value is unknown."}]
     started = time.perf_counter()
+    manager: LlamaServerManager | None = None
+    generator: OpenAICompatibleGenerator | None = None
     try:
         config_path = Path(spec["model_config"])
         config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        generator = _build_mlx_generator(spec["model_id"], config, str(config_path))
+        generator, manager = _build_diagnostic_generator(spec["model_id"], config, str(config_path))
         generator.max_tokens = 8
         generator.set_cache_scope("portable-diagnostic-source-preflight")
         answer = str(generator.generate(messages))
         stats = dict(getattr(generator, "last_generation_stats", {}) or {})
         identity = dict(getattr(generator, "model_identity", {}) or {})
-        snapshot = str(getattr(generator, "_resolved_model_snapshot", "") or "") or None
+        runtime_info = identity.get("runtime") if isinstance(identity.get("runtime"), dict) else {}
+        gguf_ref = runtime_info.get("gguf_sha256") or runtime_info.get("gguf_path")
         runtime = _runtime_receipt()
-        if not answer.strip() or int(stats.get("generation_tokens") or 0) <= 0 or not snapshot:
-            raise RuntimeError("source generator produced no verified model tokens or resolved snapshot")
-        if "gpu" not in str(runtime.get("mlx_device") or "").lower():
-            raise RuntimeError("source generator did not report an MLX GPU device")
+        if not answer.strip() or int(stats.get("generation_tokens") or 0) <= 0:
+            raise RuntimeError("source generator produced no verified model tokens")
         row = {"schema_version": SCHEMA, "status": "passed", "boundary": "generator_availability_only_not_quality_cell",
                "manifest_sha256": spec["manifest_sha256"],
                "model_id": spec["model_id"], "configured_revision": config.get("model_revision"),
-               "model_config_sha256": sha256_file(config_path), "resolved_model_snapshot": snapshot,
+               "model_config_sha256": sha256_file(config_path), "resolved_model_snapshot": gguf_ref,
                "prompt_messages": messages, "prompt_sha256": canonical_hash(messages),
                "answer": answer, "answer_sha256": hashlib.sha256(answer.encode()).hexdigest(),
                "generation_stats": stats, "model_identity": identity, "runtime": runtime,
@@ -273,6 +334,17 @@ def _preflight_child(spec_path: Path, output_path: Path) -> int:
                "error_type": type(exc).__name__, "error": str(exc)[:1000],
                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3)}
         exit_code = 1
+    finally:
+        if generator is not None:
+            try:
+                generator.close()
+            except Exception:
+                pass
+        if manager is not None:
+            try:
+                manager.stop()
+            except Exception:
+                pass
     output_path.write_text(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     return exit_code
 
@@ -372,34 +444,53 @@ def direct_cache_probe(*, messages: list[dict[str, str]], model_id: str,
     # role keeps this direct probe cold while preserving one stable namespace.
     scope = cache_scope(session_id, "diagnostic_isolated_parity")
     outputs: list[dict[str, Any]] = []
-    enabled_generator: Any | None = None
-    for condition, config_path in (("disabled", disabled_config_path), ("cold", enabled_config_path),
-                                   ("warm", enabled_config_path)):
-        started = time.perf_counter()
-        try:
-            if condition == "warm":
-                generator = enabled_generator
-                assert generator is not None
-            else:
-                config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-                generator = _build_mlx_generator(model_id, config, str(config_path))
-                generator.max_tokens = max_tokens
-                generator.set_cache_scope(scope)
-                if condition == "cold":
-                    enabled_generator = generator
-            answer = str(generator.generate(messages))
-            outputs.append({"condition": condition, "status": "completed", "answer": answer,
-                            "answer_sha256": hashlib.sha256(answer.encode("utf-8")).hexdigest(),
-                            "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
-                            "generation_stats": dict(getattr(generator, "last_generation_stats", {}) or {}),
-                            "model_identity": dict(getattr(generator, "model_identity", {}) or {}),
-                            "resolved_model_snapshot": str(getattr(generator, "_resolved_model_snapshot", "") or "") or None,
-                            "prompt_sha256": prompt_hash, "cache_scope": scope})
-        except Exception as exc:
-            outputs.append({"condition": condition, "status": "failed", "error_type": type(exc).__name__,
-                            "error": str(exc)[:500], "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
-                            "prompt_sha256": prompt_hash, "cache_scope": scope})
-            break
+    enabled_generator: OpenAICompatibleGenerator | None = None
+    managers: list[LlamaServerManager] = []
+    generators: list[OpenAICompatibleGenerator] = []
+    try:
+        for condition, config_path in (("disabled", disabled_config_path), ("cold", enabled_config_path),
+                                       ("warm", enabled_config_path)):
+            started = time.perf_counter()
+            try:
+                if condition == "warm":
+                    generator = enabled_generator
+                    assert generator is not None
+                else:
+                    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+                    generator, manager = _build_diagnostic_generator(model_id, config, str(config_path))
+                    generators.append(generator)
+                    if manager is not None:
+                        managers.append(manager)
+                    generator.max_tokens = max_tokens
+                    generator.set_cache_scope(scope)
+                    if condition == "cold":
+                        enabled_generator = generator
+                answer = str(generator.generate(messages))
+                identity = dict(getattr(generator, "model_identity", {}) or {})
+                runtime_info = identity.get("runtime") if isinstance(identity.get("runtime"), dict) else {}
+                outputs.append({"condition": condition, "status": "completed", "answer": answer,
+                                "answer_sha256": hashlib.sha256(answer.encode("utf-8")).hexdigest(),
+                                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                                "generation_stats": dict(getattr(generator, "last_generation_stats", {}) or {}),
+                                "model_identity": identity,
+                                "resolved_model_snapshot": runtime_info.get("gguf_sha256") or runtime_info.get("gguf_path"),
+                                "prompt_sha256": prompt_hash, "cache_scope": scope})
+            except Exception as exc:
+                outputs.append({"condition": condition, "status": "failed", "error_type": type(exc).__name__,
+                                "error": str(exc)[:500], "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                                "prompt_sha256": prompt_hash, "cache_scope": scope})
+                break
+    finally:
+        for gen in generators:
+            try:
+                gen.close()
+            except Exception:
+                pass
+        for mgr in managers:
+            try:
+                mgr.stop()
+            except Exception:
+                pass
     statuses = {item["condition"]: (item.get("generation_stats") or {}).get("prompt_cache_status") for item in outputs}
     cold_invalid = statuses.get("cold") == "reused_saved_prefix"
     warm_reuse = statuses.get("warm") == "reused_saved_prefix"
@@ -420,18 +511,31 @@ def direct_reference(*, question: str, model_id: str, model_config_path: Path,
     messages = [{"role": "system", "content": DIRECT_REFERENCE_SYSTEM},
                 {"role": "user", "content": question}]
     config = yaml.safe_load(model_config_path.read_text(encoding="utf-8"))
-    generator = _build_mlx_generator(model_id, config, str(model_config_path))
+    generator, manager = _build_diagnostic_generator(model_id, config, str(model_config_path))
     generator.max_tokens = max_tokens
-    started = time.perf_counter()
-    answer = str(generator.generate(messages))
-    return {"status": "completed", "turn_index": 0, "question": question,
-            "answer": answer, "answer_sha256": hashlib.sha256(answer.encode()).hexdigest(),
-            "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
-            "prompt_messages": messages, "prompt_sha256": canonical_hash(messages),
-            "generation_stats": dict(getattr(generator, "last_generation_stats", {}) or {}),
-            "model_identity": dict(getattr(generator, "model_identity", {}) or {}),
-            "resolved_model_snapshot": str(getattr(generator, "_resolved_model_snapshot", "") or "") or None,
-            "boundary": "bundled_minimal_prompt_reference_no_retrieval_editor_or_history_not_product_mode_or_causal_attribution"}
+    try:
+        started = time.perf_counter()
+        answer = str(generator.generate(messages))
+        identity = dict(getattr(generator, "model_identity", {}) or {})
+        runtime_info = identity.get("runtime") if isinstance(identity.get("runtime"), dict) else {}
+        return {"status": "completed", "turn_index": 0, "question": question,
+                "answer": answer, "answer_sha256": hashlib.sha256(answer.encode()).hexdigest(),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                "prompt_messages": messages, "prompt_sha256": canonical_hash(messages),
+                "generation_stats": dict(getattr(generator, "last_generation_stats", {}) or {}),
+                "model_identity": identity,
+                "resolved_model_snapshot": runtime_info.get("gguf_sha256") or runtime_info.get("gguf_path"),
+                "boundary": "bundled_minimal_prompt_reference_no_retrieval_editor_or_history_not_product_mode_or_causal_attribution"}
+    finally:
+        try:
+            generator.close()
+        except Exception:
+            pass
+        if manager is not None:
+            try:
+                manager.stop()
+            except Exception:
+                pass
 
 
 def _worker(spec_path: Path, output_path: Path) -> int:
@@ -595,7 +699,7 @@ def _run_parent(args: argparse.Namespace) -> int:
     environment = os.environ.copy()
     environment["AGRONOMY_AGENT_PRIVATE_KNOWLEDGE"] = "0"
     environment.pop("AGRONOMY_AGENT_PRIVATE_KNOWLEDGE_MANIFEST", None)
-    environment["AGRONOMY_AGENT_MODEL_BACKEND"] = "mlx"
+    environment["AGRONOMY_AGENT_MODEL_BACKEND"] = "llama_server"
     environment["HF_HUB_OFFLINE"] = "1"
     environment["TRANSFORMERS_OFFLINE"] = "1"
     environment["PYTHONPATH"] = str(ROOT / "src")

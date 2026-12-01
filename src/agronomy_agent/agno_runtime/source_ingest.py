@@ -871,23 +871,47 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def best_literal(graph, subject, predicates: list[object]) -> str:
+def best_literal(graph, subject, predicates: list[object], *, lang: str = "en") -> str:
+    target = lang.casefold()
     for pred in predicates:
         values = list(graph.objects(subject, pred))
         if not values:
             continue
-        english = [str(v) for v in values if getattr(v, "language", None) in (None, "en")]
-        if english:
-            return english[0]
-        return str(values[0])
+        exact_lang = [
+            str(v).strip()
+            for v in values
+            if getattr(v, "language", None) and str(v.language).casefold().split("-")[0] == target and str(v).strip()
+        ]
+        if exact_lang:
+            return exact_lang[0]
+        if target == "en":
+            untagged = [str(v).strip() for v in values if getattr(v, "language", None) is None and str(v).strip()]
+            if untagged:
+                return untagged[0]
+            fallback = [str(v).strip() for v in values if str(v).strip()]
+            if fallback:
+                return fallback[0]
     return ""
 
 
-def literals(graph, subject, predicate: object) -> list[str]:
-    vals = []
+def literals(graph, subject, predicate: object, *, lang: str = "en", include_untagged: bool = True) -> list[str]:
+    target = lang.casefold()
+    vals: list[str] = []
+    seen: set[str] = set()
     for value in graph.objects(subject, predicate):
-        if getattr(value, "language", None) in (None, "en"):
-            vals.append(str(value))
+        val_lang = getattr(value, "language", None)
+        if val_lang is None:
+            if not include_untagged:
+                continue
+        elif str(val_lang).casefold().split("-")[0] != target:
+            continue
+        cleaned = " ".join(str(value).split()).strip()
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        if key not in seen:
+            seen.add(key)
+            vals.append(cleaned)
     return vals
 
 
@@ -896,6 +920,307 @@ def compact_uri(uri: object) -> str:
     if "#" in text:
         return text.rsplit("#", 1)[-1]
     return text.rstrip("/").rsplit("/", 1)[-1]
+
+
+_AGRONTOLOGY = "http://aims.fao.org/aos/agrontology#"
+_OBO = "http://purl.obolibrary.org/obo/"
+_SHE = "https://soilwise-he.github.io/soil-health#"
+_SIO = "http://semanticscience.org/resource/"
+_AFX = "http://purl.allotrope.org/ontologies/property#"
+_BAO = "http://www.bioassayontology.org/bao#"
+_SCHEMA = "https://schema.org/"
+_BIOLINK = "https://w3id.org/biolink/vocab/"
+_SWEET_PHYS = "http://sweetontology.net/relaPhysical/"
+_SWEET_MATH = "http://sweetontology.net/relaMath/"
+_SWEET_PROV = "http://sweetontology.net/relaProvenance/"
+_SWEET_CHEM = "http://sweetontology.net/relaChemical/"
+_DCTERMS = "http://purl.org/dc/terms/"
+
+_SOILWISE_PREDICATE_MAP: dict[str, str] = {
+    # SKOS & equivalence
+    SKOS + "broader": "broader",
+    SKOS + "narrower": "narrower",
+    SKOS + "related": "related_to",
+    SKOS + "exactMatch": "exact_match",
+    _SIO + "equivalentTo": "equivalent_to",
+    _AGRONTOLOGY + "typeOf": "broader",
+    _AGRONTOLOGY + "hasType": "narrower",
+    _AGRONTOLOGY + "hasTaxonomicConcept": "related_to",
+    _AGRONTOLOGY + "hasCommonNameConcept": "related_to",
+    # Causal & regulatory
+    _AGRONTOLOGY + "causes": "causes",
+    _AGRONTOLOGY + "isCausedBy": "caused_by",
+    _AGRONTOLOGY + "affects": "affects",
+    _AGRONTOLOGY + "isAffectedBy": "affected_by",
+    _SHE + "alters": "affects",
+    _SHE + "isAlteredBy": "affected_by",
+    _SHE + "respondsTo": "affected_by",
+    _SHE + "suffersFrom": "affected_by",
+    _OBO + "RO_0002212": "negatively_regulates",
+    _OBO + "RO_0002335": "negatively_regulated_by",
+    _OBO + "RO_0002552": "negatively_regulates",
+    _OBO + "RO_0002213": "positively_regulates",
+    _OBO + "RO_0002336": "positively_regulated_by",
+    _OBO + "RO_0002211": "regulates",
+    _OBO + "INO_0000082": "regulates",
+    _OBO + "RO_0002334": "regulated_by",
+    _OBO + "RO_0017004": "negatively_correlates_with",
+    _OBO + "RO_0017003": "positively_correlates_with",
+    _OBO + "RO_0002610": "positively_correlates_with",
+    _OBO + "RO_0002434": "interacts_with",
+    _SHE + "hasEquilibriumWith": "has_equilibrium_with",
+    _AGRONTOLOGY + "prevents": "prevents",
+    _AGRONTOLOGY + "isPreventedBy": "prevented_by",
+    _AGRONTOLOGY + "isBeneficialFor": "supports",
+    _AGRONTOLOGY + "benefitsFrom": "supported_by",
+    _OBO + "RO_0002326": "supports",
+    _OBO + "RO_0002327": "supports",
+    _OBO + "RO_0002333": "supported_by",
+    _SCHEMA + "inSupportOf": "supports",
+    _SHE + "limits": "limits",
+    _SHE + "isLimitedBy": "limited_by",
+    _SHE + "isToxicTo": "toxic_to",
+    _OBO + "OAE_0000186": "causes",
+    _OBO + "OAE_0000025": "caused_by",
+    _SIO + "SIO_000636": "causes",
+    _SIO + "SIO_000635": "caused_by",
+    # Measurement, indication, dependency & assessment
+    _AGRONTOLOGY + "measures": "measures",
+    _AGRONTOLOGY + "isMeasuredBy": "measured_by",
+    _SCHEMA + "assesses": "measures",
+    _SHE + "calculates": "measures",
+    _SHE + "isCalculatedBy": "measured_by",
+    _SIO + "SIO_000563": "measures",
+    _SIO + "SIO_000557": "measured_by",
+    _SHE + "indicates": "indicates",
+    _SHE + "isIndicatedBy": "indicated_by",
+    _SHE + "characterises": "indicates",
+    _SHE + "isCharacterisedBy": "indicated_by",
+    _SHE + "reflects": "indicates",
+    _SHE + "isReflectedBy": "indicated_by",
+    _BAO + "BAO_0002586": "indicates",
+    _BAO + "BAO_0095002": "indicated_by",
+    _OBO + "SEPIO_0000151": "indicates",
+    _SIO + "SIO_000210": "indicates",
+    _SIO + "SIO_000205": "indicated_by",
+    _OBO + "RO_0002508": "influences",
+    _AFX + "AFX_0002842": "influences",
+    _AFX + "AFX_0002821": "influences",
+    _SIO + "SIO_000291": "influences",
+    _OBO + "RO_0002507": "depends_on",
+    _OBO + "RO_0002502": "depends_on",
+    _AFX + "AFX_0002843": "depends_on",
+    _AFX + "AFX_0000408": "depends_on",
+    _SCHEMA + "isBasedOn": "depends_on",
+    _SWEET_PROV + "wasControlledBy": "depends_on",
+    _SIO + "SIO_000292": "depends_on",
+    _SHE + "isComparedWith": "compared_with",
+    _SWEET_MATH + "hasThreshold": "compared_with",
+    # Composition, partonomy, properties & processes
+    _AGRONTOLOGY + "includes": "has_component",
+    _AGRONTOLOGY + "hasPart": "has_component",
+    _AGRONTOLOGY + "hasComponent": "has_component",
+    _AGRONTOLOGY + "isComposedOf": "has_component",
+    _SIO + "SIO_000202": "has_component",
+    _AGRONTOLOGY + "isIncludedIn": "part_of",
+    _AGRONTOLOGY + "isPartOf": "part_of",
+    _AGRONTOLOGY + "isComponentOf": "part_of",
+    _AGRONTOLOGY + "compose": "part_of",
+    _SIO + "SIO_000128": "part_of",
+    _SIO + "SIO_000272": "part_of",
+    _AGRONTOLOGY + "hasProperty": "has_property",
+    _AGRONTOLOGY + "isPropertyOf": "property_of",
+    _OBO + "RO_0000053": "has_property",
+    _OBO + "RO_0000052": "property_of",
+    _AGRONTOLOGY + "isUsedIn": "is_used_in",
+    _AGRONTOLOGY + "isUsedAs": "is_used_in",
+    _AFX + "AFX_0000388": "is_used_in",
+    _SHE + "appliesTo": "is_used_in",
+    _SHE + "isDevelopedFor": "is_used_in",
+    _SHE + "isAvailableFor": "is_used_in",
+    _AGRONTOLOGY + "makeUseOf": "uses",
+    _AGRONTOLOGY + "isUseOf": "uses",
+    _AFX + "AFX_0002727": "uses",
+    _SHE + "focusesOn": "uses",
+    _OBO + "T4FS_0000577": "uses",
+    _OBO + "RO_0002331": "occurs_in",
+    _OBO + "BFO_0000066": "occurs_in",
+    _OBO + "TXPO_0003500": "occurs_in",
+    _SHE + "requires": "requires",
+    _SHE + "isEssentialFor": "requires",
+    _SHE + "isRequiredBy": "required_by",
+    _SHE + "sequesters": "sequesters",
+    _AGRONTOLOGY + "isSourceOf": "produces",
+    _AGRONTOLOGY + "isUsedToMake": "produces",
+    _AGRONTOLOGY + "performs": "produces",
+    _SHE + "forms": "produces",
+    _SHE + "absorbs": "produces",
+    _BIOLINK + "consumes": "uses",
+    _BIOLINK + "consumed_by": "is_used_in",
+    _SIO + "SIO_000064": "produces",
+    _OBO + "T4FS_0000560": "produces",
+    _AGRONTOLOGY + "isDerivedFrom": "derived_from",
+    _AGRONTOLOGY + "isMadeFrom": "derived_from",
+    _AGRONTOLOGY + "isPerformedBy": "derived_from",
+    _SHE + "inputsFrom": "derived_from",
+    _SHE + "isFormedBy": "derived_from",
+    _SHE + "isAbsorbedBy": "derived_from",
+    _SIO + "SIO_000066": "derived_from",
+    _SWEET_PHYS + "from": "derived_from",
+    _SHE + "isConvertedTo": "transfers_to",
+    _SHE + "isEmittedTo": "transfers_to",
+    _SHE + "bioaccumulatesIn": "transfers_to",
+    _SWEET_PHYS + "to": "transfers_to",
+    _SWEET_PHYS + "hasTransport": "transfers_to",
+    _SWEET_CHEM + "hasMedium": "occurs_in",
+    _SHE + "isConvertedFrom": "converted_from",
+    _AGRONTOLOGY + "precedes": "related_to",
+    _AGRONTOLOGY + "follows": "related_to",
+    _SHE + "accompanies": "related_to",
+    _SHE + "isAccompaniedBy": "related_to",
+}
+
+_EXTERNAL_VOCAB_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("aims.fao.org/aos/agrovoc", "agrovoc"),
+    ("opendata.inrae.fr/thesaurusinrae", "inrae"),
+    ("eionet.europa.eu/gemet", "gemet"),
+    ("data.geoscience.earth/ncl/iso11074", "iso11074"),
+    ("w3id.org/glosis", "glosis"),
+    ("w3id.org/eusoilvoc", "soilvoc"),
+    ("lod.nal.usda.gov/nalt", "nalt"),
+    ("wikidata.org", "wikidata"),
+    ("purl.obolibrary.org/obo", "obo"),
+    ("sweetontology.net", "sweet"),
+)
+
+_EU_POLICY_SOURCE_MARKERS = (
+    "eur-lex.europa.eu",
+    "ec.europa.eu",
+    "soil_prop_thres",
+)
+_EU_POLICY_TEXT_RE = re.compile(
+    r"\b(?:regulation\s*\(eu\)|directive\s+\d+|member\s+states?|european\s+union|certification\s+methodology)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_external_link(uri: object, *, match_type: str = "exact") -> dict[str, str]:
+    raw_uri = str(uri).strip()
+    lowered = raw_uri.casefold()
+    vocab = "external"
+    for marker, name in _EXTERNAL_VOCAB_PATTERNS:
+        if marker in lowered:
+            vocab = name
+            break
+    else:
+        host = urlparse(raw_uri).netloc.lower().replace("www.", "")
+        if host:
+            vocab = re.sub(r"[^a-z0-9]+", "_", host.split(".")[0]).strip("_") or "external"
+    return {
+        "vocab": vocab,
+        "id": compact_uri(raw_uri),
+        "uri": raw_uri,
+        "match_type": match_type,
+    }
+
+
+def _extract_soilvoc_enrichment(soilvoc_ttl: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Parse SoilVoc.ttl for verified synonyms and non-EU scientific definitions."""
+
+    from rdflib import BNode, Graph, RDF, URIRef
+
+    sv = Graph()
+    sv.parse(str(soilvoc_ttl), format="turtle")
+    concept_type = URIRef(SKOS + "Concept")
+    pref = URIRef(SKOS + "prefLabel")
+    alt = URIRef(SKOS + "altLabel")
+    definition = URIRef(SKOS + "definition")
+    exact = URIRef(SKOS + "exactMatch")
+    dcterms_source = URIRef(_DCTERMS + "source")
+
+    by_external_uri: dict[str, dict[str, Any]] = {}
+    by_label: dict[str, dict[str, Any]] = {}
+
+    for subject in sorted(set(sv.subjects(RDF.type, concept_type)), key=str):
+        en_prefs = literals(sv, subject, pref, lang="en")
+        en_alts = literals(sv, subject, alt, lang="en")
+        fr_prefs = literals(sv, subject, pref, lang="fr", include_untagged=False)
+        fr_alts = literals(sv, subject, alt, lang="fr", include_untagged=False)
+        exact_uris = sorted({str(o).strip() for o in sv.objects(subject, exact) if str(o).strip()})
+
+        clean_defs: list[tuple[str, str]] = []
+        for obj in sv.objects(subject, definition):
+            def_text = ""
+            def_source = ""
+            if isinstance(obj, BNode):
+                def_text = best_literal(sv, obj, [RDF.value], lang="en")
+                def_source = next((str(v).strip() for v in sv.objects(obj, dcterms_source) if str(v).strip()), "")
+            else:
+                val_lang = getattr(obj, "language", None)
+                if val_lang in (None, "en"):
+                    def_text = " ".join(str(obj).split()).strip()
+            if not def_text:
+                continue
+            src_lower = def_source.casefold()
+            if any(marker in src_lower for marker in _EU_POLICY_SOURCE_MARKERS):
+                continue
+            if _EU_POLICY_TEXT_RE.search(def_text):
+                continue
+            clean_defs.append((def_text, def_source))
+
+        # Prefer authoritative international soil vocabulary definitions (GloSIS, AGROVOC, FAO, USDA NALT).
+        def _def_rank(item: tuple[str, str]) -> tuple[int, int]:
+            text, src = item
+            src_l = src.casefold()
+            if "w3id.org/glosis" in src_l:
+                prio = 0
+            elif "aims.fao.org" in src_l:
+                prio = 1
+            elif "lod.nal.usda.gov" in src_l or "fao.org" in src_l:
+                prio = 2
+            else:
+                prio = 3
+            return (prio, len(text))
+
+        clean_defs.sort(key=_def_rank)
+        entry = {
+            "soilvoc_uri": str(subject),
+            "pref_en": en_prefs,
+            "alt_en": en_alts,
+            "labels_fr": fr_prefs,
+            "aliases_fr": fr_alts,
+            "definition": clean_defs[0][0] if clean_defs else "",
+            "definition_source": clean_defs[0][1] if clean_defs else "",
+        }
+        for ext_uri in exact_uris:
+            by_external_uri.setdefault(ext_uri, entry)
+        for lbl in en_prefs:
+            by_label.setdefault(lbl.casefold(), entry)
+
+    return by_external_uri, by_label
+
+
+def _is_substantive_definition(name: str, description: str) -> bool:
+    name_tokens = set(re.findall(r"[a-z0-9]{2,}", name.casefold()))
+    desc_tokens = re.findall(r"[a-z0-9]{2,}", description.casefold())
+    novel = [tok for tok in desc_tokens if tok not in name_tokens]
+    return len(novel) >= 4
+
+
+def _dedupe_terms(values: list[str], *, exclude_casefold: set[str] | None = None) -> list[str]:
+    blocked = exclude_casefold or set()
+    out: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        cleaned = " ".join(str(value).split()).strip()
+        if not cleaned:
+            continue
+        key = cleaned.casefold()
+        if key in blocked or key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+    return out
 
 
 def download(url: str, output: Path, force: bool = False) -> Path:
@@ -907,82 +1232,198 @@ def download(url: str, output: Path, force: bool = False) -> Path:
     return output
 
 
-def ingest_soilwise(source: dict, raw_dir: Path, out_dir: Path, force: bool = False) -> dict:
-    from rdflib import Graph, RDF, URIRef
+def ingest_soilwise(
+    source: dict,
+    raw_dir: Path,
+    out_dir: Path,
+    force: bool = False,
+    *,
+    soilvoc_path: Path | None = None,
+    emit_corpus: bool = True,
+) -> dict:
+    from rdflib import BNode, Graph, RDF, URIRef
 
-    ttl = download(source["url"], raw_dir / "soilwise_soil_health_KG.ttl", force=force)
+    local_ttl = source.get("local_path")
+    if local_ttl and Path(local_ttl).is_file():
+        ttl = Path(local_ttl)
+    else:
+        ttl = download(source["url"], raw_dir / "soilwise_soil_health_KG.ttl", force=force)
+
     graph = Graph()
     graph.parse(str(ttl), format="turtle")
+
+    soilvoc_by_ext: dict[str, dict[str, Any]] = {}
+    soilvoc_by_label: dict[str, dict[str, Any]] = {}
+    if soilvoc_path is not None and soilvoc_path.is_file():
+        soilvoc_by_ext, soilvoc_by_label = _extract_soilvoc_enrichment(soilvoc_path)
+
     concept_type = URIRef(SKOS + "Concept")
     pref = URIRef(SKOS + "prefLabel")
     alt = URIRef(SKOS + "altLabel")
     definition = URIRef(SKOS + "definition")
+    note = URIRef(SKOS + "note")
     exact = URIRef(SKOS + "exactMatch")
-    broader = URIRef(SKOS + "broader")
-    narrower = URIRef(SKOS + "narrower")
-    related = URIRef(SKOS + "related")
+    close = URIRef(SKOS + "closeMatch")
     label = URIRef(RDFS + "label")
+    has_symbol = URIRef(_AGRONTOLOGY + "hasSymbol")
+    has_abbrev = URIRef(_AGRONTOLOGY + "hasAbbreviation")
 
     uri_to_id: dict[str, str] = {}
     docs: list[dict] = []
     nodes: list[dict] = []
+    soilvoc_enriched_aliases = 0
+    soilvoc_enriched_defs = 0
+
     for subject in sorted(set(graph.subjects(RDF.type, concept_type)), key=str):
-        name = best_literal(graph, subject, [pref, label])
+        name = best_literal(graph, subject, [pref, label], lang="en")
         if not name:
             continue
         uri = str(subject)
         node_id = "soilwise_" + safe_id(uri)
         uri_to_id[uri] = node_id
-        aliases = literals(graph, subject, alt)
-        definitions = literals(graph, subject, definition)
-        external = [compact_uri(v) for v in graph.objects(subject, exact)]
-        text_bits = [name]
-        if aliases:
-            text_bits.append("Aliases: " + ", ".join(aliases[:8]))
-        if definitions:
-            text_bits.append("Definition: " + definitions[0])
-        if external:
-            text_bits.append("External vocabulary links: " + ", ".join(external[:8]))
-        text = ". ".join(bit.strip(". ") for bit in text_bits if bit)
-        docs.append(
-            {
-                "doc_id": node_id,
-                "title": f"Soil health concept: {name}",
-                "text": text,
-                "source": source["record_url"],
-                "license": source["license"],
-                "tags": ["soil health", "soilwise", "knowledge graph"],
-            }
+
+        raw_aliases = [
+            *literals(graph, subject, alt, lang="en"),
+            *literals(graph, subject, has_symbol, lang="en"),
+            *literals(graph, subject, has_abbrev, lang="en"),
+        ]
+        labels_fr = _dedupe_terms(
+            [
+                *literals(graph, subject, pref, lang="fr", include_untagged=False),
+                *literals(graph, subject, label, lang="fr", include_untagged=False),
+            ]
         )
-        nodes.append(
-            {
-                "id": node_id,
-                "name": name,
-                "kind": "soil health concept",
-                "description": definitions[0] if definitions else text,
-                "aliases": aliases[:12],
-                "source": source["record_url"],
-                "license": source["license"],
-            }
+        aliases_fr = _dedupe_terms(
+            literals(graph, subject, alt, lang="fr", include_untagged=False),
+            exclude_casefold={item.casefold() for item in labels_fr},
         )
 
-    edges: list[dict] = []
-    edge_preds = [(broader, "broader"), (narrower, "narrower"), (related, "related_to"), (exact, "exact_match")]
+        definitions = literals(graph, subject, definition, lang="en")
+        notes = literals(graph, subject, note, lang="en")
+        description = definitions[0] if definitions else (notes[0] if notes else "")
+
+        external_links: list[dict[str, str]] = []
+        seen_ext: set[tuple[str, str]] = set()
+        for pred_uri, match_type in ((exact, "exact"), (close, "close")):
+            for obj in sorted(graph.objects(subject, pred_uri), key=str):
+                ext_uri = str(obj).strip()
+                if not ext_uri or ext_uri == uri:
+                    continue
+                key = (ext_uri, match_type)
+                if key in seen_ext:
+                    continue
+                seen_ext.add(key)
+                external_links.append(classify_external_link(ext_uri, match_type=match_type))
+
+        # Optional verified SoilVoc enrichment (synonyms & non-EU definitions only).
+        sv_match = None
+        for link in external_links:
+            if link["match_type"] == "exact" and link["uri"] in soilvoc_by_ext:
+                sv_match = soilvoc_by_ext[link["uri"]]
+                break
+        if sv_match is None:
+            sv_match = soilvoc_by_label.get(name.casefold())
+        if sv_match is not None:
+            before_aliases = len(raw_aliases)
+            raw_aliases.extend(sv_match.get("alt_en", []))
+            for sv_pref in sv_match.get("pref_en", []):
+                if sv_pref.casefold() != name.casefold():
+                    raw_aliases.append(sv_pref)
+            if len(raw_aliases) > before_aliases:
+                soilvoc_enriched_aliases += 1
+            if sv_match.get("labels_fr"):
+                labels_fr = _dedupe_terms([*labels_fr, *sv_match["labels_fr"]])
+            if sv_match.get("aliases_fr"):
+                aliases_fr = _dedupe_terms(
+                    [*aliases_fr, *sv_match["aliases_fr"]],
+                    exclude_casefold={item.casefold() for item in labels_fr},
+                )
+            if not description and sv_match.get("definition"):
+                description = sv_match["definition"]
+                soilvoc_enriched_defs += 1
+            sv_uri = sv_match.get("soilvoc_uri", "")
+            if sv_uri and (sv_uri, "exact") not in seen_ext:
+                seen_ext.add((sv_uri, "exact"))
+                external_links.append(classify_external_link(sv_uri, match_type="exact"))
+
+        aliases = _dedupe_terms(raw_aliases, exclude_casefold={name.casefold()})[:16]
+
+        node_record: dict[str, Any] = {
+            "id": node_id,
+            "name": name,
+            "kind": "soil health concept",
+            "description": description,
+            "aliases": aliases,
+            "source": source["record_url"],
+            "license": source["license"],
+        }
+        if labels_fr:
+            node_record["labels_fr"] = labels_fr[:8]
+        if aliases_fr:
+            node_record["aliases_fr"] = aliases_fr[:12]
+        if external_links:
+            node_record["external_links"] = external_links
+        nodes.append(node_record)
+
+        if emit_corpus and _is_substantive_definition(name, description):
+            text_bits = [name]
+            if aliases:
+                text_bits.append("Aliases: " + ", ".join(aliases[:8]))
+            text_bits.append("Definition: " + description)
+            docs.append(
+                {
+                    "doc_id": node_id,
+                    "title": f"Soil health concept: {name}",
+                    "text": ". ".join(bit.strip(". ") for bit in text_bits if bit),
+                    "source": source["record_url"],
+                    "license": source["license"],
+                    "tags": ["soil health", "soilwise", "knowledge graph"],
+                }
+            )
+
+    edges: list[dict[str, str]] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+    observed_relations: set[str] = {"broader", "exact_match", "narrower", "related_to"}
+
+    def _add_edge(source_id: str, target_id: str, relation: str) -> None:
+        if not target_id or source_id == target_id:
+            return
+        edge_key = (source_id, target_id, relation)
+        if edge_key in seen_edges:
+            return
+        seen_edges.add(edge_key)
+        observed_relations.add(relation)
+        edges.append({"source": source_id, "target": target_id, "relation": relation})
+
     for subject_uri, source_id in uri_to_id.items():
         subject = URIRef(subject_uri)
-        for pred, relation in edge_preds:
-            for obj in graph.objects(subject, pred):
+        for pred, obj in graph.predicate_objects(subject):
+            relation = _SOILWISE_PREDICATE_MAP.get(str(pred))
+            if not relation:
+                continue
+            if isinstance(obj, BNode):
+                for target_obj in graph.objects(obj, RDF.object):
+                    target_id = uri_to_id.get(str(target_obj))
+                    if target_id:
+                        _add_edge(source_id, target_id, relation)
+            else:
                 target_id = uri_to_id.get(str(obj))
                 if target_id:
-                    edges.append({"source": source_id, "target": target_id, "relation": relation})
+                    _add_edge(source_id, target_id, relation)
 
-    write_jsonl(out_dir / "soilwise_rag_corpus.jsonl", docs)
+    edges.sort(key=lambda item: (item["source"], item["relation"], item["target"]))
+
+    if emit_corpus:
+        write_jsonl(out_dir / "soilwise_rag_corpus.jsonl", docs)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
     graph_path = out_dir / "soilwise_knowledge_graph.json"
     graph_path.write_text(
-        json.dumps({"nodes": nodes, "edges": edges}, indent=2, ensure_ascii=False),
+        json.dumps({"nodes": nodes, "edges": edges}, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     graph_sha256 = hashlib.sha256(graph_path.read_bytes()).hexdigest()
+    relation_vocabulary = sorted(observed_relations)
     graph_manifest_path = out_dir / "soilwise_knowledge_graph.manifest.json"
     graph_manifest_path.write_text(
         json.dumps(
@@ -998,7 +1439,7 @@ def ingest_soilwise(source: dict, raw_dir: Path, out_dir: Path, force: bool = Fa
                 "authority_role": "vocabulary_hint",
                 "priority": 50,
                 "collision_policy": "error",
-                "relation_vocabulary": ["broader", "exact_match", "narrower", "related_to"],
+                "relation_vocabulary": relation_vocabulary,
             },
             indent=2,
             ensure_ascii=False,
@@ -1013,7 +1454,10 @@ def ingest_soilwise(source: dict, raw_dir: Path, out_dir: Path, force: bool = Fa
         "docs": len(docs),
         "nodes": len(nodes),
         "edges": len(edges),
-        "corpus": str(out_dir / "soilwise_rag_corpus.jsonl"),
+        "relation_vocabulary": relation_vocabulary,
+        "soilvoc_enriched_aliases": soilvoc_enriched_aliases,
+        "soilvoc_enriched_defs": soilvoc_enriched_defs,
+        "corpus": str(out_dir / "soilwise_rag_corpus.jsonl") if emit_corpus else None,
         "graph": str(graph_path),
         "graph_manifest": str(graph_manifest_path),
     }

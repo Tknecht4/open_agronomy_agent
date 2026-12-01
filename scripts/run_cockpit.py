@@ -27,7 +27,7 @@ if SRC_DIR.exists():
         sys.path.insert(0, src_path)
 
 from agronomy_agent.server.app import create_app
-from agronomy_agent.server.services.chat_service import _build_mlx_generator
+from agronomy_agent.server.services.chat_service import _build_llm_generator
 from agronomy_agent.server.settings import build_settings
 from agronomy_agent.agent import load_model_config
 
@@ -264,26 +264,31 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
     app = create_app(settings)
-
-    if args.warm_model:
-        model_config = load_model_config(settings.model_config_path)
-        serving_model_id = str(model_config.get("serving_model_id") or model_config["model_id"])
-        print(f"Warming local model {serving_model_id}...", flush=True)
-        _build_mlx_generator(serving_model_id, model_config, settings.model_config_path).warmup()
-        print("Local model weights ready.", flush=True)
-
     frontend_proc = None
-    if args.frontend:
-        frontend_env = {
-            **os.environ,
-            "VITE_API_TARGET": f"http://{'[' + args.host + ']' if ':' in args.host else args.host}:{args.port}",
-        }
-        frontend_proc = subprocess.Popen(
-            ["npm", "run", "--prefix", args.frontend_dir, "dev", "--", "--host", args.host, "--port", str(args.frontend_port), "--strictPort"],
-            env=frontend_env,
-        )
-
     try:
+        if args.warm_model:
+            model_config = load_model_config(settings.model_config_path)
+            serving_model_id = str(model_config.get("serving_model_id") or model_config["model_id"])
+            print(f"Warming local llama-server for {serving_model_id}...", flush=True)
+            _build_llm_generator(
+                serving_model_id,
+                model_config,
+                settings.model_config_path,
+                server_manager=app.state.llama_server_manager,
+                app_data_dir=settings.resolved_app_data_dir,
+            ).warmup()
+            print("Local llama-server is healthy and ready.", flush=True)
+
+        if args.frontend:
+            frontend_env = {
+                **os.environ,
+                "VITE_API_TARGET": f"http://{'[' + args.host + ']' if ':' in args.host else args.host}:{args.port}",
+            }
+            frontend_proc = subprocess.Popen(
+                ["npm", "run", "--prefix", args.frontend_dir, "dev", "--", "--host", args.host, "--port", str(args.frontend_port), "--strictPort"],
+                env=frontend_env,
+            )
+
         import uvicorn
 
         config = uvicorn.Config(
@@ -322,6 +327,10 @@ def main() -> int:
         return 0
     finally:
         _stop_frontend_process(frontend_proc)
+        state = getattr(app, "state", None)
+        manager = getattr(state, "llama_server_manager", None) if state is not None else None
+        if manager is not None:
+            manager.stop()
 
 
 if __name__ == "__main__":

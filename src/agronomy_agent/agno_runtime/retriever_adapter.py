@@ -36,7 +36,7 @@ def route_to_knowledge_filters(
         "region": region or "",
         "crop": crop or "",
         "risk_level": route.risk_level,
-        "retrieval_policy": ["standard", "context_only"],
+        "retrieval_policy": ["decisive", "standard", "context_only"],
     }
     if route.risk_level == "regulated" or {"product_stewardship", "label_boundary"} & set(route.namespaces):
         filters["source_type"] = ["boundary", "applied_guidance"]

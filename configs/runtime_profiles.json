@@ -2,24 +2,24 @@
   "schema_version": "open_agronomy_agent.runtime_profiles.v1",
   "release_model": {
     "path": "configs/model.yaml",
-    "sha256": "23c152b8c6f87552adba2628b919c2c3eade56dd77e4a1f5a776522db27e94dc",
+    "sha256": "112c1435097493af1ebd6f7a33e58f94deec73d5f7b77e1447f0d4ed6d3164a9",
     "status": "active"
   },
   "default_rag_config": "configs/rag.yaml",
   "active_rag_profiles": [
     {
       "path": "configs/rag.yaml",
-      "sha256": "9b16e2659ecf95774a2f05ed85a425930d00a16d6a5aad3b32b29d3627fcfe53",
+      "sha256": "0f0a4573fcda77db9bbe969fd06d9e3824aec0a2ac60352d3a0163e6bb06b4fb",
       "status": "active",
       "runtime_corpus_audit_required": true,
       "runtime_policy": {
         "path": "data/manifests/runtime_corpus_policy.json",
-        "sha256": "13f7c7e73f82b3c49fb1b6b554a1cfb50b71b4c95b60a0ab41744ba233425e24"
+        "sha256": "15ef939de1e85cc91cf7033eda088d177774039ce2473959a793c7967e4bd8aa"
       },
       "knowledge_release": {
         "store_id": "offline-agronomy",
         "manifest_path": "data/derived/rag/offline_agronomy/active/store_manifest.json",
-        "manifest_sha256": "3b8014c32578f6a18f19adfe1fa2f53c0fbdd2f5bc3aff5373d61ab33887f76a"
+        "manifest_sha256": "1b15b5f588eb4a6ed34dde99537efc09097390159dade025ff4fa56e12e4c799"
       }
     }
   ],

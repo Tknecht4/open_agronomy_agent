@@ -6,7 +6,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "context_only",
-      "sha256": "3a6d96394853ed8341c5c8df9ec6d208e12819736cc934ec2c9de7729a893245",
+      "sha256": "28b270ec0ca8f54868b13bf4f8814108439bab34c1e0df77a5b0630669da5290",
       "shard_policy_role": [
         "context_only"
       ],
@@ -20,7 +20,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "redistributable_with_verified_source_scope",
       "runtime_eligibility": "decisive",
-      "sha256": "c105e0284b30b954ee46449c6fb28413dbc9dcb0b2282167313cb4a7404258cf",
+      "sha256": "acfefa5290f1662687ddf867e049e0384dcf3b45a738f31a45f940008f1406bd",
       "shard_policy_role": [
         "requires_live_authority"
       ],
@@ -34,7 +34,7 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "project_authored",
       "runtime_eligibility": "context_only",
-      "sha256": "ad0909927171c516c77ab6779e4c0c0a0641150f1361cf74ae329fb86e313b0c",
+      "sha256": "94b42c5fe9c4c293e388529cbba5304005a69a13f644a05dded925bf44ae5ae4",
       "shard_policy_role": [
         "context_only"
       ],
@@ -48,23 +48,9 @@
       "reason": "Source-exact active offline corpus shard.",
       "rights_status": "project_authored",
       "runtime_eligibility": "decisive",
-      "sha256": "6e31c3cbd1523963ec1007fe0c9b79499dd9f89f18e4977b9abffd9f1745f713",
+      "sha256": "bfada4698f5961f68d7f6d0bdb36e9d57b4adf69c56f30261f97d82163ff3e3a",
       "shard_policy_role": [
         "decisive"
-      ],
-      "source_ids": [],
-      "store_profile_id": "offline-agronomy",
-      "activation": "startup"
-    },
-    {
-      "evidence_tier": "open_ontology",
-      "path": "data/derived/rag/offline_agronomy/active/shards/soilwise_context-0001.jsonl",
-      "reason": "Source-exact active offline corpus shard.",
-      "rights_status": "CC-BY-4.0",
-      "runtime_eligibility": "context_only",
-      "sha256": "7d1a9a56c868e8aae544b210925a5e40c0bd98c3e453181cc5aa2685b3584645",
-      "shard_policy_role": [
-        "context_only"
       ],
       "source_ids": [],
       "store_profile_id": "offline-agronomy",
@@ -811,7 +797,7 @@
   "composite_release": {
     "profile_id": "offline-agronomy",
     "active_store": "data/derived/rag/offline_agronomy/active/store_manifest.json",
-    "active_store_sha256": "8dfed922ce1acbf8c658383d1aff54f94feecb14ca7ac41ae14267bb7d4afe46",
+    "active_store_sha256": "30c397a670b53f8c57edddb23c327f5a539824433a69e2b960c94b1e28591bd7",
     "us_reference_store": "data/derived/rag/offline_agronomy/us_nrcs/store_manifest.json",
     "us_reference_store_sha256": "03db2d31b97f2cdef876b7f87a6500b3bf10bb36af1d930067fa0fc4edec2ead",
     "canadian_authority_priority": true,

@@ -3,9 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from agronomy_agent.agno_runtime.local_index import infer_namespaces, tokenize
 from agronomy_agent.capability_registry import GraphRegistry, GraphSpec
@@ -65,7 +66,236 @@ NUTRIENT_TOKENS = {
     "sulfur",
     "zinc",
 }
-CROP_TOKENS = {"corn", "maize", "soybean", "wheat", "canola", "barley", "rice"}
+CROP_TOKENS = {"corn", "maize", "soybean", "wheat", "canola", "barley", "rice", "oats", "lentil", "flax", "alfalfa", "pea"}
+
+_GENERIC_UNIGRAM_BLOCKLIST = frozenset(
+    {
+        "action",
+        "activity",
+        "air",
+        "amount",
+        "apply",
+        "area",
+        "areas",
+        "change",
+        "changes",
+        "check",
+        "cold",
+        "condition",
+        "conditions",
+        "control",
+        "crop",
+        "crops",
+        "data",
+        "depth",
+        "dry",
+        "effect",
+        "effects",
+        "factor",
+        "factors",
+        "field",
+        "fields",
+        "form",
+        "forms",
+        "function",
+        "functions",
+        "grain",
+        "growth",
+        "head",
+        "health",
+        "high",
+        "human",
+        "impact",
+        "impacts",
+        "indicator",
+        "indicators",
+        "input",
+        "inputs",
+        "label",
+        "land",
+        "layer",
+        "layers",
+        "leaf",
+        "leaves",
+        "level",
+        "levels",
+        "loss",
+        "losses",
+        "low",
+        "management",
+        "mass",
+        "method",
+        "methods",
+        "natural",
+        "output",
+        "outputs",
+        "parameter",
+        "parameters",
+        "plant",
+        "plants",
+        "pod",
+        "pods",
+        "practice",
+        "practices",
+        "process",
+        "processes",
+        "property",
+        "properties",
+        "quality",
+        "rain",
+        "rate",
+        "rates",
+        "risk",
+        "root",
+        "roots",
+        "sample",
+        "seed",
+        "seeds",
+        "site",
+        "sites",
+        "size",
+        "soil",
+        "soils",
+        "spray",
+        "state",
+        "status",
+        "stem",
+        "stems",
+        "stress",
+        "system",
+        "systems",
+        "test",
+        "time",
+        "type",
+        "types",
+        "use",
+        "uses",
+        "value",
+        "values",
+        "warm",
+        "water",
+        "weight",
+        "wet",
+        "wind",
+        "yield",
+        "yields",
+    }
+)
+_GENERIC_EXPANSION_TARGETS = frozenset(
+    {
+        "action",
+        "agricultural soils",
+        "air quality",
+        "climate",
+        "climate change",
+        "cropland",
+        "crop yields",
+        "derived soil properties",
+        "ecosystem services",
+        "ecosystems",
+        "eu policies",
+        "europe",
+        "field",
+        "food production",
+        "food security",
+        "healthy soils",
+        "human activities",
+        "human health",
+        "land use",
+        "land uses",
+        "member states",
+        "natural factors",
+        "observable soil properties",
+        "physico chemical processes",
+        "plant health",
+        "sites",
+        "soil",
+        "soil attributes",
+        "soil chemical properties",
+        "soil degradation",
+        "soil degradation process",
+        "soil function indicators",
+        "soil functions",
+        "soil health",
+        "soil physical properties",
+        "soil properties",
+        "soil quality",
+        "soil services",
+        "soil threat indicators",
+        "soils",
+        "time",
+        "water",
+        "water quality",
+        "water security",
+    }
+)
+_EXACT_SHORT_AGRONOMY_TOKENS = frozenset(
+    {"4r", "cec", "don", "ds/m", "ec", "ece", "esp", "fdk", "fhb", "gls", "idc", "ipm", "ph", "phi", "sar", "soc", "som", "tkw", "uan", "vra"}
+)
+_CASE_SENSITIVE_ELEMENT_SYMBOLS = frozenset({"B", "Cu", "Fe", "K", "N", "P", "S", "Zn"})
+_EXPANSION_RELATION_WEIGHTS: dict[str, float] = {
+    "indicates": 0.38,
+    "measured_by": 0.38,
+    "measures": 0.38,
+    "causes": 0.36,
+    "caused_by": 0.36,
+    "managed_by": 0.36,
+    "affects": 0.32,
+    "risk_increases_with": 0.32,
+    "narrower": 0.32,
+    "interpretation_depends_on": 0.30,
+    "requires_fertility_planning_for": 0.30,
+    "requires": 0.30,
+    "related_to": 0.28,
+    "broader": 0.26,
+    "supports": 0.26,
+    "depends_on": 0.26,
+    "influences": 0.26,
+    "negatively_regulates": 0.26,
+    "positively_regulates": 0.26,
+    "has_component": 0.26,
+    "part_of": 0.26,
+    "can_be_affected_by": 0.25,
+    "can_generate_prescription_for": 0.28,
+}
+_PHRASE_TOKEN_RE = re.compile(r"[a-z0-9]+(?:/[a-z0-9]+)?")
+_RAW_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+|/[A-Za-z0-9]+)?")
+_MAX_PHRASE_NGRAM = 6
+
+
+def _fold_accents(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _normalize_phrase(text: str) -> str:
+    folded = _fold_accents(str(text or "")).casefold()
+    tokens = _PHRASE_TOKEN_RE.findall(folded)
+    return " ".join(tokens)
+
+
+def _node_has_substantive_description(name: str, description: str) -> bool:
+    if not description or not description.strip():
+        return False
+    cleaned = re.sub(
+        r"(?:aliases?|external vocabulary links?):.*$",
+        "",
+        description,
+        flags=re.IGNORECASE,
+    )
+    name_tokens = {tok for tok in _PHRASE_TOKEN_RE.findall(_fold_accents(name).casefold()) if len(tok) >= 2}
+    desc_tokens = [tok for tok in _PHRASE_TOKEN_RE.findall(_fold_accents(cleaned).casefold()) if len(tok) >= 2]
+    novel = [tok for tok in desc_tokens if tok not in name_tokens]
+    return len(novel) >= 3
+
+
+@dataclass(frozen=True)
+class QueryExpansion:
+    matched_nodes: tuple[str, ...]
+    matched_terms: tuple[str, ...]
+    expansion_terms: tuple[str, ...]
+    term_weights: dict[str, float]
+    bridge_hints: tuple[dict[str, Any], ...]
 
 
 class GraphValidationError(ValueError):
@@ -433,6 +663,8 @@ class KnowledgeGraph:
     def _build_neighbors(self) -> None:
         self.neighbor_names: dict[str, list[str]] = {node_id: [] for node_id in self.nodes}
         self.relation_paths: dict[str, list[str]] = {node_id: [] for node_id in self.nodes}
+        self._outgoing_edges: dict[str, list[tuple[str, str]]] = {node_id: [] for node_id in self.nodes}
+        self._incoming_edges: dict[str, list[tuple[str, str]]] = {node_id: [] for node_id in self.nodes}
         for edge, edge_origin in zip(self.edges, self.edge_origins, strict=True):
             source_id = edge["source"]
             target_id = edge["target"]
@@ -440,11 +672,15 @@ class KnowledgeGraph:
             if self.nodes[source_id].get("query_scope") != self.nodes[target_id].get("query_scope"):
                 raise GraphValidationError("Graph edges cannot cross different query scopes")
             self.neighbor_names[source_id].append(f"{label}: {self.nodes[target_id]['name']}")
+            self._outgoing_edges[source_id].append((label, target_id))
+            self._incoming_edges[target_id].append((label, source_id))
             relation_path = f"{edge_origin.graph_id}:{source_id}-[{label}]->{target_id}"
             self.relation_paths[source_id].append(relation_path)
             self.relation_paths[target_id].append(relation_path)
         self.node_tokens: dict[str, set[str]] = {}
         self.node_namespaces: dict[str, set[str]] = {}
+        self._phrase_index: dict[str, list[tuple[int, str, str, str]]] = {}
+        self._symbol_index: dict[str, list[tuple[int, str, str, str]]] = {}
         for node_id, node in self.nodes.items():
             haystack = " ".join(
                 [
@@ -452,10 +688,49 @@ class KnowledgeGraph:
                     node.get("kind", ""),
                     node.get("description", ""),
                     " ".join(node.get("aliases", [])),
+                    " ".join(node.get("labels_fr", [])),
+                    " ".join(node.get("aliases_fr", [])),
                 ]
             )
             self.node_tokens[node_id] = set(tokenize(haystack))
-            self.node_namespaces[node_id] = set(infer_namespaces(_node_as_doc(node_id, node)))
+            explicit_ns = node.get("namespaces")
+            inferred_ns = set(infer_namespaces(_node_as_doc(node_id, node)))
+            if explicit_ns:
+                inferred_ns.update(explicit_ns)
+            self.node_namespaces[node_id] = inferred_ns
+
+            priority = self.node_origins[node_id].priority
+            surface_forms: list[tuple[str, str]] = [(str(node.get("name", "")), "name")]
+            surface_forms.extend((str(val), "alias") for val in node.get("aliases", []))
+            surface_forms.extend((str(val), "label_fr") for val in node.get("labels_fr", []))
+            surface_forms.extend((str(val), "alias_fr") for val in node.get("aliases_fr", []))
+            seen_local: set[tuple[str, str]] = set()
+            for raw_label, match_kind in surface_forms:
+                cleaned = raw_label.strip()
+                if not cleaned:
+                    continue
+                if cleaned in _CASE_SENSITIVE_ELEMENT_SYMBOLS:
+                    sym_key = (cleaned, node_id)
+                    if sym_key not in seen_local:
+                        seen_local.add(sym_key)
+                        self._symbol_index.setdefault(cleaned, []).append(
+                            (priority, node_id, match_kind, cleaned)
+                        )
+                    continue
+                norm = _normalize_phrase(cleaned)
+                if not norm:
+                    continue
+                local_key = (norm, match_kind)
+                if local_key in seen_local:
+                    continue
+                seen_local.add(local_key)
+                self._phrase_index.setdefault(norm, []).append(
+                    (priority, node_id, match_kind, cleaned)
+                )
+        for entries in self._phrase_index.values():
+            entries.sort(key=lambda item: (-item[0], item[2] != "name", item[1]))
+        for entries in self._symbol_index.values():
+            entries.sort(key=lambda item: (-item[0], item[1]))
 
     def catalog(self) -> tuple[dict[str, Any], ...]:
         """Return the canonical registry records plus runtime composition counts."""
@@ -496,25 +771,356 @@ class KnowledgeGraph:
         different laboratory measurement.
         """
 
-        requested = {str(name).strip().casefold() for name in names if str(name).strip()}
-        if not requested:
+        requested_raw = [str(name).strip() for name in names if str(name).strip()]
+        if not requested_raw:
             return []
-        hits: list[GraphHit] = []
+        requested_casefold = {name.casefold() for name in requested_raw}
+        requested_norm = {_normalize_phrase(name) for name in requested_raw if _normalize_phrase(name)}
+        matched: list[tuple[int, str]] = []
         for node_id, node in self.nodes.items():
-            labels = {
-                str(node.get("name") or "").strip().casefold(),
-                *{
-                    str(alias).strip().casefold()
-                    for alias in node.get("aliases", [])
-                    if str(alias).strip()
-                },
-            }
-            if not any(_scope_matches(node, scope_query if scope_query is not None else name) for name in requested):
+            raw_labels = [
+                str(node.get("name") or "").strip(),
+                *(str(alias).strip() for alias in node.get("aliases", []) if str(alias).strip()),
+                *(str(lbl).strip() for lbl in node.get("labels_fr", []) if str(lbl).strip()),
+                *(str(alias).strip() for alias in node.get("aliases_fr", []) if str(alias).strip()),
+            ]
+            labels_casefold = {lbl.casefold() for lbl in raw_labels if lbl}
+            labels_norm = {_normalize_phrase(lbl) for lbl in raw_labels if _normalize_phrase(lbl)}
+            if not (requested_casefold.intersection(labels_casefold) or requested_norm.intersection(labels_norm)):
                 continue
-            if not requested.intersection(labels):
+            if not any(_scope_matches(node, scope_query if scope_query is not None else name) for name in requested_raw):
                 continue
-            hits.append(self._hit(node_id))
-        return hits
+            matched.append((-self.node_origins[node_id].priority, node_id))
+        matched.sort()
+        return [self._hit(node_id) for _, node_id in matched]
+
+    def expand_query(
+        self,
+        query: str,
+        *,
+        field_terms: Sequence[str] = (),
+        max_terms: int = 8,
+        namespaces: Iterable[str] | None = None,
+        scope_query: str | None = None,
+    ) -> QueryExpansion:
+        """Deterministically link query and field terms to governed KG concepts.
+
+        Matches exact phrases and unambiguous domain tokens (English & French)
+        prioritizing higher-priority curated graphs, then traverses 1-hop typed
+        edges under a strict term budget and conservative weights in [0.25, 0.45]
+        so original user query terms always dominate retrieval scoring.
+        """
+
+        query_text = str(query or "").strip()
+        effective_scope = scope_query if scope_query is not None else query_text
+        query_norm_tokens = _PHRASE_TOKEN_RE.findall(_fold_accents(query_text).casefold())
+        query_norm_full = " ".join(query_norm_tokens)
+        query_token_set = set(query_norm_tokens)
+        raw_tokens = _RAW_TOKEN_RE.findall(query_text)
+        route_namespaces = {str(ns).strip().casefold() for ns in (namespaces or ()) if str(ns).strip()}
+
+        # Track matched nodes: node_id -> metadata dict.
+        matches: dict[str, dict[str, Any]] = {}
+        matched_term_list: list[str] = []
+        seen_matched_terms: set[str] = set()
+
+        def _record_match(
+            node_id: str,
+            surface_term: str,
+            *,
+            match_kind: str,
+            source: str,
+            phrase_len: int,
+        ) -> None:
+            node = self.nodes[node_id]
+            if not _scope_matches(node, effective_scope):
+                return
+            origin = self.node_origins[node_id]
+            existing = matches.get(node_id)
+            if existing is None:
+                matches[node_id] = {
+                    "node_id": node_id,
+                    "priority": origin.priority,
+                    "phrase_len": phrase_len,
+                    "match_kind": match_kind,
+                    "surface": surface_term,
+                    "sources": {source},
+                    "is_name": match_kind == "name",
+                }
+            else:
+                existing["sources"].add(source)
+                if phrase_len > existing["phrase_len"]:
+                    existing["phrase_len"] = phrase_len
+                    existing["surface"] = surface_term
+                    existing["match_kind"] = match_kind
+                    existing["is_name"] = match_kind == "name"
+            term_key = surface_term.casefold()
+            if term_key not in seen_matched_terms:
+                seen_matched_terms.add(term_key)
+                matched_term_list.append(surface_term)
+
+        # 1. Longest-phrase-first matching on query n-grams.
+        covered_positions: set[int] = set()
+        n_tokens = len(query_norm_tokens)
+        for length in range(min(_MAX_PHRASE_NGRAM, n_tokens), 0, -1):
+            for start in range(0, n_tokens - length + 1):
+                span = set(range(start, start + length))
+                if span.issubset(covered_positions):
+                    continue
+                phrase = " ".join(query_norm_tokens[start : start + length])
+                if length == 1:
+                    if phrase in _GENERIC_UNIGRAM_BLOCKLIST:
+                        continue
+                    if len(phrase) <= 2 and phrase not in _EXACT_SHORT_AGRONOMY_TOKENS:
+                        continue
+                candidates = self._phrase_index.get(phrase)
+                if not candidates:
+                    continue
+                best_priority = candidates[0][0]
+                matched_any = False
+                for prio, node_id, match_kind, raw_label in candidates:
+                    if prio < best_priority:
+                        break
+                    node = self.nodes[node_id]
+                    if not _scope_matches(node, effective_scope):
+                        continue
+                    _record_match(
+                        node_id,
+                        raw_label,
+                        match_kind=match_kind,
+                        source="query",
+                        phrase_len=length,
+                    )
+                    matched_any = True
+                if matched_any and length >= 2:
+                    covered_positions.update(span)
+
+        # 2. Case-sensitive standalone chemical symbols (e.g., "N", "P", "K", "S", "Zn").
+        for raw_tok in raw_tokens:
+            if raw_tok in _CASE_SENSITIVE_ELEMENT_SYMBOLS:
+                candidates = self._symbol_index.get(raw_tok)
+                if not candidates:
+                    continue
+                best_priority = candidates[0][0]
+                for prio, node_id, match_kind, raw_label in candidates:
+                    if prio < best_priority:
+                        break
+                    _record_match(
+                        node_id,
+                        raw_label,
+                        match_kind=match_kind,
+                        source="query",
+                        phrase_len=1,
+                    )
+
+        # 3. Exact matching for governed field_terms (e.g., Prairie DSS bridge attributes).
+        for raw_field_term in field_terms:
+            cleaned = str(raw_field_term or "").strip()
+            if not cleaned:
+                continue
+            norm = _normalize_phrase(cleaned)
+            if not norm:
+                continue
+            candidates = self._phrase_index.get(norm)
+            if not candidates:
+                continue
+            best_priority = candidates[0][0]
+            for prio, node_id, match_kind, raw_label in candidates:
+                if prio < best_priority:
+                    break
+                _record_match(
+                    node_id,
+                    raw_label,
+                    match_kind=match_kind,
+                    source="field_term",
+                    phrase_len=len(norm.split()),
+                )
+
+        # Deduplicate matched nodes by canonical concept name (higher priority wins).
+        ordered_matches = sorted(
+            matches.values(),
+            key=lambda item: (
+                "query" not in item["sources"],
+                -item["priority"],
+                -item["phrase_len"],
+                item["node_id"],
+            ),
+        )
+        deduped_matches: list[dict[str, Any]] = []
+        seen_canonical_names: set[str] = set()
+        for item in ordered_matches:
+            canon_key = _normalize_phrase(self.nodes[item["node_id"]].get("name", ""))
+            if canon_key in seen_canonical_names:
+                continue
+            seen_canonical_names.add(canon_key)
+            deduped_matches.append(item)
+
+        matched_node_ids = tuple(item["node_id"] for item in deduped_matches)
+
+        # Determine if non-crop domain concepts matched so generic crop disease lists do not flood expansion.
+        has_specific_non_crop = any(
+            str(self.nodes[item["node_id"]].get("kind", "")).casefold() != "crop"
+            and "query" in item["sources"]
+            for item in deduped_matches
+        )
+
+        # 4. Collect candidate expansion terms with conservative weights in [0.25, 0.45].
+        candidate_weights: dict[str, tuple[float, str]] = {}
+
+        def _is_already_in_query(term: str) -> bool:
+            norm = _normalize_phrase(term)
+            if not norm:
+                return True
+            if norm in query_norm_full.split():
+                return True
+            if f" {norm} " in f" {query_norm_full} ":
+                return True
+            return False
+
+        def _propose_term(term: str, weight: float, *, allow_existing_tokens: bool = False) -> None:
+            cleaned = " ".join(str(term).split()).strip()
+            norm = _normalize_phrase(cleaned)
+            if not cleaned or not norm:
+                return
+            words = norm.split()
+            if len(words) > 5:
+                return
+            if len(words) == 1 and (
+                norm in _GENERIC_UNIGRAM_BLOCKLIST
+                or (len(norm) <= 2 and norm not in _EXACT_SHORT_AGRONOMY_TOKENS)
+            ):
+                return
+            if norm in _GENERIC_EXPANSION_TARGETS:
+                return
+            if not allow_existing_tokens and _is_already_in_query(cleaned):
+                return
+            clamped = round(min(0.45, max(0.25, float(weight))), 4)
+            prev = candidate_weights.get(norm)
+            if prev is None or clamped > prev[0]:
+                candidate_weights[norm] = (clamped, cleaned)
+
+        for item in deduped_matches:
+            node_id = item["node_id"]
+            node = self.nodes[node_id]
+            origin = self.node_origins[node_id]
+            node_name = str(node.get("name", "")).strip()
+            node_kind = str(node.get("kind", "")).casefold()
+            from_query = "query" in item["sources"]
+            source_factor = 1.0 if from_query else 0.90
+
+            # 4a. Canonical concept name when matched via symptom, alias, French label, or field_term.
+            if not item["is_name"] or not from_query:
+                _propose_term(node_name, 0.45 * source_factor)
+
+            # 4b. Concise, high-signal English aliases from curated seed or SoilWise.
+            is_crop = node_kind == "crop"
+            skip_crop_synonyms = is_crop and has_specific_non_crop and item["is_name"]
+            alias_budget = 0 if skip_crop_synonyms else (2 if origin.priority >= 100 else 1)
+            added_aliases = 0
+            for alias in node.get("aliases", []):
+                if added_aliases >= alias_budget:
+                    break
+                alias_str = str(alias).strip()
+                alias_norm = _normalize_phrase(alias_str)
+                if not alias_norm or alias_str in _CASE_SENSITIVE_ELEMENT_SYMBOLS:
+                    continue
+                if len(alias_norm.split()) > 3:
+                    continue
+                if _is_already_in_query(alias_str):
+                    continue
+                if alias_norm == _normalize_phrase(node_name):
+                    continue
+                _propose_term(alias_str, 0.37 * source_factor)
+                added_aliases += 1
+
+            # 4c. 1-hop typed edge traversal.
+            for relation, target_id in self._outgoing_edges.get(node_id, ()):
+                rel_weight = _EXPANSION_RELATION_WEIGHTS.get(relation)
+                if rel_weight is None:
+                    continue
+                if is_crop and has_specific_non_crop and relation in {
+                    "can_be_affected_by",
+                    "requires_fertility_planning_for",
+                    "managed_by",
+                    "requires",
+                    "related_to",
+                }:
+                    continue
+                target_node = self.nodes.get(target_id)
+                if target_node is None or not _scope_matches(target_node, effective_scope):
+                    continue
+                target_ns = self.node_namespaces.get(target_id, set())
+                ns_bonus = 0.02 if (route_namespaces and route_namespaces.intersection(target_ns)) else 0.0
+                prio_bonus = 0.02 if origin.priority >= 100 else -0.02
+                _propose_term(
+                    str(target_node.get("name", "")),
+                    (rel_weight + ns_bonus + prio_bonus) * source_factor,
+                )
+
+            # Also check reverse high-signal measurement/diagnostic edges (excluding generic managed_by).
+            if not (is_crop and has_specific_non_crop):
+                for relation, source_id in self._incoming_edges.get(node_id, ()):
+                    if relation not in {"indicates", "measures", "measured_by", "narrower"}:
+                        continue
+                    source_node = self.nodes.get(source_id)
+                    if source_node is None or not _scope_matches(source_node, effective_scope):
+                        continue
+                    if str(source_node.get("kind", "")).casefold() == "crop" and has_specific_non_crop:
+                        continue
+                    _propose_term(
+                        str(source_node.get("name", "")),
+                        (_EXPANSION_RELATION_WEIGHTS.get(relation, 0.28) - 0.04) * source_factor,
+                    )
+
+        # Rank expansion terms deterministically and apply max_terms budget.
+        budget = max(0, int(max_terms))
+        ranked_terms = sorted(
+            candidate_weights.values(),
+            key=lambda pair: (-pair[0], len(pair[1].split()), pair[1].casefold()),
+        )[:budget]
+        expansion_terms = tuple(term for _, term in ranked_terms)
+        term_weights = {term: weight for weight, term in ranked_terms}
+
+        # 5. Build substantive bridge_hints (never bare description==name stubs).
+        bridge_hints: list[dict[str, Any]] = []
+        for item in deduped_matches:
+            node_id = item["node_id"]
+            node = self.nodes[node_id]
+            origin = self.node_origins[node_id]
+            name = str(node.get("name", "")).strip()
+            description = str(node.get("description", "")).strip()
+            outgoing = self._outgoing_edges.get(node_id, ())
+            has_substantive_desc = _node_has_substantive_description(name, description)
+            has_curated_edges = origin.priority >= 100 and bool(outgoing)
+            if not (has_substantive_desc or has_curated_edges):
+                continue
+            rel_strings = [
+                f"{rel}: {self.nodes[target_id]['name']}"
+                for rel, target_id in outgoing
+                if target_id in self.nodes and _normalize_phrase(self.nodes[target_id]["name"]) not in _GENERIC_EXPANSION_TARGETS
+            ][:4]
+            sources_set = item["sources"]
+            matched_from = "both" if len(sources_set) > 1 else next(iter(sources_set))
+            bridge_hints.append(
+                {
+                    "node_id": node_id,
+                    "name": name,
+                    "kind": str(node.get("kind", "")),
+                    "description": description,
+                    "graph_id": origin.graph_id,
+                    "authority_role": origin.authority_role,
+                    "relations": rel_strings,
+                    "matched_from": matched_from,
+                }
+            )
+
+        return QueryExpansion(
+            matched_nodes=matched_node_ids,
+            matched_terms=tuple(matched_term_list),
+            expansion_terms=expansion_terms,
+            term_weights=term_weights,
+            bridge_hints=tuple(bridge_hints),
+        )
 
     def search(
         self,
@@ -622,6 +1228,26 @@ def _load_graph(manifest: GraphManifest) -> _LoadedGraphArtifact:
         aliases = raw_node.get("aliases", [])
         if not isinstance(aliases, list) or any(not isinstance(value, str) for value in aliases):
             raise GraphValidationError(f"{location}.aliases must be an array of strings")
+        for lang_field in ("labels_fr", "aliases_fr"):
+            if lang_field in raw_node:
+                lang_vals = raw_node[lang_field]
+                if not isinstance(lang_vals, list) or any(not isinstance(value, str) for value in lang_vals):
+                    raise GraphValidationError(f"{location}.{lang_field} must be an array of strings")
+        if "external_links" in raw_node:
+            ext_links = raw_node["external_links"]
+            if not isinstance(ext_links, list) or any(
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("vocab"), str)
+                or not entry.get("vocab", "").strip()
+                or not isinstance(entry.get("id"), str)
+                or not entry.get("id", "").strip()
+                or not isinstance(entry.get("uri"), str)
+                or not entry.get("uri", "").strip()
+                for entry in ext_links
+            ):
+                raise GraphValidationError(
+                    f"{location}.external_links must be an array of objects with vocab, id, and uri strings"
+                )
         explicit_namespaces = raw_node.get("namespaces")
         if explicit_namespaces is not None:
             if not isinstance(explicit_namespaces, list) or any(

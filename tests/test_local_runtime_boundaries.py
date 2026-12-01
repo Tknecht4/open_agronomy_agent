@@ -51,7 +51,7 @@ def test_expected_model_setup_failure_is_actionable_without_a_saved_answer(
         def generate(self, messages):
             missing()
 
-    monkeypatch.setattr(service, "_build_mlx_generator", missing if failure_stage == "construction"
+    monkeypatch.setattr(service, "_build_llm_generator", missing if failure_stage == "construction"
                         else lambda *args, **kwargs: LazyMissingBackend())
     suffix = "/stream" if stream else ""
     response = client.post(f"/api/sessions/{session['session_id']}/turns{suffix}", json={
@@ -79,7 +79,7 @@ def test_unrelated_missing_file_is_not_misreported_as_model_setup(
     def missing(*args, **kwargs):
         raise FileNotFoundError("unrelated runtime artifact")
 
-    monkeypatch.setattr(service, "_build_mlx_generator", missing)
+    monkeypatch.setattr(service, "_build_llm_generator", missing)
     response = client.post(f"/api/sessions/{session['session_id']}/turns", json={
         "message": "Explain crop rotation.", "mode": "agronomic_rag",
         "model_id": settings.default_model_id, "rag_config": "configs/rag.yaml",

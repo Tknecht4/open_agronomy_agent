@@ -119,54 +119,59 @@ def test_safety_postconditions_run_once_in_chat_service_and_remain_fail_closed_d
     assert len(calls) == 1
 
 
-def test_mlx_generate_tokenizes_once_and_emits_on_token_progress(monkeypatch: pytest.MonkeyPatch) -> None:
-    core = types.ModuleType("mlx.core")
-    core.random = types.SimpleNamespace(seed=lambda _: None)  # type: ignore[attr-defined]
-    mlx = types.ModuleType("mlx")
-    mlx.core = core  # type: ignore[attr-defined]
-    mlx_lm = types.ModuleType("mlx_lm")
-    mlx_lm.generate = lambda *_a, **_k: "unused"  # type: ignore[attr-defined]
-    mlx_lm.stream_generate = lambda *_a, **_k: iter(  # type: ignore[attr-defined]
-        [
-            types.SimpleNamespace(text="Soil ", generation_tokens=1, generation_tps=25.0, finish_reason=None),
-            types.SimpleNamespace(text="structure.", generation_tokens=2, generation_tps=32.5, finish_reason="stop"),
-        ]
+def test_llama_server_generate_emits_on_token_progress() -> None:
+    import httpx
+    import json
+
+    sse_lines = [
+        "data: " + json.dumps({"choices": [{"delta": {"content": "Soil "}, "finish_reason": None}]}),
+        "",
+        "data: " + json.dumps({
+            "choices": [{"delta": {"content": "structure."}, "finish_reason": "stop"}],
+            "timings": {"predicted_n": 2, "predicted_per_second": 32.5, "prompt_n": 5, "cache_n": 0},
+        }),
+        "",
+        "data: [DONE]",
+        "",
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/props"):
+            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=("\n".join(sse_lines) + "\n").encode("utf-8"),
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    generator = agent.OpenAICompatibleGenerator(
+        "fixture/model",
+        base_url="http://127.0.0.1:18080/v1",
+        use_stream_generate=True,
+        prompt_cache_enabled=False,
+        http_client=client,
     )
-    sampler = types.ModuleType("mlx_lm.sample_utils")
-    sampler.make_sampler = lambda **_k: None  # type: ignore[attr-defined]
-    for name, mod in (
-        ("mlx", mlx),
-        ("mlx.core", core),
-        ("mlx_lm", mlx_lm),
-        ("mlx_lm.sample_utils", sampler),
-    ):
-        monkeypatch.setitem(sys.modules, name, mod)
-
-    tokenizer = _CountingTokenizer()
-    generator = agent.MLXGenerator("fixture/model", use_stream_generate=True, prompt_cache_enabled=False)
-    generator._model = object()
-    generator._tokenizer = tokenizer
-
     events: list[dict[str, Any]] = []
-    output = generator._generate_on_mlx_thread(
+    output = generator.generate(
         [{"role": "user", "content": "Explain soil structure."}],
         on_token=events.append,
     )
     assert output == "Soil structure."
-    assert tokenizer.calls == [True]
+    assert [e["text"] for e in events] == ["Soil ", "structure."]
     assert [e["generation_tokens"] for e in events] == [1, 2]
-    assert events[-1]["generation_tps"] == 32.5
 
 
-def test_mlx_verifier_reuses_loaded_generator_when_model_ids_match(
+def test_verifier_reuses_loaded_generator_when_model_ids_match(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     built: list[str] = []
 
-    class _FakeMLX(agent.MLXGenerator):
+    class _FakeGenerator:
         def __init__(self, model_id: str) -> None:
-            super().__init__(model_id)
+            self.model_id = model_id
+            self.max_tokens = 640
             self.calls = 0
 
         def count_prompt_tokens(self, messages: list[dict[str, str]]) -> int:
@@ -176,9 +181,9 @@ def test_mlx_verifier_reuses_loaded_generator_when_model_ids_match(
             self.calls += 1
             return "Phosphorus availability is affected by soil pH and root contact."
 
-    def build(model_id: str, *_args: Any, **_kwargs: Any) -> _FakeMLX:
+    def build(model_id: str, *_args: Any, **_kwargs: Any) -> _FakeGenerator:
         built.append(model_id)
-        return _FakeMLX(model_id)
+        return _FakeGenerator(model_id)
 
     seen_editors: list[Any] = []
 
@@ -194,7 +199,7 @@ def test_mlx_verifier_reuses_loaded_generator_when_model_ids_match(
             as_record=lambda: {"triggered": False, "rewrite_accepted": False, "status": "passed"},
         )
 
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", build)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", build)
     monkeypatch.setattr(chat_service, "verify_answer", fake_verify)
 
     store = TraceStore(tmp_path / "reuse.sqlite3")
@@ -206,7 +211,7 @@ def test_mlx_verifier_reuses_loaded_generator_when_model_ids_match(
         session_id=session["session_id"],
         message="How does soil pH affect phosphorus?",
         mode="agronomic_rag",
-        model_id="mlx-community/gemma-4-e2b-it-4bit",
+        model_id="gemma-4-e2b-it",
         rag_config="configs/rag.yaml",
         max_tokens=640,
         trace_options={},
@@ -216,7 +221,7 @@ def test_mlx_verifier_reuses_loaded_generator_when_model_ids_match(
         risk_intervention_enabled=False,
         verifier_enabled=True,
     )
-    assert built == ["mlx-community/gemma-4-e2b-it-4bit"]
+    assert built == ["gemma-4-e2b-it"]
     assert len(seen_editors) == 1
     assert seen_editors[0].max_tokens == 640
 

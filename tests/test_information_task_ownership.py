@@ -237,7 +237,7 @@ def persisted_answer(tmp_path, monkeypatch, question, answer):
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, '_build_mlx_generator', lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, '_build_llm_generator', lambda *a, **k: backend)
     database = tmp_path / 'information.sqlite3'
     store = TraceStore(database)
     try:

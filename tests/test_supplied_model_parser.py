@@ -86,7 +86,7 @@ def test_actual_production_persists_the_complete_model_result_without_generation
         def close(self):
             pass
     backend = Backend()
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", lambda *a, **k: backend)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", lambda *a, **k: backend)
     database = tmp_path / "models.sqlite3";store = TraceStore(database)
     try:
         session = store.create_session("Synthetic model arithmetic", {}, {})
@@ -124,7 +124,7 @@ def test_http_readiness_and_persisted_execution_share_model_contract(http_runtim
     headers = {"X-Agronomy-User-Email": "supplied-model-owner@example.test"}
     def forbidden(*args, **kwargs):
         raise AssertionError("preview cannot execute and complete arithmetic cannot construct a model")
-    monkeypatch.setattr(chat_service, "_build_mlx_generator", forbidden)
+    monkeypatch.setattr(chat_service, "_build_llm_generator", forbidden)
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", backend)
     monkeypatch.delenv("AGRONOMY_AGENT_MODEL_BASE_URL", raising=False)
     created = client.post("/api/sessions", headers=headers, json={"title":"Synthetic model arithmetic", "context":{},
@@ -169,7 +169,7 @@ def test_seed_count_basis_followup_and_optional_germination_chain_are_persisted(
     client, store = http_runtime
     headers = {"X-Agronomy-User-Email":"supplied-model-owner@example.test"}
     def forbidden(*args, **kwargs):raise AssertionError("typed seed clarification must not construct a generator")
-    monkeypatch.setattr(chat_service,"_build_mlx_generator",forbidden)
+    monkeypatch.setattr(chat_service,"_build_llm_generator",forbidden)
     question = EXAMPLES[0][0].replace(" of germinated seed", "")
     if not germination:question = question.replace("germination 80% and ", "")
     plan, results = plan_and_execute_tools(question)

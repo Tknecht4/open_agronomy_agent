@@ -13,7 +13,7 @@
 | Tools/data | `smoke_*`, `build_prairie_spatial_pack.py`, `verify_prairie_spatial_pack.py` | Fixture/provider and package contracts, not field truth |
 | Ingestion/build | `ingest_*`, `build_*corpus*`, geospatial builders | Require source, rights, hashes, deterministic outputs |
 | Evaluation | `run_open_agronomy_benchmark.py`, `run_open_agronomy_benchmark_v2.py`, `run_observed_system_rehearsal.py`, `run_benchmark_capability_conformance.py`, v2/v3 audits, model matrix, judges, analyzers | Preserve identities and separation; v2 dry execution, capability conformance, and observed-system rehearsal are harness QA, not performance evidence |
-| Release evaluation foundation | `run_release_evaluation.py`, `analyze_release_evaluation.py` | Registry-bound product checks; one analyzer for retained reports, source inventory, optional private criterion metrics, sealed diagnostics and synthetic panel fixtures; semantic review remains explicit |
+| Release evaluation foundation | `run_release_evaluation.py`, `analyze_release_evaluation.py` | Registry-bound product checks (`release_evaluation_v1.json`, `core-608`, `--final-suite --deduplicate-questions`, opt-in `--process-policy persistent_worker`, batched Colab L4 `llama-server -np 8`); one analyzer for retained reports, origin-pure 6-axis `domain_expert_scorecard` (`scorecard-summary.md`), source inventory, optional private criterion metrics, sealed diagnostics and synthetic panel fixtures; semantic review remains explicit |
 | Workspace profiling | `profile_workspace_backend.py`, `profile_workspace_model.py`, `profile_frontend_build.mjs` | Synthetic local timing and build receipts; never agronomic quality, provider availability, or a release latency budget |
 | Optional field imagery | `inspect_field_imagery.py`, `analyze_field_imagery.py`, `collect_imagery_assessment.py` | Public HLS discovery/chips and bounded research acquisition; explicit online mode, saved polygon and outside-checkout private cache |
 | Geospatial foundation | `discover_field_sources.py`, `analyze_field_terrain.py` | Keyless-first source metadata discovery; offline local DTM processing with contextual extent, optional PyFlwDir environment, source-bound GeoTIFF/JSON and unknown edge/TWI support |
@@ -191,7 +191,8 @@ receipt. A parent process enforces the worker deadline, kills the worker process
 group on expiry, and preserves the last receipt with interrupted cells. Both
 workspace profilers disable inherited private-knowledge overlays and record that
 policy, so synthetic diagnostics cannot read machine-local private references.
-A Metal-capable host is required for model profiling; no cloud provider is contacted.
+A local `llama-server` runtime (Metal, Vulkan, CUDA, or CPU) and provisioned
+GGUF weights are required for model profiling; no cloud provider is contacted.
 
 ```bash
 HF_HUB_CACHE=/absolute/local/hf-cache/hub HF_HUB_OFFLINE=1 \
@@ -294,7 +295,8 @@ PYTHONPATH=src .venv/bin/python scripts/run_production_foundations_development.p
   --output-dir outputs/production-foundations-model
 ```
 
-The second command requires the pinned local Gemma snapshot and Metal access.
+The second command requires the pinned local Gemma GGUF weights and local
+`llama-server` runtime.
 Both are development diagnostics; compare against an independently captured
 baseline and inspect saved answers rather than treating a numeric substring
 proxy as a correctness score. Output destinations must be new and empty. The
@@ -437,7 +439,7 @@ storage timings; they do not establish an end-to-end speedup or model throughput
 `run_portable_harness_diagnostic.py --run-id <new-id> --output-dir <new-dir>`
 freezes a public-only, exposed diagnostic manifest without executing models.
 `--execute` runs paired active and experimental METHOD profiles through the
-product core with a pinned, pre-provisioned MLX model. `--include-direct-reference`
+product core with a pinned, pre-provisioned local GGUF model (`llama-server`). `--include-direct-reference`
 adds a fixed minimal-prompt comparison; this bundled comparison cannot isolate
 retrieval from intervention effects. `--include-continuity`,
 `--include-long-context`, and `--include-cache` add synthetic infrastructure

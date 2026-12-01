@@ -293,7 +293,7 @@ def test_development_full_cell_retains_draft_and_nested_downstream_failure(tmp_p
     store, request, backend, model, rag = _hook_runtime(tmp_path, mode="agronomic_rag", verification=fault == "verification")
     store._conn.close()
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "http")
-    monkeypatch.setattr(executor.chat_service, "_build_mlx_generator", lambda *_a, **_k: backend)
+    monkeypatch.setattr(executor.chat_service, "_build_llm_generator", lambda *_a, **_k: backend)
     if fault == "verification":
         def fail_verification(*_a, **_k):
             assert list(tmp_path.glob("cells/*/turn-1-completed-draft.json"))
@@ -304,7 +304,7 @@ def test_development_full_cell_retains_draft_and_nested_downstream_failure(tmp_p
             raise ExceptionGroup("Synthetic persistence wrapper", [OSError("Synthetic persistence leaf")])
         monkeypatch.setattr(executor.TraceStore, "create_turn", fail_persistence)
     result = executor.execute_product_case(case(question=request.message), model_config=model, rag_config=rag,
-                                           backend="mlx", output_dir=tmp_path / "cells")
+                                           backend="llama_server", output_dir=tmp_path / "cells")
     assert result["status"] == "failed"
     turn = result["turns"][0]
     assert turn["draft"] == "Synthetic supplied observation remains uncertain."
@@ -322,13 +322,13 @@ def test_development_raw_cell_retains_completed_draft_when_persistence_fails(tmp
     import agronomy_agent.release_eval_executor as executor
     store, request, backend, model, rag = _hook_runtime(tmp_path)
     store._conn.close()
-    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "http")
-    monkeypatch.setattr(executor.chat_service, "_build_mlx_generator", lambda *_a, **_k: backend)
+    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "openai_compatible")
+    monkeypatch.setattr(executor, "_build_eval_llama_generator", lambda *_a, **_k: (backend, None))
     def fail(*_a, **_k):
         raise OSError("Synthetic raw persistence failure")
     monkeypatch.setattr(executor.TraceStore, "create_turn", fail)
     result = executor.execute_product_case(case(question=request.message), model_config=model, rag_config=rag,
-                                           backend="mlx", arm_id="raw_model", output_dir=tmp_path / "cells")
+                                           backend="llama_server", arm_id="raw_model", output_dir=tmp_path / "cells")
     turn = result["turns"][0]
     assert result["status"] == "failed" and backend.calls == 1
     assert turn["draft"] == "Synthetic supplied observation remains uncertain."
@@ -343,9 +343,13 @@ def test_development_raw_cell_retains_completed_draft_when_persistence_fails(tmp
 def test_development_raw_checkpoint_fsync_failure_stops_before_another_turn(tmp_path, monkeypatch):
     import agronomy_agent.release_eval_executor as executor
     backend = _HookBackendFixture()
-    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "http")
+    cfg = yaml.safe_load((ROOT / "configs/model.yaml").read_text())
+    cfg["prompt_cache_enabled"] = False
+    model_cfg = tmp_path / "eval-model.yaml"
+    model_cfg.write_text(yaml.safe_dump(cfg))
+    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "openai_compatible")
     monkeypatch.setattr(executor, "TraceStore", _ReferenceStoreFixture)
-    monkeypatch.setattr(executor.chat_service, "_build_mlx_generator", lambda *_a, **_k: backend)
+    monkeypatch.setattr(executor, "_build_eval_llama_generator", lambda *_a, **_k: (backend, None))
     original_sync = executor.os.fsync
     failed_paths = []
     def fail_sync(fd):
@@ -360,7 +364,10 @@ def test_development_raw_checkpoint_fsync_failure_stops_before_another_turn(tmp_
     row = case()
     row.pop("question")
     row["turns"] = ["Explain synthetic observation one.", "Explain synthetic observation two."]
-    result = run(tmp_path, row, backend="mlx", arm_id="raw_model")
+    result = executor.execute_product_case(
+        row, model_config=model_cfg, rag_config=ROOT / "configs/rag.yaml",
+        output_dir=tmp_path, backend="llama_server", arm_id="raw_model",
+    )
     assert result["status"] == "failed"
     assert backend.calls == 1 and len(result["turns"]) == 1
     assert len(failed_paths) == 1
@@ -734,7 +741,7 @@ def test_fault_injection_rejects_real_model_and_nonfault_case_before_execution(
     tmp_path,
 ):
     row = case(synthetic_fault={"kind": "backend_unavailable", "fail_calls": 1})
-    for backend in ("mock", "mlx"):
+    for backend in ("mock", "llama_server"):
         result = run(tmp_path / backend, row, backend=backend)
         assert result["status"] == "failed"
         assert "synthetic_fault requires" in result["error"]["message"]
@@ -780,10 +787,10 @@ def test_existing_cell_is_immutable_and_invalid_cases_retained(tmp_path):
 @pytest.mark.parametrize(
     ("transport", "resolved", "eligible"),
     [
-        ("mlx", "revision-123", True),
-        ("mlx", "wrong-revision", False),
-        ("http", "revision-123", True),
-        ("http", "wrong-revision", False),
+        ("llama_server", "revision-123", True),
+        ("llama_server", "wrong-revision", False),
+        ("openai_compatible", "revision-123", True),
+        ("openai_compatible", "wrong-revision", False),
     ],
 )
 def test_real_backend_eligibility_requires_verified_loaded_revision(
@@ -794,6 +801,7 @@ def test_real_backend_eligibility_requires_verified_loaded_revision(
 
     config = yaml.safe_load((ROOT / "configs/model.yaml").read_text())
     config["model_revision"] = "revision-123"
+    config["prompt_cache_enabled"] = False
     config["answer_verification"]["enabled"] = False
     config_path = tmp_path / "effective-model.yaml"
     config_path.write_text(yaml.safe_dump(config))
@@ -804,13 +812,17 @@ def test_real_backend_eligibility_requires_verified_loaded_revision(
         last_generation_stats = None
         model_identity = {
             "status": (
-                "verified_direct_loader"
-                if transport == "mlx"
+                "verified_managed_sidecar"
+                if transport == "llama_server"
                 else "verified_runtime_receipt"
             ),
             "configured_model_id": config["model_id"],
             "configured_model_revision": "revision-123",
-            "runtime": {"model_revision": resolved} if transport == "http" else {},
+            "runtime": {
+                "model_revision": resolved,
+                "gguf_sha256": "1" * 64,
+                "binary_sha256": "2" * 64,
+            },
         }
 
         def generate(self, messages):
@@ -818,6 +830,9 @@ def test_real_backend_eligibility_requires_verified_loaded_revision(
                 "backend": "identity_contract_fixture",
                 "generation_tokens": 10,
                 "prompt_tokens": 30,
+                "prompt_cache_enabled": False,
+                "cached_prompt_tokens": 0,
+                "prompt_cache_hit": False,
             }
             return (
                 "Soil texture describes relative proportions of sand, silt, and clay."
@@ -825,13 +840,8 @@ def test_real_backend_eligibility_requires_verified_loaded_revision(
 
     monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", transport)
     monkeypatch.setattr(
-        executor,
-        "resolve_local_model_snapshot",
-        lambda *args, **kwargs: tmp_path / resolved,
-    )
-    monkeypatch.setattr(
         executor.chat_service,
-        "_build_mlx_generator",
+        "_build_llm_generator",
         lambda *args, **kwargs: FixtureGenerator(),
     )
     result = executor.execute_product_case(
@@ -839,7 +849,7 @@ def test_real_backend_eligibility_requires_verified_loaded_revision(
         model_config=config_path,
         rag_config=ROOT / "configs/rag.yaml",
         output_dir=tmp_path / "cells",
-        backend="mlx",
+        backend="llama_server",
     )
     assert result["status"] == "completed", result.get("error")
     assert result["model_execution_eligible"] is eligible
@@ -855,6 +865,7 @@ def test_real_unavailable_draft_or_editor_blocks_quality_gate(
     import agronomy_agent.release_eval_executor as executor
 
     config = yaml.safe_load((ROOT / "configs/model.yaml").read_text())
+    config["prompt_cache_enabled"] = False
     config_path = tmp_path / "effective-model.yaml"
     config_path.write_text(yaml.safe_dump(config))
     corpus_path = tmp_path / "synthetic-corpus.jsonl"
@@ -874,27 +885,32 @@ def test_real_unavailable_draft_or_editor_blocks_quality_gate(
             "runtime": {"model_revision": config["model_revision"]},
         }
 
-        def __init__(self, *, is_editor):
-            self.is_editor = is_editor
+        def __init__(self) -> None:
             self.attempts = 0
 
         def generate(self, messages):
             self.attempts += 1
-            if fault_location == "draft" or self.is_editor:
+            if fault_location == "draft" or (fault_location == "editor" and self.attempts >= 2):
                 raise RuntimeError(f"fixture real {fault_location} backend unavailable")
-            self.last_generation_stats = {"generation_tokens": 12, "prompt_tokens": 50}
+            self.last_generation_stats = {
+                "generation_tokens": 12,
+                "prompt_tokens": 50,
+                "prompt_cache_enabled": False,
+                "cached_prompt_tokens": 0,
+                "prompt_cache_hit": False,
+            }
             return "Soil texture describes sand, silt, and clay proportions. The most likely diagnosis is clubroot."
 
     generators = []
     def build_generator(*args, **kwargs):
-        generator = FixtureGenerator(is_editor=bool(generators))
+        generator = FixtureGenerator()
         generators.append(generator)
         return generator
 
-    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "http")
+    monkeypatch.setenv("AGRONOMY_AGENT_MODEL_BACKEND", "openai_compatible")
     monkeypatch.setattr(
         executor.chat_service,
-        "_build_mlx_generator",
+        "_build_llm_generator",
         build_generator,
     )
     result = executor.execute_product_case(
@@ -902,7 +918,7 @@ def test_real_unavailable_draft_or_editor_blocks_quality_gate(
         model_config=config_path,
         rag_config=rag_path,
         output_dir=tmp_path / "cells",
-        backend="mlx",
+        backend="llama_server",
     )
     assert result["status"] == "completed", result.get("error")
     turn = result["turns"][0]
@@ -911,14 +927,14 @@ def test_real_unavailable_draft_or_editor_blocks_quality_gate(
     assert "turn_1.real_backend_and_editor_available" in {
         row["id"] for row in result["failed_checks"]
     }
-    assert all(generator.attempts == 1 for generator in generators)
+    assert len(generators) == 1
     if fault_location == "editor":
-        assert len(generators) == 2
+        assert generators[0].attempts == 2
         assert turn["editor_observation"]["state"] == "failed_unknown"
         assert turn["editor_observation"]["model_identity"] is None
         assert turn["editor_observation"]["generation_stats"] is None
     else:
-        assert len(generators) == 1
+        assert generators[0].attempts == 1
         assert turn["editor_observation"]["state"] == "no_call"
 
 

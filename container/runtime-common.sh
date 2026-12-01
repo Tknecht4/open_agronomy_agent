@@ -83,7 +83,8 @@ runtime_doctor() {
   failed=0
   for path in \
     "$ROOT_DIR/.venv/bin/python" \
-    "$ROOT_DIR/.venv/bin/mlx_lm.server" \
+    "$ROOT_DIR/configs/model_catalog.json" \
+    "$ROOT_DIR/configs/llama_server_releases.json" \
     "$ROOT_DIR/scripts/build_edge_runtime_manifest.py" \
     "$ROOT_DIR/scripts/write_model_host_identity.py" \
     "$ROOT_DIR/scripts/stage_edge_build_context.py" \
@@ -93,6 +94,14 @@ runtime_doctor() {
       failed=1
     fi
   done
+  if [ -x "$ROOT_DIR/.venv/bin/python" ]; then
+    if ! PYTHONPATH="$ROOT_DIR/src" "$ROOT_DIR/.venv/bin/python" -c \
+      'from agronomy_agent.inference import resolve_llama_server_binary; resolve_llama_server_binary()' \
+      >/dev/null 2>&1; then
+      printf 'Missing verified llama-server binary. Run scripts/download_model.py to install.\n' >&2
+      failed=1
+    fi
+  fi
   if [ ! -w "$STATE_DIR" ]; then
     printf 'Application state directory is not writable: %s\n' "$STATE_DIR" >&2
     failed=1

@@ -11,17 +11,17 @@
       "performance_repeats": 5
     },
     "smoke": {
-      "backend": "mlx",
+      "backend": "llama_server",
       "trials": 1,
       "performance_repeats": 5
     },
     "baseline": {
-      "backend": "mlx",
+      "backend": "llama_server",
       "trials": 2,
       "performance_repeats": 20
     },
     "release": {
-      "backend": "mlx",
+      "backend": "llama_server",
       "trials": 2,
       "performance_repeats": 20
     }

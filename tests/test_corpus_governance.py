@@ -37,8 +37,8 @@ def test_runtime_corpus_manifest_hashes_and_rows_are_valid() -> None:
         rag_config_path=ROOT / "configs/rag.yaml",
     )
     assert report["status"] == "pass", report["errors"]
-    assert report["configured_corpus_count"] == report["audited_corpus_count"] == 57
-    assert report["direct_startup_corpus_count"] == 6
+    assert report["configured_corpus_count"] == report["audited_corpus_count"] == 56
+    assert report["direct_startup_corpus_count"] == 5
     assert report["on_demand_corpus_count"] == 51
     validate_implementation_binding(
         report["implementation_binding"],
@@ -171,7 +171,7 @@ def test_bilingual_and_regional_context_additions_remain_non_decisive() -> None:
             doc_id="provincial-regional-context",
         ),
         _doc(
-            "data/derived/rag/offline_agronomy/active/shards/soilwise_context-0001.jsonl",
+            "data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl",
             doc_id="ontario-crop-statistics",
         ),
     ]
@@ -318,3 +318,141 @@ def test_unreviewed_provincial_standard_rows_fail_the_runtime_audit(
 
     assert repaired["status"] == "pass"
     assert repaired["provincial_applied_guidance_boundary"]["gate_passed"] is True
+
+
+def test_overhauled_active_canadian_corpus_buckets_policy_and_provenance() -> None:
+    import re
+    from collections import Counter
+    import yaml
+    from agronomy_agent.corpus_release import quality_ledger_status, source_locator_status
+
+    active = ROOT / "data/derived/rag/offline_agronomy/active"
+    allowed_licences = {
+        "Open Government Licence - Alberta",
+        "OpenMB Information and Data Use Licence",
+        "Open Government Licence - Canada",
+        "Open Government Licence - Ontario; Statistics Canada Open Licence for referenced source data",
+    }
+    ctx_rows = [
+        json.loads(line)
+        for line in (active / "shards/canadian_context-0001.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    live_rows = [
+        json.loads(line)
+        for line in (active / "shards/canadian_live-0001.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(ctx_rows) >= 1000
+    assert len(live_rows) >= 20
+    assert all(row["retrieval_policy"] == "context_only" for row in ctx_rows)
+    assert all(row["retrieval_policy"] == "requires_live_authority" for row in live_rows)
+
+    for row in [*ctx_rows, *live_rows]:
+        assert row["knowledge_bucket"] != "canadian_official_guidance"
+        if row["source_type"] == "regional_environment_profile":
+            assert row["knowledge_bucket"] == "regional_environment_context"
+            assert "regional_environment_context" in row["knowledge_domains"]
+        else:
+            assert row["source_type"] == "applied_guidance"
+            assert row["knowledge_bucket"] == "farmer_knowledge"
+            assert "farmer_knowledge" in row["knowledge_domains"]
+        assert row["license"] in allowed_licences, row["source_id"]
+        assert row["license_snapshot"]["status"] == "redistributable"
+        assert row["license_snapshot"]["permits_commercial"] is True
+        assert row["license_snapshot"]["permits_redistribution"] is True
+        assert source_locator_status(row["source_locator"])[0], row["doc_id"]
+        assert quality_ledger_status(row)[0], row["doc_id"]
+
+    ctx_counts = Counter(row["source_id"] for row in ctx_rows)
+    live_counts = Counter(row["source_id"] for row in live_rows)
+    for source_id, min_unlocked in (
+        ("mb_soil_fertility_guide", 100),
+        ("ab_crop_producer_bmp_manual_2004", 150),
+        ("ab_red_lentil_management_2020", 20),
+        ("ab_sulphur_fertilizer_crops_2013", 15),
+    ):
+        assert ctx_counts[source_id] >= min_unlocked, (source_id, ctx_counts[source_id])
+    for source_id in (
+        "ab_tame_pasture_range_health_2017",
+        "mb_2023_crop_rotation_context",
+        "mb_2026_canola_insect_scouting",
+        "mb_2026_crop_disease_scouting",
+    ):
+        assert ctx_counts[source_id] >= 3, (source_id, ctx_counts[source_id])
+    assert live_counts["mb_2026_canola_insect_scouting"] == 2
+
+    # Retired text shards & cleanly parsed Ontario workbook tables
+    assert not (active / "shards/soilwise_context-0001.jsonl").exists()
+    ontario_rows = [row for row in ctx_rows if row["source_id"] == "on_field_crop_production_current"]
+    assert len(ontario_rows) == 27
+    assert all(row["source_locator"]["precision"] == "table_cells" for row in ontario_rows)
+    assert all("column_2:" not in row["text"] and "column_3:" not in row["text"] for row in ontario_rows)
+    rag = yaml.safe_load((ROOT / "configs/rag.yaml").read_text(encoding="utf-8"))
+    assert not any("soilwise_context" in p for p in rag["retrieval"]["corpus_paths"])
+    assert "data/derived/rag/soilwise_knowledge_graph.json" in rag["retrieval"]["graph_paths"]
+
+    # Chunk cleanliness & 6 agronomic coverage gaps
+    for row in ctx_rows:
+        assert "excerpt" not in row["title"], row["title"]
+        assert row["source_id"] not in row["title"], row["title"]
+        assert "Header Side Menu Content Footer" not in row["text"], row["doc_id"]
+        assert not re.search(r"\b(?:C\s+lubroot|S\s+ulphur|P\s+hosphorus|P\s+otassium)\b", row["text"]), row["doc_id"]
+        assert not re.search(r"[a-z]{3,}-[ \t]+(?:ization|isation|ation|ition|lizer|phorus|sium|ogen)\b", row["text"]), row["doc_id"]
+
+    topic_patterns = {
+        "flea_beetle": r"\bflea beetles?\b",
+        "salinity": r"\bsalin(?:ity|e|ization)\b",
+        "sodicity": r"\bsodic(?:ity)?\b|\bsolonetzic\b",
+        "seeding_rate_tkw": r"\bseeding rates?\b|\b1,?000[- ]kernel weight\b|\bplant stand\b",
+        "top_dress_split_n": r"\btop[- ]?dress\w*\b|\bsplit[- ]?(?:nitrogen|n\b|application)\b|\bmidseason\s+n\b",
+        "soybean_nodulation": r"\b(?:soybeans?|pulses?|peas?)\b.*\b(?:nodul\w*|inocul\w*)\b",
+        "blackleg": r"\bblackleg\b",
+        "sclerotinia": r"\bsclerotinia\b",
+        "fusarium": r"\bfusarium\b",
+    }
+    for name, pattern in topic_patterns.items():
+        rx = re.compile(pattern, re.IGNORECASE)
+        hits = sum(1 for row in ctx_rows if rx.search(f"{row['title']} {row['text']}"))
+        assert hits >= 8, f"insufficient coverage for {name}: {hits}"
+
+    # Zero raw PDF/HTML/XLSX binaries committed under data/raw/canada_agronomy
+    binaries = [
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "data/raw/canada_agronomy").rglob("*")
+        if path.is_file() and path.suffix.lower() in {".pdf", ".html", ".htm", ".xlsx"}
+    ]
+    assert binaries == []
+
+
+def test_active_startup_shards_have_zero_ctrl_or_pua_chars_and_complete_seed_metadata() -> None:
+    import re
+
+    active = ROOT / "data/derived/rag/offline_agronomy/active"
+    ctrl_re = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+    pua_re = re.compile(r"[\uf000-\uf8ff]")
+    startup_shards = (
+        active / "shards/canadian_context-0001.jsonl",
+        active / "shards/canadian_live-0001.jsonl",
+        active / "shards/project_context-0001.jsonl",
+        active / "shards/project_decisive-0001.jsonl",
+        ROOT / "data/derived/rag/offline_agronomy/ask_science/v1/shards/foundations-0001.jsonl",
+    )
+    for shard_path in startup_shards:
+        rows = [
+            json.loads(line)
+            for line in shard_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert rows, shard_path
+        for row in rows:
+            text = str(row.get("text") or "")
+            assert not ctrl_re.search(text), f"control char in {row.get('doc_id')}"
+            assert not pua_re.search(text), f"PUA char in {row.get('doc_id')}"
+            if shard_path.name in {"project_context-0001.jsonl", "project_decisive-0001.jsonl"}:
+                assert row.get("knowledge_bucket") in {"farmer_knowledge", "regional_environment_context"}, row["doc_id"]
+                assert str(row.get("source_type") or "").strip(), row["doc_id"]
+                assert isinstance(row.get("knowledge_domains"), list) and row["knowledge_domains"], row["doc_id"]
+            if shard_path.name == "project_decisive-0001.jsonl":
+                assert row["source_type"] == "boundary", row["doc_id"]
+                assert row["retrieval_policy"] == "decisive", row["doc_id"]
