@@ -875,6 +875,7 @@ def _build_eval_llama_generator(
     parallel_slots: int,
     runtime_receipt_path: str | None,
     runtime_receipt: Mapping[str, Any] | None,
+    allow_mtp_in_eval: bool = False,
 ) -> tuple[OpenAICompatibleGenerator, LlamaServerManager | None]:
     """Build an OpenAICompatibleGenerator for eval with cache_prompt strictly disabled."""
     revision = str(config.get("model_revision") or "") or None
@@ -913,6 +914,10 @@ def _build_eval_llama_generator(
                 "gguf_filename",
                 "gguf_path",
                 "mmproj_sha256",
+                "mtp_draft_path",
+                "mtp_draft_sha256",
+                "mtp_draft_n_max",
+                "mtp_draft_active",
                 "binary_sha256",
                 "binary_source",
                 "release_tag",
@@ -931,7 +936,14 @@ def _build_eval_llama_generator(
                 generator.model_identity["runtime"] = runtime
         return generator, None
 
-    model_spec = resolve_local_gguf(model_id)
+    raw_mtp_n_max = config.get("mtp_draft_n_max")
+    mtp_draft_n_max = int(raw_mtp_n_max) if raw_mtp_n_max is not None else None
+    model_spec = resolve_local_gguf(
+        model_id,
+        use_mtp_draft=bool(allow_mtp_in_eval),
+        require_mtp_draft=bool(allow_mtp_in_eval),
+        mtp_draft_n_max=mtp_draft_n_max,
+    )
     context_limit = int(
         (config.get("context_management") or {}).get("context_limit_tokens")
         or model_spec.context_size
@@ -943,6 +955,7 @@ def _build_eval_llama_generator(
         server_manager=manager,
         model_spec=model_spec,
         context_size=context_limit * int(parallel_slots),
+        allow_mtp_in_eval=bool(allow_mtp_in_eval),
         **common_kwargs,
     )
     return generator, manager
@@ -960,6 +973,7 @@ def execute_product_case(
     trial_id: str = "trial-001",
     process_policy: str = DEFAULT_PROCESS_POLICY,
     parallel_slots: int | None = None,
+    allow_mtp_in_eval: bool | None = None,
     generation_backend_factory: Callable[[], Any] | None = None,
     verification_backend_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
@@ -997,6 +1011,11 @@ def execute_product_case(
             int(os.getenv("AGRONOMY_EVAL_LLAMA_PARALLEL_SLOTS", "1"))
             if parallel_slots is None
             else parallel_slots
+        )
+        resolved_allow_mtp_in_eval = (
+            os.getenv("AGRONOMY_EVAL_ALLOW_MTP_DRAFT", "").strip().lower() in {"1", "true", "yes", "on"}
+            if allow_mtp_in_eval is None
+            else bool(allow_mtp_in_eval)
         )
         arm = execution_arm(arm_id)
         external = backend == "codex_app_server"
@@ -1107,6 +1126,8 @@ def execute_product_case(
             "configured_model_id": model_id,
             "configured_model_revision": revision if backend != "mock" else None,
             "gguf_sha256": (runtime_receipt or {}).get("gguf_sha256") if backend != "mock" else None,
+            "mtp_draft_sha256": (runtime_receipt or {}).get("mtp_draft_sha256") if backend != "mock" else None,
+            "mtp_draft_active": bool((runtime_receipt or {}).get("mtp_draft_active", False)) if backend != "mock" else False,
             "binary_sha256": (runtime_receipt or {}).get("binary_sha256") if backend != "mock" else None,
             "llama_server_release_tag": (runtime_receipt or {}).get("release_tag") if backend != "mock" else None,
             "resolved_model_revision": (runtime_receipt or {}).get("model_revision") if backend != "mock" else None,
@@ -1154,6 +1175,7 @@ def execute_product_case(
                                 parallel_slots=resolved_parallel_slots,
                                 runtime_receipt_path=runtime_receipt_path,
                                 runtime_receipt=runtime_receipt,
+                                allow_mtp_in_eval=resolved_allow_mtp_in_eval,
                             )
                             owned_reference = generator
                     generator.max_tokens = max_tokens
@@ -1212,7 +1234,17 @@ def execute_product_case(
                 runtime_block = identity.get("runtime") if isinstance(identity.get("runtime"), Mapping) else {}
                 if runtime_receipt is not None and isinstance(identity, dict) and backend in {"llama_server", "openai_compatible"}:
                     enriched_runtime = dict(runtime_block)
-                    for key in ("gguf_sha256", "binary_sha256", "release_tag", "parallel_slots", "cache_mode"):
+                    for key in (
+                        "gguf_sha256",
+                        "mtp_draft_path",
+                        "mtp_draft_sha256",
+                        "mtp_draft_n_max",
+                        "mtp_draft_active",
+                        "binary_sha256",
+                        "release_tag",
+                        "parallel_slots",
+                        "cache_mode",
+                    ):
                         if key in runtime_receipt and key not in enriched_runtime:
                             enriched_runtime[key] = runtime_receipt[key]
                     if enriched_runtime:

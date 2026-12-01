@@ -773,6 +773,7 @@ def execute_worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             trial_id=spec["cell"]["trial_id"],
             process_policy=spec.get("process_policy", DEFAULT_PROCESS_POLICY),
             parallel_slots=spec.get("parallel_slots"),
+            allow_mtp_in_eval=spec.get("allow_mtp_in_eval"),
             **factory_arguments,
         )
     if kind == "instrument":
@@ -1741,7 +1742,11 @@ def _write_llama_server_identity_receipts(
     receipt_paths: dict[str, Path] = {}
     created_at = datetime.now(timezone.utc).isoformat()
     gguf_sha = runtime_identity.get("gguf_sha256")
-    file_count = 2 if runtime_identity.get("mmproj_sha256") else 1
+    file_count = (
+        1
+        + (1 if runtime_identity.get("mmproj_sha256") else 0)
+        + (1 if runtime_identity.get("mtp_draft_sha256") else 0)
+    )
     for trial in range(1, trials + 1):
         trial_id = f"trial-{trial:03d}"
         effective_model_path = effective_dir / f"model-{trial_id}.yaml"
@@ -1764,6 +1769,10 @@ def _write_llama_server_identity_receipts(
             "gguf_path": runtime_identity.get("gguf_path"),
             "gguf_filename": runtime_identity.get("gguf_filename"),
             "mmproj_sha256": runtime_identity.get("mmproj_sha256"),
+            "mtp_draft_path": runtime_identity.get("mtp_draft_path"),
+            "mtp_draft_sha256": runtime_identity.get("mtp_draft_sha256"),
+            "mtp_draft_n_max": runtime_identity.get("mtp_draft_n_max"),
+            "mtp_draft_active": bool(runtime_identity.get("mtp_draft_active", False)),
             "binary_sha256": runtime_identity.get("binary_sha256"),
             "binary_path": runtime_identity.get("binary_path"),
             "binary_source": runtime_identity.get("binary_source"),
@@ -1880,6 +1889,7 @@ def apply_execution_overrides(
     deduplicate_questions: bool = False,
     process_policy: str = DEFAULT_PROCESS_POLICY,
     parallel_slots: int = 1,
+    allow_mtp_in_eval: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Record explicit process policy, parallel slots, raw_model budget, and deduplication in the plan."""
     process_policy = validate_process_policy(process_policy)
@@ -1896,6 +1906,8 @@ def apply_execution_overrides(
         "prompt_cache_enabled": False,
         "seed": registry["seed"],
     }
+    if allow_mtp_in_eval:
+        execution_policy["allow_mtp_in_eval"] = True
     if raw_max_tokens is not None:
         if isinstance(raw_max_tokens, bool) or not isinstance(raw_max_tokens, int) or raw_max_tokens <= 0:
             raise ValueError("raw_max_tokens must be a positive integer")
@@ -1950,6 +1962,7 @@ def run_suite(
     process_policy: str = DEFAULT_PROCESS_POLICY,
     parallel_slots: int = 1,
     reuse_raw_run: Path | None = None,
+    allow_mtp_in_eval: bool = False,
 ) -> dict[str, Any]:
     process_policy = validate_process_policy(process_policy)
     parallel_slots = validate_parallel_slots(parallel_slots)
@@ -2003,6 +2016,7 @@ def run_suite(
         deduplicate_questions=effective_deduplicate,
         process_policy=process_policy,
         parallel_slots=parallel_slots,
+        allow_mtp_in_eval=allow_mtp_in_eval,
     )
     reusable_raw_info: dict[str, Any] | None = None
     reusable_raw_by_key: dict[tuple[str, str, int | None], dict[str, Any]] = {}
@@ -2311,7 +2325,14 @@ def run_suite(
             serving_model_id = str(
                 model_snapshot.get("serving_model_id") or model_snapshot["model_id"]
             )
-            model_spec = resolve_local_gguf(serving_model_id)
+            raw_mtp_n_max = model_snapshot.get("mtp_draft_n_max")
+            mtp_draft_n_max = int(raw_mtp_n_max) if raw_mtp_n_max is not None else None
+            model_spec = resolve_local_gguf(
+                serving_model_id,
+                use_mtp_draft=bool(allow_mtp_in_eval),
+                require_mtp_draft=bool(allow_mtp_in_eval),
+                mtp_draft_n_max=mtp_draft_n_max,
+            )
             per_slot_ctx = int(
                 (model_snapshot.get("context_management") or {}).get("context_limit_tokens")
                 or model_spec.context_size
@@ -2325,6 +2346,7 @@ def run_suite(
                 cache_mode="eval",
                 batch_size=2048 if parallel_slots > 1 else None,
                 ubatch_size=512 if parallel_slots > 1 else None,
+                allow_mtp_in_eval=bool(allow_mtp_in_eval),
             )
             receipt_tempdir = tempfile.TemporaryDirectory(prefix="oa-llama-eval-receipts-")
             llama_trial_receipts = _write_llama_server_identity_receipts(
@@ -2340,6 +2362,7 @@ def run_suite(
                 "AGRONOMY_LLM_BASE_URL": handle.base_url,
                 "AGRONOMY_AGENT_MODEL_BASE_URL": handle.base_url,
                 "AGRONOMY_EVAL_LLAMA_PARALLEL_SLOTS": str(parallel_slots),
+                "AGRONOMY_EVAL_ALLOW_MTP_DRAFT": "1" if allow_mtp_in_eval else "0",
             }
             if handle.api_key:
                 llama_base_env["AGRONOMY_LLM_API_KEY"] = handle.api_key

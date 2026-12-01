@@ -407,11 +407,16 @@ def _build_llm_generator(
         raise ValueError(f"unsupported AGRONOMY_AGENT_MODEL_BACKEND: {backend}")
 
     require_mmproj = bool(model_config.get("vlm_mmproj_enabled", False))
+    use_mtp_draft = bool(model_config.get("mtp_draft_enabled", True))
+    raw_mtp_n_max = model_config.get("mtp_draft_n_max")
+    mtp_draft_n_max = int(raw_mtp_n_max) if raw_mtp_n_max is not None else None
     model_spec = resolve_catalog_or_dropin_model(
         model_id,
         revision=selected_revision,
         app_data_dir=app_data_dir,
         require_mmproj=require_mmproj,
+        use_mtp_draft=use_mtp_draft,
+        mtp_draft_n_max=mtp_draft_n_max,
     )
     context_cfg = model_config.get("context_management")
     configured_context = (

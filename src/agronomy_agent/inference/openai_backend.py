@@ -73,6 +73,7 @@ class OpenAICompatibleGenerator:
         cache_reuse: int = 256,
         batch_size: int | None = None,
         ubatch_size: int | None = None,
+        allow_mtp_in_eval: bool = False,
         http_client: httpx.Client | None = None,
     ) -> None:
         if timeout_seconds <= 0:
@@ -108,6 +109,7 @@ class OpenAICompatibleGenerator:
         self._cache_reuse = int(cache_reuse)
         self._batch_size = batch_size
         self._ubatch_size = ubatch_size
+        self._allow_mtp_in_eval = bool(allow_mtp_in_eval)
         self._model_config_path = model_config_path
         self._identity_receipt_path = identity_receipt_path
         self._identity_required = bool(identity_required)
@@ -209,6 +211,7 @@ class OpenAICompatibleGenerator:
                 cache_reuse=self._cache_reuse,
                 batch_size=self._batch_size,
                 ubatch_size=self._ubatch_size,
+                allow_mtp_in_eval=self._allow_mtp_in_eval,
             )
             root_url, chat_endpoint = _normalize_server_urls(handle.base_url)
             endpoint_changed = root_url != self._root_url

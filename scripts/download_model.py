@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
+        "--model-id",
+        dest="model",
         default=None,
         help="Catalog model ID (e.g. gemma-4-e2b-it, gemma-4-e4b-it).",
     )
@@ -66,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--mmproj",
         action="store_true",
         help="Also download and verify the optional multimodal projector (mmproj) GGUF.",
+    )
+    parser.add_argument(
+        "--mtp-draft",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Download and verify the optional Multi-Token Prediction (MTP) drafter GGUF when defined in the catalog (default: enabled; pass --no-mtp-draft to skip).",
     )
     parser.add_argument(
         "--skip-binary",
@@ -155,6 +163,7 @@ def download_model(args: argparse.Namespace) -> dict[str, str | None]:
             app_data_dir=getattr(args, "app_data_dir", None),
             catalog_path=catalog_path,
             include_mmproj=bool(getattr(args, "mmproj", False)),
+            include_mtp_draft=bool(getattr(args, "mtp_draft", True)),
         )
         result["model_id"] = spec.model_id
         result["model_revision"] = spec.model_revision
@@ -162,6 +171,8 @@ def download_model(args: argparse.Namespace) -> dict[str, str | None]:
         result["gguf_sha256"] = spec.expected_sha256
         result["mmproj_path"] = str(spec.mmproj_path) if spec.mmproj_path else None
         result["mmproj_sha256"] = spec.mmproj_expected_sha256
+        result["mtp_draft_path"] = str(spec.mtp_draft_path) if spec.mtp_draft_path else None
+        result["mtp_draft_sha256"] = spec.mtp_draft_expected_sha256
     return result
 
 

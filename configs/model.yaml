@@ -1,5 +1,5 @@
 # Active local-runtime profile backed by managed cross-platform llama-server (GGUF).
-# Pinned GGUF files, SHA-256 digests, and optional mmproj projectors live in
+# Pinned GGUF files, SHA-256 digests, optional MTP drafters, and optional mmproj projectors live in
 # configs/model_catalog.json and can be installed from Answer model settings.
 backend: llama_server
 model_catalog: configs/model_catalog.json
@@ -31,6 +31,8 @@ prompt_cache_enabled: true
 kv_cache_type: f16
 flash_attention: true
 vlm_mmproj_enabled: false
+mtp_draft_enabled: true
+mtp_draft_n_max: 3
 # Inclusive operational context budget, clamped to a smaller declared model limit.
 # Saved transcript size is independent of the active model window.
 context_management:
