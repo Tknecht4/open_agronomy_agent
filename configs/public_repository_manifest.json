@@ -844,7 +844,9 @@
     "scripts/benchmark_llama_server_slots.py",
     "tests/test_llama_server_backend.py",
     "tests/test_llama_server_manager.py",
-    "tests/test_live_token_streaming.py"
+    "tests/test_live_token_streaming.py",
+    "tests/test_verifier_p0_and_editor_fixes.py",
+    "tests/test_rag_crop_scope_and_edu_ux.py"
   ],
   "trees": [
     "src",
