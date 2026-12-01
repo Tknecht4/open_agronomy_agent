@@ -12,6 +12,7 @@ import yaml
 from agronomy_agent.decision_route import build_decision_route_state
 from agronomy_agent.geographic_context import format_trusted_geographic_context
 from agronomy_agent.paths import repo_path
+from agronomy_agent.query_context import brassica_pathogen_rejection_reason, extract_crop_entities
 from agronomy_agent.router import evidence_interpretation_kind
 from agronomy_agent.evidence_handshake import named_regional_product_matches
 
@@ -149,7 +150,19 @@ class ContextPacker:
                 "canadian_jurisdiction_evidence_boundary",
                 "\n".join(coverage_blocks),
             )
-        rendered_field_context = format_user_field_context(field_context)
+        is_educational_route = _is_educational_conceptual_context_route(question, getattr(context, "route", None))
+        effective_field_context = field_context
+        if (
+            is_educational_route
+            and isinstance(field_context, dict)
+            and field_context.get("crop_current")
+            and not any(field_context.get(key) for key in ("region_text", "province_state", "management_notes"))
+            and len(extract_crop_entities(question.lower())) > 1
+        ):
+            effective_field_context = {
+                key: value for key, value in field_context.items() if key != "crop_current"
+            }
+        rendered_field_context = format_user_field_context(effective_field_context)
         if rendered_field_context:
             self._append(sections, "user_field_context", rendered_field_context)
         rendered_geographic_context = format_trusted_geographic_context(field_context)
@@ -287,8 +300,31 @@ class ContextPacker:
             namespaces = set(getattr(doc, "namespaces", ()))
             source_key = _source_type_key(source_type, namespaces)
             available_by_type[source_key] += 1
+        query_crops_for_filter = set(extract_crop_entities(question.lower()))
+        if isinstance(field_context, dict):
+            explicit_crop = str(field_context.get("crop_current") or field_context.get("crop") or "").strip().lower()
+            if explicit_crop:
+                query_crops_for_filter.update(extract_crop_entities(explicit_crop))
+        pathogen_compatible_docs: list[Any] = []
+        pathogen_filtered: list[tuple[str, str]] = []
+        for doc in retrieved_docs:
+            pathogen_reason = brassica_pathogen_rejection_reason(
+                doc,
+                question,
+                query_crops=query_crops_for_filter,
+            )
+            if pathogen_reason:
+                pathogen_filtered.append((str(getattr(doc, "doc_id", "")), pathogen_reason))
+            else:
+                pathogen_compatible_docs.append(doc)
+        if pathogen_filtered:
+            budget_report["crop_pathogen_filter"] = {
+                "filtered_doc_ids": [item[0] for item in pathogen_filtered],
+                "reasons_by_doc_id": {item[0]: item[1] for item in pathogen_filtered},
+            }
+            budget_report["dropped_doc_ids"].extend(item[0] for item in pathogen_filtered if item[0])
         filtered_docs, decision_filtered = _filter_decision_docs(
-            retrieved_docs,
+            pathogen_compatible_docs,
             question=question,
             crop=getattr(decision_state, "crop", None),
             decision=getattr(decision_state, "decision", ""),
@@ -1070,6 +1106,41 @@ _TREATMENT_DECISIONS = frozenset({
 })
 
 
+def _is_educational_conceptual_context_route(question: str, route: Any) -> bool:
+    if route is None:
+        return False
+    risk = str(getattr(route, "risk_level", "") or "").strip().lower()
+    qtype = str(getattr(route, "question_type", "") or "").strip().lower()
+    style = str(getattr(route, "answer_style", "") or "").strip().lower()
+    if risk in {"high", "regulated"} or qtype in {
+        "product_label",
+        "fertility_rate",
+        "field_data",
+        "regional_context",
+    }:
+        return False
+    if qtype in {"exam_review", "conceptual"} or style == "exam_review":
+        if qtype != "exam_review" and re.search(
+            r"\b(?:my|our|this field|uploaded|boundary|yellow|pale|wilting|swollen|lesions?|patch(?:es)?|today|tomorrow)\b",
+            str(question or ""),
+            re.IGNORECASE,
+        ):
+            return False
+        return True
+    if re.search(
+        r"^\s*(?:explain|distinguish|compare|contrast|define|describe|differentiate)\b|"
+        r"\b(?:what\s+is\s+the\s+difference\s+between|trade[- ]?off)\b",
+        str(question or ""),
+        re.IGNORECASE,
+    ) and not re.search(
+        r"\b(?:my|our|this field|uploaded|boundary|yellow|pale|wilting|swollen|lesions?|patch(?:es)?|today|tomorrow)\b",
+        str(question or ""),
+        re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
 def _compact_decision_brief(
     *,
     decision_state: Any,
@@ -1079,16 +1150,30 @@ def _compact_decision_brief(
     """Render one compact Decision brief without echoing the full question or raw route internals."""
 
     lines: list[str] = []
-    block = str(decision_state.prompt_block() or "").strip()
-    if block:
-        lines.append(block)
+    educational_conceptual = _is_educational_conceptual_context_route(
+        str(getattr(decision_state, "question", "") or ""),
+        route,
+    )
     if (
-        str(getattr(decision_state, "decision", "") or "") in _GENERIC_DECISIONS
+        educational_conceptual
+        and str(getattr(decision_state, "decision", "") or "") in _GENERIC_DECISIONS
         and not getattr(decision_state, "constraints", ())
     ):
-        guidance = str(getattr(route, "guidance", "") or "").strip()
-        if guidance:
-            lines.append(f"Guidance: {guidance}")
+        lines.append(
+            "Task: give a clear, thorough general agronomic explanation covering the mechanisms, "
+            "trade-offs, and decision factors without requiring field measurements."
+        )
+    else:
+        block = str(decision_state.prompt_block() or "").strip()
+        if block:
+            lines.append(block)
+        if (
+            str(getattr(decision_state, "decision", "") or "") in _GENERIC_DECISIONS
+            and not getattr(decision_state, "constraints", ())
+        ):
+            guidance = str(getattr(route, "guidance", "") or "").strip()
+            if guidance:
+                lines.append(f"Guidance: {guidance}")
     if evidence_handshake is not None:
         primary_id = str(getattr(evidence_handshake, "primary_doc_id", "") or "").strip()
         primary_title = str(getattr(evidence_handshake, "primary_title", "") or "").strip()

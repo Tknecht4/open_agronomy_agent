@@ -360,6 +360,7 @@ def apply_canadian_coverage_disclosure(
                 and int(item.get("selection_score") or 0) > 0
                 and bool(((item.get("selection_basis") or {}).get("matched_terms") or []))
                 and _live_reference_crop_compatible(item, query_crops=query_crops)
+                and _live_reference_topic_compatible(item, query=query.lower())
                 and _safe_https_url(item.get("url"))
                 and str(item.get("title") or "").strip()
             ),
@@ -425,14 +426,14 @@ _QUERY_BUCKET_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
     ),
     (
         re.compile(
-            r"\b(?:seed\w*|plant\w*|harvest\w*|rotation|tillage|stand|crop management)\b",
+            r"\b(?:seed(?:ing|ed|s)?|planting|planted|sowing|harvest\w*|rotation|tillage|stand|crop management)\b",
             re.IGNORECASE,
         ),
         ("crop_management", "seed_hybrid"),
     ),
     (
         re.compile(
-            r"\b(?:irrigat\w*|drain\w*|erosion|moisture|drought|water|runoff|conservation)\b",
+            r"\b(?:irrigat\w*|drain\w*|waterlog\w*|saturat\w*|erosion|moisture|drought|water|runoff|conservation)\b",
             re.IGNORECASE,
         ),
         ("soil_water", "water_weather", "conservation"),
@@ -449,22 +450,87 @@ _REFERENCE_QUERY_STOPWORDS = {
     "about",
     "after",
     "agriculture",
+    "alberta",
     "and",
     "apply",
     "before",
-    "current",
+    "british",
+    "brunswick",
+    "canada",
+    "canadian",
+    "columbia",
+    "context",
+    "control",
     "crop",
     "crops",
+    "culture",
+    "cultures",
+    "current",
+    "données",
+    "edward",
     "exact",
+    "factsheet",
     "field",
+    "fields",
+    "for",
+    "general",
+    "gestion",
     "guidance",
+    "guide",
+    "guideline",
+    "guidelines",
+    "handbook",
+    "historical",
+    "information",
+    "island",
+    "labrador",
+    "local",
+    "management",
+    "manitoba",
+    "manual",
+    "manuel",
     "much",
+    "new",
+    "newfoundland",
+    "nova",
     "official",
+    "ontario",
+    "overview",
+    "plan",
+    "planning",
+    "plant",
+    "plants",
+    "practice",
+    "practices",
+    "prince",
+    "production",
+    "program",
+    "province",
+    "provincial",
+    "publication",
+    "quebec",
+    "québec",
     "rate",
     "recommend",
     "recommendation",
+    "regional",
+    "report",
+    "reviewed",
+    "saskatchewan",
+    "scotia",
     "should",
+    "soil",
+    "soils",
+    "sol",
+    "sols",
     "specific",
+    "strategies",
+    "strategy",
+    "subset",
+    "the",
+    "use",
+    "using",
+    "water",
     "what",
     "when",
     "where",
@@ -475,9 +541,15 @@ _REFERENCE_TERM_ALIASES = {
     "cereals": "cereal",
     "blight": "protection",
     "clubroot": "protection",
+    "compost": "nutrient",
     "crops": "crop",
     "disease": "protection",
     "diseases": "protection",
+    "drainage": "drainage",
+    "drained": "drainage",
+    "engrais": "nutrient",
+    "fertilisant": "nutrient",
+    "fertilisants": "nutrient",
     "forages": "forage",
     "fertilizer": "nutrient",
     "fertilizers": "nutrient",
@@ -495,6 +567,7 @@ _REFERENCE_TERM_ALIASES = {
     "infected": "protection",
     "infection": "protection",
     "infections": "protection",
+    "manure": "nutrient",
     "nitrogen": "nutrient",
     "nutrients": "nutrient",
     "oilseeds": "oilseed",
@@ -505,15 +578,141 @@ _REFERENCE_TERM_ALIASES = {
     "potatoes": "potato",
     "phosphorus": "nutrient",
     "potassium": "nutrient",
+    "saline": "salinity",
+    "salinity": "salinity",
+    "salinization": "salinity",
+    "saturated": "drainage",
+    "saturation": "drainage",
+    "sodic": "sodic",
+    "sodicity": "sodic",
+    "solonetzic": "sodic",
     "sulfur": "nutrient",
     "sulphur": "nutrient",
     "spray": "protection",
     "rust": "protection",
     "trafficking": "trafficability",
+    "waterlogged": "drainage",
+    "waterlogging": "drainage",
     "weed": "protection",
     "weeds": "protection",
 }
+_SPECIALIZED_LIVE_REFERENCE_TOPIC_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        re.compile(r"\b(?:sodic\w*|solonetzic)\b", re.IGNORECASE),
+        re.compile(r"\b(?:sodic\w*|solonetzic|sodium|\bsar\b|\besp\b|gypsum|alkali)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:salin\w*|salt\s+seep)\b", re.IGNORECASE),
+        re.compile(r"\b(?:salin\w*|salt\w*|\bec\b|electrical\s+conductivity|\bsar\b|seep\w*|alkali)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bclubroot\b", re.IGNORECASE),
+        re.compile(r"\b(?:clubroot|plasmodiophora|gall\w*|swollen\s+root\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bfusarium\b", re.IGNORECASE),
+        re.compile(r"\b(?:fusarium|fhb|head\s+blight|scab|mycotoxin|\bdon\b)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bsclerotinia\b", re.IGNORECASE),
+        re.compile(r"\b(?:sclerotinia|white\s+mou?ld|stem\s+rot)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bblackleg\b", re.IGNORECASE),
+        re.compile(r"\b(?:blackleg|stem\s+canker|leptosphaeria)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bflea\s+beetles?\b", re.IGNORECASE),
+        re.compile(r"\b(?:flea\s+beetles?|shot[- ]?holing|cotyledon\s+feeding)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bwheat\s+midge\b", re.IGNORECASE),
+        re.compile(r"\b(?:midge|orange\s+wheat\s+blossom)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bbertha\s+armyworm\b", re.IGNORECASE),
+        re.compile(r"\b(?:bertha|armyworm\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bgrasshoppers?\b", re.IGNORECASE),
+        re.compile(r"\bgrasshoppers?\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\baphids?\b", re.IGNORECASE),
+        re.compile(r"\baphids?\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:foot\s+rot|mycosphaerella)\b", re.IGNORECASE),
+        re.compile(r"\b(?:foot\s+rot|root\s+rot|mycosphaerella|ascochyta|blight)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(
+            r"\b(?:crop\s+protection|plant\s+disease|insect\s+control|pests?\s+and\s+diseases|"
+            r"economic\s+thresholds\s+for\s+insects)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:pest\w*|pesticide\w*|herbicide\w*|fungicide\w*|insecticide\w*|spray\w*|"
+            r"weed\w*|disease\w*|pathogen\w*|insect\w*|blight|rust|clubroot|fusarium|"
+            r"sclerotinia|blackleg|midge|aphid\w*|beetle\w*|grasshopper\w*|cutworm\w*|"
+            r"wireworm\w*|armyworm\w*|lesion\w*|rot|mold|mould|scouting|threshold)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        re.compile(r"\bphosphorus\b", re.IGNORECASE),
+        re.compile(r"\b(?:phosphorus|phosphate|\bp2o5\b|manure|fertiliz\w*|nutrient\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:potassium|potash)\b", re.IGNORECASE),
+        re.compile(r"\b(?:potassium|potash|\bk2o\b|manure|fertiliz\w*|nutrient\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:sulphur|sulfur)\b", re.IGNORECASE),
+        re.compile(r"\b(?:sulphur|sulfur|sulphate|sulfate|fertiliz\w*|nutrient\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:nitrogen|nitrate)\b", re.IGNORECASE),
+        re.compile(r"\b(?:nitrogen|nitrate|urea|\buan\b|nh3|anhydrous|manure|fertiliz\w*|nutrient\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\b(?:1,000\s+kernel\s+weight|seeding\s+rates?)\b", re.IGNORECASE),
+        re.compile(r"\b(?:seed(?:ing)?\s+rate|kernel\s+weight|\btkw\b|plant(?:ing)?\s+rate|seeding|population)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\binoculation\b", re.IGNORECASE),
+        re.compile(r"\b(?:inocul\w*|nodul\w*|rhizobi\w*)\b", re.IGNORECASE),
+    ),
+    (
+        re.compile(r"\bcrop\s+rotation\b", re.IGNORECASE),
+        re.compile(r"\b(?:rotat\w*|sequence|previous\s+crop|break\s+crop|stubble)\b", re.IGNORECASE),
+    ),
+)
 _PRIORITY_RANK = {"critical": 3, "high": 2, "medium": 1}
+
+
+def _live_reference_topic_compatible(source: dict[str, Any], *, query: str) -> bool:
+    """Require a genuine topic fit for specialized provincial guides."""
+
+    title = str(source.get("title") or "")
+    source_id = str(source.get("source_id") or source.get("id") or "")
+    identity = f"{title} {source_id}".replace("_", " ")
+    for source_pattern, required_query_pattern in _SPECIALIZED_LIVE_REFERENCE_TOPIC_RULES:
+        if source_pattern.search(identity) and not required_query_pattern.search(query):
+            return False
+    # Single-nutrient guides (e.g. Phosphorus Fertilization Strategies) must match
+    # that specific nutrient when the query asks about a different nutrient.
+    title_lower = title.lower()
+    if "phosphorus" in title_lower and not any(w in title_lower for w in ("fertility", "nutrient", "nitrogen", "potassium")):
+        if not re.search(r"\b(?:phosphorus|phosphate|\bp2o5\b|manure)\b", query, re.IGNORECASE):
+            return False
+    if "potassium" in title_lower and not any(w in title_lower for w in ("fertility", "nutrient", "nitrogen", "phosphorus")):
+        if not re.search(r"\b(?:potassium|potash|\bk2o\b)\b", query, re.IGNORECASE):
+            return False
+    if re.search(r"\bsulphur|sulfur\b", title_lower) and not any(w in title_lower for w in ("fertility", "nutrient", "nitrogen", "phosphorus")):
+        if not re.search(r"\b(?:sulphur|sulfur|sulphate|sulfate)\b", query, re.IGNORECASE):
+            return False
+    return True
 
 
 def _live_reference_record(source: dict[str, Any], *, question: str | None) -> dict[str, Any]:
@@ -550,6 +749,8 @@ def _live_reference_match(
     query = str(question or "").lower()
     if not query:
         return 0, (), ()
+    if not _live_reference_topic_compatible(source, query=query):
+        return 0, (), ()
 
     matched_query_groups = [
         set(buckets)
@@ -573,8 +774,11 @@ def _live_reference_match(
             *(str(item) for item in source.get("keywords") or []),
         )
         for token in re.findall(r"[a-zà-ÿ][a-zà-ÿ-]{2,}", value.lower())
+        if token not in _REFERENCE_QUERY_STOPWORDS
     }
     matched_terms = tuple(sorted(query_terms & source_terms))
+    if not matched_terms:
+        return 0, matched_buckets, ()
     # A source should not win merely because the manifest represents one topic
     # with several overlapping buckets (for example pest management, weeds,
     # diseases, and product stewardship). Score each matched query topic once;

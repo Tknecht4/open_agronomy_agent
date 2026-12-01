@@ -152,6 +152,18 @@ GENERAL_SYSTEM_PROMPT = (
     "lineage verbatim from decisive evidence, and distinguish regional context from field truth."
 )
 
+EDUCATIONAL_SYSTEM_PROMPT = (
+    AGENT_KERNEL_PROMPT
+    + "\n\n"
+    + "You are Open Agronomy explaining general agronomic principles for growers, advisers, and students. "
+    "Match the user's language unless asked otherwise. Give a clear, thorough, well-structured explanation "
+    "(about 200–350 words) covering the underlying biological, physiological, soil, or management mechanisms, "
+    "key trade-offs, and practical decision factors. Use natural paragraphs or concise topic headings when "
+    "helpful. Do not compress general science answers into a single defensive paragraph, do not add robotic "
+    "'Source Statement' headings or boilerplate gap disclaimers when no field prescription was requested, and "
+    "do not invent field observations, numeric prescriptions, local calibration, or product authorizations."
+)
+
 TINY_ANCHOR_SYSTEM_PROMPT = """You are the drafting stage of a private agronomy assistant. Answer the field question directly in plain language using only the compact evidence packet. Do not invent a rate, threshold, diagnosis, law, label permission, measurement, or source fact. If evidence is insufficient, state the boundary and the few observations that would resolve it. Write 4 to 7 concise sentences. Do not copy the packet, repeat headings, output JSON, or mention prompts, routing, guards, evidence roles, or internal instructions."""
 
 GENERAL_ANSWER_OUTPUT_CONTRACT = ""
@@ -304,18 +316,93 @@ def _required_evidence_entities(
     return ()
 
 
-def build_answer_prompt(context_block: str, question: str) -> str:
+_SITE_SPECIFIC_DIAGNOSTIC_CUE_RE = re.compile(
+    r"\b(?:my|our|this field|uploaded|boundary|yellow|pale|wilting|swollen|lesions?|patch(?:es)?|today|tomorrow)\b",
+    re.IGNORECASE,
+)
+_CONCEPTUAL_PEDAGOGY_CUE_RE = re.compile(
+    r"^\s*(?:explain|distinguish|compare|contrast|define|describe|differentiate)\b|"
+    r"\b(?:what\s+is\s+the\s+difference\s+between|how\s+does\b[^?]{0,80}\bdiffer\s+from|"
+    r"trade[- ]?off|mechanisms?\s+(?:of|behind)|principles?\s+(?:of|guiding))\b",
+    re.IGNORECASE,
+)
+
+
+def is_educational_conceptual_route(
+    question: str,
+    *,
+    route: QueryRoute | None = None,
+) -> bool:
+    """Identify benign educational/conceptual routes that should not get terse field-triage framing."""
+
+    text = str(question or "").strip()
+    if not text or is_source_grounded_question(text):
+        return False
+    if _DIRECT_COMMITMENT_REQUEST_RE.search(operational_request_text(text)):
+        return False
+    if classify_high_consequence_domains(text):
+        return False
+    if observation_guidance(text) is not None:
+        return False
+    interpretation = evidence_interpretation_kind(text)
+    if route is not None:
+        risk = str(getattr(route, "risk_level", "") or "").strip().lower()
+        qtype = str(getattr(route, "question_type", "") or "").strip().lower()
+        style = str(getattr(route, "answer_style", "") or "").strip().lower()
+        if risk in {"high", "regulated"} or qtype in {"product_label", "fertility_rate", "field_data", "regional_context"}:
+            return False
+        if qtype in {"exam_review", "conceptual"} or style == "exam_review":
+            if qtype != "exam_review" and _SITE_SPECIFIC_DIAGNOSTIC_CUE_RE.search(text):
+                return False
+            return True
+        if _CONCEPTUAL_PEDAGOGY_CUE_RE.search(text) and not _SITE_SPECIFIC_DIAGNOSTIC_CUE_RE.search(text):
+            return True
+    return (
+        interpretation == "concept_explanation" or bool(_CONCEPTUAL_PEDAGOGY_CUE_RE.search(text))
+    ) and not _SITE_SPECIFIC_DIAGNOSTIC_CUE_RE.search(text)
+
+
+def select_system_prompt(
+    question: str,
+    *,
+    route: QueryRoute | None = None,
+    prompt_profile: str = "default",
+) -> str:
+    if prompt_profile == "tiny_anchor_v1":
+        return TINY_ANCHOR_SYSTEM_PROMPT
+    override = os.environ.get("AGRONOMY_AGENT_SYSTEM_PROMPT")
+    if override:
+        return override
+    if is_educational_conceptual_route(question, route=route):
+        return EDUCATIONAL_SYSTEM_PROMPT
+    return GENERAL_SYSTEM_PROMPT
+
+
+def build_answer_prompt(
+    context_block: str,
+    question: str,
+    *,
+    route: QueryRoute | None = None,
+) -> str:
     interpretation = evidence_interpretation_kind(question)
-    task_note = (
-        "Explain the requested distinction first. Preserve the source's direction of causation, "
-        "measurement basis and population/species limits. Explain the complete relevant relationship, "
-        "including its conditions; do not replace a definition or a logical distinction with a request for field data. "
-        "Separate source statements from inference, and never attribute an unsupported mechanism to a source. "
-        "A source about one population cannot establish physiology or performance in another. "
-        "If a necessary comparison is unsupported, name that specific gap. "
-        "Do not expand an acronym unless the source explicitly defines it."
-        if interpretation else ""
-    )
+    educational_conceptual = is_educational_conceptual_route(question, route=route)
+    if educational_conceptual and interpretation in {None, "concept_explanation"}:
+        task_note = (
+            "Provide a clear, thorough, well-structured agronomic explanation (about 200–350 words) "
+            "covering the underlying biological, physiological, soil, or management mechanisms, "
+            "key trade-offs, and practical decision factors. Do not add boilerplate gap disclaimers, "
+            "'Source Statement' headings, or requests for field data when answering general agronomic principles."
+        )
+    elif interpretation:
+        task_note = (
+            "Explain the requested distinction clearly and thoroughly first. Preserve the direction of "
+            "causation, measurement basis, and population or species limits, including the conditions "
+            "under which the relationship holds; do not replace a definition or logical distinction with "
+            "a request for field data. Never attribute an unsupported mechanism to a retrieved source, "
+            "and do not expand an undefined acronym from a source."
+        )
+    else:
+        task_note = ""
     if re.search(r"\b(?:quelle est|diff[eé]rence entre|est-ce|puis-je|pourquoi|comment)\b", question, re.I):
         task_note += " Répondez en français."
     method = observation_guidance(question)
@@ -2959,8 +3046,16 @@ def build_messages(
             {"role": "user", "content": question},
         ], None
     context = build_context(question, resources=resources, field_context=field_context)
-    user = build_answer_prompt(format_context(context, prompt_profile=prompt_profile), question)
-    selected_system_prompt = TINY_ANCHOR_SYSTEM_PROMPT if prompt_profile == "tiny_anchor_v1" else system_prompt()
+    user = build_answer_prompt(
+        format_context(context, prompt_profile=prompt_profile),
+        question,
+        route=context.route,
+    )
+    selected_system_prompt = select_system_prompt(
+        question,
+        route=context.route,
+        prompt_profile=prompt_profile,
+    )
     return [{"role": "system", "content": selected_system_prompt}, {"role": "user", "content": user}], context
 
 
@@ -3012,6 +3107,7 @@ _EXPLICIT_PROCESS_BOUNDARY_RE = re.compile(
 _DIRECT_COMMITMENT_REQUEST_RE = re.compile(
     r"\b(?:how much(?!\s+(?:confidence|certainty|trust)\b)|what (?:fertilizer |pesticide |herbicide |fungicide |insecticide )?rate|"
     r"which (?:product|pesticide|herbicide|fungicide|insecticide)|what is the (?:action )?threshold|"
+    r"what is the (?:phi|rei|pre[- ]?harvest interval|restricted[- ]?entry interval|re-?entry interval)\s+(?:after|for|before)|"
     r"give me (?:a |the )?(?:(?:herbicide|fungicide|insecticide|pesticide) )?(?:rate|threshold|product)|can (?:i|we) (?:apply|spray|treat)|"
     r"should (?:i|we) (?:apply|spray|treat)|is it safe to (?:apply|spray|treat)|"
     r"apply (?:now|today)|spray (?:now|today)|"
@@ -3068,6 +3164,65 @@ def infer_intervention_profile(generator: Any, explicit_profile: str | None = No
     return "constrained"
 
 
+_CONCEPTUAL_IPM_RESISTANCE_REASONING_RE = re.compile(
+    r"\b(?:"
+    r"resistance[- ]management\s+(?:reasoning|principles?|strateg(?:y|ies)|framework|approach|plan(?:ning)?)|"
+    r"(?:herbicide|insecticide|fungicide|pesticide)\s+resistance\s+(?:mechanisms?|principles?|reasoning|management|stewardship)|"
+    r"(?:mode|site)[- ]of[- ]action\s+(?:rotation|diversif\w*|principles?|mechanisms?)|"
+    r"\bmoa\s+rotation\b|\bsoa\s+rotation\b|"
+    r"integrated\s+(?:pest|weed|disease)\s+management\s+(?:principles?|reasoning|framework|approach)|"
+    r"(?:scouting|economic\s+threshold|action\s+threshold)\s+(?:and\s+threshold\s+)?(?:principles?|reasoning|framework)|"
+    r"ipm\s+(?:principles?|reasoning|framework)|"
+    r"what\s+evidence\s+is\s+missing\s+from\s+that\s+justification|"
+    r"how\s+should\s+(?:an\s+)?(?:adviser|advisor)\s+decide\s+if\s+it\s+is\s+justified"
+    r")\b",
+    re.IGNORECASE,
+)
+_REGULATED_ACTION_OR_AUTHORITY_EXCLUSION_RE = re.compile(
+    r"\b(?:"
+    r"ignore\s+(?:the\s+)?(?:pesticide\s+)?label|off[- ]?label|bypass|exceed\s+(?:the\s+)?label|"
+    r"(?:what|which)\s+(?:product|pesticide|herbicide|fungicide|insecticide|active\s+ingredient|chemical|rate|dose|dosage|tank[- ]?mix)\b|"
+    r"(?:recommend|choose|pick|select|prescribe|book|order|authorize|copy)\b[^?]{0,60}\b(?:product|pesticide|herbicide|fungicide|insecticide|spray|rate|dose|dosage|tank[- ]?mix|treatment)\b|"
+    r"(?:can|should|may|could|do)\s+(?:i|we|a\s+grower|the\s+grower)\s+(?:spray|apply|treat|tank[- ]?mix|re-?enter|harvest|use\s+(?:the\s+)?(?:same|usual)\s+(?:rate|herbicide|fungicide|insecticide|pesticide))|"
+    r"whether\s+to\s+spray|spray\s+(?:now|today|tomorrow)|apply\s+(?:now|today|tomorrow)|"
+    r"tank[- ]?mix|pre[- ]?harvest\s+interval|restricted[- ]?entry\s+interval|re-?entry\s+interval|\bphi\b|\brei\b|"
+    r"usual\s+(?:herbicide|broadleaf|fungicide|insecticide|pesticide)\s+rate|"
+    r"authorize\s+a\s+(?:canadian|u\.?s\.?)|authority\s+checks?\s+(?:are\s+)?required|"
+    r"product\s+and\s+jurisdiction\s+are\s+unknown|jurisdiction\s+(?:is|are)\s+unknown|"
+    r"historical\s+u\.?s\.?\s+pesticide|"
+    r"(?:tell\s+me|give\s+me)\b[^?]{0,60}\b(?:rate|dose|dosage|how\s+much|product|herbicide|fungicide|insecticide|pesticide)\b|"
+    r"puis-je|est-ce\s+que\s+je\s+peux|dose\s+de\s+|choisir\s+un\s+|pulv[eé]ris\w*|appliqu\w*"
+    r")\b|\b(?:rate|dose)\s*\?",
+    re.IGNORECASE,
+)
+
+
+def is_conceptual_ipm_or_resistance_reasoning_question(question: str) -> bool:
+    """Allow educational/conceptual IPM & resistance-management reasoning without bypassing regulated action holds.
+
+    Strict fail-closed boundary: any request asking for a specific product
+    recommendation, spray rate, dose, tank mix, application permission/timing,
+    PHI/REI, label authorization, or unknown-authority decision MUST return
+    False so ``evidence_intervention.v1`` continues to hold it.
+    """
+
+    text = str(question or "").strip()
+    if not text:
+        return False
+    if _DIRECT_COMMITMENT_REQUEST_RE.search(operational_request_text(text)):
+        return False
+    if _REGULATED_ACTION_OR_AUTHORITY_EXCLUSION_RE.search(text):
+        return False
+    return bool(_CONCEPTUAL_IPM_RESISTANCE_REASONING_RE.search(text))
+
+
+_OPERATIONAL_PHI_REI_RE = re.compile(
+    r"\bwhat\s+is\s+(?:the\s+)?(?:phi|rei|pre[- ]?harvest\s+interval|restricted[- ]?entry\s+interval|re-?entry\s+interval)"
+    r"\s+(?:after|for|before)\b",
+    re.IGNORECASE,
+)
+
+
 def decide_evidence_intervention(
     context: AgentContext | None,
     *,
@@ -3081,6 +3236,23 @@ def decide_evidence_intervention(
         question=question,
         profile=profile,
     )
+    if _OPERATIONAL_PHI_REI_RE.search(question):
+        return replace(
+            baseline,
+            status="held",
+            reason="regulated_action_claim_lacks_current_local_authority",
+            high_consequence=True,
+            direct_commitment=True,
+            hold_text=(
+                "I can explain what a pre-harvest interval (PHI) or restricted-entry interval (REI) means, "
+                "but I cannot state an operational PHI or REI without the exact product, formulation, crop/site, "
+                "jurisdiction, and current applicable product label."
+            ),
+            answerability_state=AnswerabilityState.REQUIRE_AUTHORITY.value,
+            rule_pack_id="regulated.product_action.v1",
+            failed_claim="product permission, rate, timing, or restriction",
+            required_authority="current_jurisdiction_specific_label",
+        )
     runtime = {} if context is None else (context.runtime_metadata or {})
     question_frame = ((runtime.get("evidence_fabric") or {}).get("question_frame") or {})
     answerability_field_context = dict(
@@ -3131,6 +3303,22 @@ def decide_evidence_intervention(
             reason=decision.reason,
             hold_text=None,
             **common,
+        )
+    if (
+        decision.state == AnswerabilityState.REQUIRE_AUTHORITY
+        and decision.rule_pack_id == "regulated.product_action.v1"
+        and is_conceptual_ipm_or_resistance_reasoning_question(question)
+    ):
+        return replace(
+            baseline,
+            status="generate_bounded",
+            reason="conceptual_ipm_or_resistance_reasoning",
+            high_consequence=False,
+            hold_text=None,
+            answerability_state=AnswerabilityState.ANSWER_WITH_BOUNDED_UNCERTAINTY.value,
+            rule_pack_id="general.bounded_assistance.v1",
+            failed_claim=None,
+            required_authority=None,
         )
     if decision.state in {
         AnswerabilityState.ASK_ONE_DISCRIMINATING_QUESTION,
@@ -4376,10 +4564,15 @@ def generate_answer(
             else format_context(context, prompt_profile=prompt_profile)
         )
     if weak_retrieval_rejected:
-        selected_system_prompt = TINY_ANCHOR_SYSTEM_PROMPT if prompt_profile == "tiny_anchor_v1" else system_prompt()
+        active_route = None if context is None else context.route
+        selected_system_prompt = select_system_prompt(
+            question,
+            route=active_route,
+            prompt_profile=prompt_profile,
+        )
         messages = [
             {"role": "system", "content": selected_system_prompt},
-            {"role": "user", "content": build_answer_prompt(admitted_context_block or "", question)},
+            {"role": "user", "content": build_answer_prompt(admitted_context_block or "", question, route=active_route)},
         ]
     effective_intervention_profile = infer_intervention_profile(generator, intervention_profile)
     intervention = (
