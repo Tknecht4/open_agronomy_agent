@@ -1,8 +1,8 @@
 {
   "schema_version": "open_agronomy_agent.edge_runtime_manifest.v1",
-  "generated_at": "2026-11-30T20:50:49+00:00",
+  "generated_at": "2026-12-01T03:25:43+00:00",
   "status": "pass",
-  "contract_sha256": "00f0ed892678db8a775282485d806610796446ce7c55d263882f3085d38f11ff",
+  "contract_sha256": "6389eab1e1b32c069faab8b50332071221a0d7db0f47c9443584466249b8a141",
   "image_contract": {
     "containerfile": "Containerfile",
     "application_port": 8080,
@@ -408,8 +408,8 @@
     {
       "path": "src/agronomy_agent",
       "file_count": 215,
-      "bytes": 5928821,
-      "sha256": "4a6576f6ea364596b685b2287b1c240949bf0fe01a0405e9add9f8193daeb0c2"
+      "bytes": 5933570,
+      "sha256": "f4c45b8823467a32d57b716d1004192092928e4eec5e0bc47a2439dc2bd07d93"
     },
     {
       "path": "frontend/src",

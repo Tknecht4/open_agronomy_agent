@@ -42,6 +42,7 @@ DEFAULT_MODEL_CATALOG = "configs/model_catalog.json"
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_VERSIONED_SO_RE = re.compile(r"\.so\.[0-9][0-9A-Za-z._-]*$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -402,6 +403,119 @@ def safe_extract_tar_gz(archive_path: Path, dest_dir: Path) -> None:
                 os.link(resolved_link_target, target)
 
 
+def _is_shared_library_name(filename: str) -> bool:
+    """Return True when ``filename`` is a runtime shared library (.so, .so.*, .dll, .dylib)."""
+
+    lower = filename.strip().lower()
+    if not lower:
+        return False
+    return (
+        lower.endswith(".so")
+        or lower.endswith(".dll")
+        or lower.endswith(".dylib")
+        or bool(_VERSIONED_SO_RE.search(lower))
+    )
+
+
+def _extract_companion_shared_libraries(
+    archive_path: Path,
+    *,
+    archive_format: str,
+    dest_dir: Path,
+    staging_dir: Path,
+) -> list[Path]:
+    """Safely extract a companion runtime archive and flatten shared libraries into ``dest_dir``.
+
+    Companion archives (e.g., ``cudart-llama-...tar.gz`` / ``.zip``) often wrap their
+    shared libraries inside a top-level release subdirectory. Dynamic loaders using
+    ``$ORIGIN`` RPATH on Linux or DLL search order on Windows require those libraries
+    directly beside ``llama-server[.exe]``.
+    """
+
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if archive_format == "tar.gz":
+        safe_extract_tar_gz(archive_path, staging_dir)
+    elif archive_format == "zip":
+        safe_extract_zip(archive_path, staging_dir)
+    else:
+        raise ValueError(f"Unsupported companion archive format: {archive_format!r}")
+
+    resolved_staging = staging_dir.resolve()
+    resolved_dest = dest_dir.resolve()
+
+    regular_entries: dict[str, Path] = {}
+    symlink_entries: list[tuple[str, str, Path]] = []
+
+    for entry in sorted(staging_dir.rglob("*")):
+        name = entry.name
+        if not _is_shared_library_name(name):
+            continue
+        if not name or name in {".", ".."} or "/" in name or "\\" in name:
+            raise ValueError(f"Companion archive contains unsafe library filename: {name!r}")
+
+        if entry.is_symlink():
+            raw_link = os.readlink(entry)
+            try:
+                resolved_target = entry.resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(
+                    f"Companion archive symlink is broken or cyclic: {name!r} -> {raw_link!r}"
+                ) from exc
+            if not resolved_target.is_relative_to(resolved_staging) or not resolved_target.is_file():
+                raise ValueError(
+                    f"Companion archive symlink escapes staging directory or is not a file: {name!r} -> {raw_link!r}"
+                )
+            immediate_name = Path(raw_link).name
+            symlink_entries.append((name, immediate_name, resolved_target))
+        elif entry.is_file():
+            _ensure_within_directory(resolved_staging, entry, member_name=name)
+            regular_entries[name] = entry
+
+    placed_names = set(regular_entries) | {name for name, _, _ in symlink_entries}
+    placed: list[Path] = []
+
+    for name, src in sorted(regular_entries.items()):
+        target = _ensure_within_directory(resolved_dest, resolved_dest / name, member_name=name)
+        if target.exists() or target.is_symlink():
+            target.unlink()
+        shutil.move(str(src), str(target))
+        placed.append(target)
+
+    for name, immediate_name, resolved_target in symlink_entries:
+        if name in regular_entries:
+            # A regular file with the same basename is already placed beside llama-server.
+            continue
+        target = _ensure_within_directory(resolved_dest, resolved_dest / name, member_name=name)
+        if target.exists() or target.is_symlink():
+            target.unlink()
+
+        link_target: str | None = None
+        if immediate_name in placed_names and immediate_name != name:
+            link_target = immediate_name
+        elif resolved_target.name in regular_entries and resolved_target.name != name:
+            link_target = resolved_target.name
+
+        if link_target is not None and os.name != "nt":
+            _ensure_within_directory(resolved_dest, resolved_dest / link_target, member_name=link_target)
+            os.symlink(link_target, target)
+        else:
+            source_file = (
+                resolved_dest / resolved_target.name
+                if resolved_target.name in regular_entries
+                else resolved_target
+            )
+            shutil.copy2(source_file, target)
+        placed.append(target)
+
+    if not placed:
+        raise FileNotFoundError(
+            f"Companion archive {archive_path.name!r} did not contain any shared libraries (.so/.dll/.dylib)"
+        )
+    return placed
+
+
 def _find_extracted_binary(root_dir: Path, binary_name: str) -> Path:
     """Locate the target ``llama-server`` binary inside an extracted release tree."""
 
@@ -639,12 +753,13 @@ def install_llama_server_binary(
             safe_extract_zip(primary_archive, extract_dir)
         primary_archive.unlink(missing_ok=True)
 
-        # Download & extract companion archives (e.g., cudart DLLs/SOs) into the binary directory
+        # Download & extract companion archives (e.g., cudart DLLs/SOs) directly beside llama-server
         binary_in_staging = _find_extracted_binary(extract_dir, asset.binary_name)
         binary_dir_in_staging = binary_in_staging.parent
         companion_shas: list[str] = []
-        for comp in asset.companion_archives:
+        for idx, comp in enumerate(asset.companion_archives):
             comp_archive = staging_root / comp.asset_name
+            comp_staging = staging_root / f"companion-{idx}"
             _download_verified_archive(
                 url=comp.url,
                 dest_path=comp_archive,
@@ -653,11 +768,14 @@ def install_llama_server_binary(
                 timeout_seconds=timeout_seconds,
                 progress_callback=progress_callback,
             )
-            if comp.archive_format == "tar.gz":
-                safe_extract_tar_gz(comp_archive, binary_dir_in_staging)
-            else:
-                safe_extract_zip(comp_archive, binary_dir_in_staging)
+            _extract_companion_shared_libraries(
+                comp_archive,
+                archive_format=comp.archive_format,
+                dest_dir=binary_dir_in_staging,
+                staging_dir=comp_staging,
+            )
             comp_archive.unlink(missing_ok=True)
+            shutil.rmtree(comp_staging, ignore_errors=True)
             companion_shas.append(comp.sha256)
 
         # Ensure executable permissions and remove macOS quarantine xattr.
