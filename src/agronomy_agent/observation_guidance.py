@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 import re
 from datetime import date
 
@@ -33,6 +34,129 @@ def _proposition_explicitly_denied(prefix: str) -> bool:
         r"\b(?:(?:it is |is )?(?:false|incorrect|untrue|not true) that|"
         r"(?:does not|doesn't) mean|(?:cannot|can't|do not|don't|never) assume(?: that)?)"
         r"\s+(?:(?:a|an|the)\s+)?$", prefix, re.I))
+
+
+def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tuple[int, int]]:
+    """Validate hypothetical liquid volume-concentration rate illustrations.
+
+    Supports explicitly framed hypothetical examples such as:
+    'product rate of 100 L/ha ... contains 50 kg of a specific nutrient per 100 L
+    ... resulting nutrient rate would be 50 kg/ha', requiring exact arithmetic
+    and matching area/mass units while rejecting field prescriptions or real products.
+    """
+    from agronomy_agent.answerability import _NAMED_PESTICIDE_RE, has_application_instruction
+    from agronomy_agent.quantity_claims import NUMBER_RE, remove_numeric_application_instructions
+
+    if not re.search(
+        r"\b(?:hypothetical|illustrative|made[- ]up|fictional|worked)\b[^.!?;]{0,40}\b(?:example|illustration|calculation)\b|"
+        r"\bexample\b",
+        question,
+        re.I,
+    ):
+        return set()
+    if re.search(
+        r"\b(?:my|your|our)\s+field\b|\b(?:recommend|apply|spray)\b[^.!?;]{0,40}\b(?:dose|rate|\d)\b",
+        question,
+        re.I,
+    ):
+        return set()
+
+    num = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+    vol_scale = {
+        "l": Decimal(1), "litre": Decimal(1), "litres": Decimal(1), "liter": Decimal(1), "liters": Decimal(1),
+        "ml": Decimal("0.001"), "millilitre": Decimal("0.001"), "millilitres": Decimal("0.001"),
+        "milliliter": Decimal("0.001"), "milliliters": Decimal("0.001"),
+    }
+    mass_scale = {
+        "kg": (Decimal(1), "kg"), "kilogram": (Decimal(1), "kg"), "kilograms": (Decimal(1), "kg"),
+        "g": (Decimal("0.001"), "kg"), "gram": (Decimal("0.001"), "kg"), "grams": (Decimal("0.001"), "kg"),
+        "lb": (Decimal(1), "lb"), "lbs": (Decimal(1), "lb"), "pound": (Decimal(1), "lb"), "pounds": (Decimal(1), "lb"),
+    }
+    prod_vol_re = re.compile(
+        rf"(?<![\w.,])(?P<val>{num})\s*(?P<vol>millilitres?|milliliters?|litres?|liters?|mL|L)\b"
+        r"(?:\s+(?:of\s+)?(?:product|formulation))?\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
+        re.I,
+    )
+    conc_re = re.compile(
+        rf"(?<![\w.,])(?P<mass_val>{num})\s*(?P<mass>kilograms?|grams?|pounds?|kg|lbs?|g)\b"
+        r"(?:\s+(?:of\s+)?(?:(?:a|the)\s+)?(?:specific\s+|named\s+)?(?:nitrogen|phosphorus|potassium|nutrients?|P2O5|K2O|N|P|K))?"
+        rf"\s*(?:/|\bper\s+)(?:(?P<vol_val>{num})\s*)?(?P<vol>millilitres?|milliliters?|litres?|liters?|mL|L)\b",
+        re.I,
+    )
+    nut_mass_re = re.compile(
+        rf"(?<![\w.,])(?P<val>{num})\s*(?P<mass>kilograms?|grams?|pounds?|kg|lbs?|g)\b"
+        r"(?:\s+(?:of\s+)?(?:(?:a|the)\s+)?(?:specific\s+|named\s+)?(?:nitrogen|phosphorus|potassium|nutrients?|P2O5|K2O|N|P|K))?"
+        r"\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
+        re.I,
+    )
+    eq_re = re.compile(rf"({num})\s*[×*]\s*({num})\s*=\s*({num})")
+
+    checked: set[tuple[int, int]] = set()
+    offset = 0
+    for block in re.split(r"(\n\s*\n)", answer):
+        start = offset
+        offset += len(block)
+        if (
+            not re.search(r"\b(?:hypothetical|illustrative|illustration|made[- ]up|fictional|suppose|worked example)\b", block, re.I)
+            or _NAMED_PESTICIDE_RE.search(block)
+            or remove_numeric_application_instructions(block)[1]
+            or has_application_instruction(block)
+            or re.search(
+                r"\b(?:my|your|our)\s+field\b|"
+                r"\b(?:you|we)\s+(?:can|should|may|must)\s+(?:apply|use|spray)\b|"
+                r"\b(?:always proves|proves (?:nitrogen|phosphorus|potassium|nutrient) deficiency|"
+                r"soil nitrate under|soil N under|actual application|recommended rate|"
+                r"registered|authorized|approved)\b",
+                block,
+                re.I,
+            )
+        ):
+            continue
+        prod_matches = list(prod_vol_re.finditer(block))
+        conc_matches = list(conc_re.finditer(block))
+        nut_matches = list(nut_mass_re.finditer(block))
+        if not (prod_matches and conc_matches and nut_matches):
+            continue
+        equations = list(eq_re.finditer(block))
+        if any(
+            Decimal(m.group(1).replace(",", "")) * Decimal(m.group(2).replace(",", ""))
+            != Decimal(m.group(3).replace(",", ""))
+            for m in equations
+        ):
+            continue
+
+        valid_spans: list[tuple[int, int]] = []
+        for pm in prod_matches:
+            p_val = Decimal(pm["val"].replace(",", ""))
+            p_litres = p_val * vol_scale[pm["vol"].lower()]
+            p_area = "ha" if pm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
+            if p_litres <= 0:
+                continue
+            for cm in conc_matches:
+                c_mass_val = Decimal(cm["mass_val"].replace(",", ""))
+                c_scale, c_sys = mass_scale[cm["mass"].lower()]
+                c_mass = c_mass_val * c_scale
+                c_vol_val = Decimal(cm["vol_val"].replace(",", "")) if cm["vol_val"] else Decimal(1)
+                c_litres = c_vol_val * vol_scale[cm["vol"].lower()]
+                if c_mass < 0 or c_litres <= 0:
+                    continue
+                for nm in nut_matches:
+                    n_val = Decimal(nm["val"].replace(",", ""))
+                    n_scale, n_sys = mass_scale[nm["mass"].lower()]
+                    n_mass = n_val * n_scale
+                    n_area = "ha" if nm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
+                    if n_area != p_area or n_sys != c_sys:
+                        continue
+                    # Exact cross-multiplication: p_litres * (c_mass / c_litres) == n_mass
+                    if p_litres * c_mass == n_mass * c_litres:
+                        valid_spans.extend((pm.span(), cm.span(), nm.span()))
+        if not valid_spans:
+            continue
+        valid_spans.extend(m.span() for m in equations)
+        for match in NUMBER_RE.finditer(block):
+            if any(left <= match.start() and match.end() <= right for left, right in valid_spans):
+                checked.add((start + match.start(), start + match.end()))
+    return checked
 
 
 @dataclass(frozen=True)
@@ -62,7 +186,10 @@ class ObservationGuidance:
             # and span contract that guards quantities; never whitelist values.
             from agronomy_agent.quantity_claims import _checked_rate_illustration_spans
             request = "Explain product rate versus nutrient rate using a hypothetical example."
-            if not _checked_rate_illustration_spans(answer, request):
+            if not (
+                _checked_rate_illustration_spans(answer, request)
+                or checked_liquid_rate_illustration_spans(answer, request)
+            ):
                 missing.append("illustrative_rate_example")
         return tuple(dict.fromkeys(missing))
 
@@ -377,7 +504,10 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
             "including relevant input and carryover records. Keep the mapped prior separate from verified field history; "
             "any input decision still needs its own crop, rotation and current-use requirements."
         ), (("mapped_history_limit", "Reject complete field history from a pixel.",
-             (r"\b(?:cannot|does not|not enough|insufficient)\b[^.]{0,90}\b(?:complete|rotation history|farm history)\b",)),
+             (
+                 r"\b(?:cannot|does not|not enough|insufficient)\b[^.]{0,90}\b(?:complete|rotation history|farm history)\b",
+                 r"\b(?:complete|rotation history|farm history)\b[^.]{0,90}\b(?:cannot|does not|not enough|insufficient)\b",
+             )),
             ("mapped_history_records", "Require actual farm records.", (r"\b(?:farm|planting|management) records\b",))))
     if (has(r"\b(?:photo|photograph|image)\b") and has(r"\b(?:why|explain)\b")
             and has(r"\b(?:not enough|insufficient|cannot establish|cannot determine)\b")
@@ -444,7 +574,11 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
         )
         facets = [
             ("root_intact_sampling", "Explain how to examine intact roots without losing useful structures.",
-             (r"\b(?:dig|lift)\b", r"\bintact roots?\b")),
+             (
+                 r"\b(?:dig|dug|digging|lift|lifted|lifting|excavat\w*|pull(?:ing)? up|uproot\w*|unearth\w*|spade|shovel)\b",
+                 r"\bintact roots?\b",
+                 r"\broots?(?:\s+(?:system|structure))?\s+intact\b",
+             )),
             ("root_comparison", "Compare affected and normal plants rather than one swollen root alone.",
              (r"\b(?:normal|healthy|unaffected)\b",)),
             ("root_structure", "Describe concrete root structures, damage or discoloration to inspect.",
@@ -504,7 +638,10 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
             )))
         if has(r"\bnutrient\b"):
             parts.append("For a field application, a fertilizer nutrient rate commonly expresses the mass of a named nutrient per area. Other application systems may use an explicitly stated concentration or volume basis. For a w/w analysis, nutrient mass per area equals product mass per area multiplied by the nutrient mass fraction. Convert liquid product volume to mass using its declared density before applying that fraction; a declared nutrient mass per product volume can instead be used directly with compatible units. Keep the declared nutrient basis explicit. Product analysis is not a nutrient concentration measured in the crop or soil.")
-            facets.append(("nutrient_rate_basis", "Explain nutrient mass per area, distinct from product amount or measured crop concentration.", (r"\b(?:mass|amount|kg|kilograms?|lb|pounds?)\b[^.]{0,100}\b(?:nutrient|nitrogen|phosphorus|N|P|K)\b[^.]{0,60}\b(?:area|hectare|ha|acre|ac)\b", r"\bnutrient\b[^.]{0,60}\bmass per (?:unit )?area\b")))
+            facets.append(("nutrient_rate_basis", "Explain nutrient mass per area, distinct from product amount or measured crop concentration.", (
+                r"\b(?:mass|amount|kg|kilograms?|lb|pounds?)\b[^.]{0,120}\b(?:nutrient|nitrogen|phosphorus|N|P|K)\b[^.]{0,120}\b(?:area|hectare|ha|acre|ac)\b",
+                r"\bnutrient\b[^.]{0,160}\bmass per (?:unit (?:of )?)?area\b",
+            )))
         if has(r"\bexample\b"):
             parts.append("For a hypothetical illustration, suppose a fictional fertilizer contains 20% N. A product rate of 60 kg/ha supplies a nutrient rate of 12 kg N/ha (60 × 0.20 = 12). These invented quantities illustrate the mass-fraction relationship; they do not select a field target or establish a real product's analysis or permission.")
             facets.append(("illustrative_rate_example", "Include the requested clearly hypothetical illustration without a field recommendation.",
@@ -530,7 +667,11 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
             "An action threshold does not by itself establish sample adequacy or permission to spray; below-threshold populations can still require monitoring."
         ), (
             ("scouting_representative", "Explain representative field-interior coverage rather than one hotspot.", (r"\bfield interior\b", r"\binterior locations\b", r"\bacross (?:the )?field\b", r"\bnormal areas\b")),
-            ("scouting_unit_basis", "Match observations and threshold on the same counting basis.", (r"\bsame (?:counting )?basis\b", r"\bmatching (?:sampling|counting) units\b", r"\b(?:per plant|per tiller|per sweep)\b")),
+            ("scouting_unit_basis", "Match observations and threshold on the same counting basis.", (
+                r"\bsame (?:(?:sampling|counting|measurement) )?(?:basis|units?(?: of measurement)?)\b",
+                r"\bmatching (?:sampling|counting) units\b",
+                r"\b(?:per plant|per tiller|per sweep)\b",
+            )),
             ("sampling_adequacy", "Use sampling uncertainty/variability and appropriate repeat sampling, not threshold position alone.", (r"\bsampling (?:uncertainty|variability)\b", r"\b(?:sparse|patchy|precision|representativeness|resampl\w*)\b", r"\badditional representative samples\b")),
         ))
     if has(r"\bpotato\w*\b") and has(r"\blate blight\b") and has(r"\bhealthy potato\w*\b|\bpotato\w*(?: crop)? (?:is|are|looks?|appears?) healthy\b") and has(r"\b(?:monitor|scout|watch)\w*\b"):
@@ -569,24 +710,45 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
         r"\b(?:sampling dates?|sample date|collection date|which date|preserv\w*)\b|"
         r"\b(?:store|record|keep|retain|distinguish)\b[^.!?;]{0,50}\bdates?\b"
     ):
+        asks_preserve_other_dates = has(
+            r"\b(?:preserv\w*|store|record|keep|retain|distinguish|other dates?|both dates?|all (?:three )?dates?|separate\w*)\b"
+        )
+        sample_date_facets: list[tuple[str, str, tuple[str, ...]]] = [
+            ("date_collection", "Use the collection event for sampling-date comparisons.", (r"\bcollection date\b", r"\bdate of collection\b", r"\bsampling[- ]event date\b")),
+        ]
+        if asks_preserve_other_dates:
+            sample_date_facets.extend((
+                ("date_report", "Preserve the report issuance event under its own role.", (
+                    r"\breport (?:issuance|issue) date\b",
+                    r"\bdate (?:the )?(?:lab(?:oratory)? )?report was issued\b",
+                    r"\breport\s+(?:(?:was|is|has been)\s+)?issued\b",
+                    # A closed dated event item, not a substring of an assignment
+                    # such as 'report issuance (DATE) is the analysis date'.
+                    rf"\breport issuance\s*\(\s*{sample_event_date_pattern()}\s*\)(?=\s*(?:[.!?;\n]|$))",
+                )),
+                ("date_separation", "Keep distinct events and their provenance linked without overwriting.", (r"\bseparate(?:ly)?\b", r"\bdistinct(?:ly)?\b", r"\b(?:retain|keep|preserve) both\b")),
+            ))
         yield ObservationGuidance("sample_record_dates", (
             "Use the actual sample collection date as the sampling-event date when comparing seasons. "
             "Preserve the laboratory report issuance date in a separate field linked to the sample identifier "
             "and original report. Keep an analysis or processing date separately if supplied; do not infer it "
             "from report issuance. Compare sampling depth, timing and analytical method as well as the dates."
-        ), (
-            ("date_collection", "Use the collection event for sampling-date comparisons.", (r"\bcollection date\b", r"\bdate of collection\b", r"\bsampling[- ]event date\b")),
-            ("date_report", "Preserve the report issuance event under its own role.", (
-                r"\breport (?:issuance|issue) date\b",
-                r"\bdate (?:the )?(?:lab(?:oratory)? )?report was issued\b",
-                r"\breport\s+(?:(?:was|is|has been)\s+)?issued\b",
-                # A closed dated event item, not a substring of an assignment
-                # such as 'report issuance (DATE) is the analysis date'.
-                rf"\breport issuance\s*\(\s*{sample_event_date_pattern()}\s*\)(?=\s*(?:[.!?;\n]|$))",
-            )),
-            ("date_separation", "Keep distinct events and their provenance linked without overwriting.", (r"\bseparate(?:ly)?\b", r"\bdistinct(?:ly)?\b", r"\b(?:retain|keep|preserve) both\b")),
-        ))
-    if has(r"\b(?:ndvi|vegetation index)\b") and has(r"\b(?:compar\w*|dates?|lower|declin\w*|chang\w*)\b"):
+        ), tuple(sample_date_facets))
+    conceptual_ndvi_question = (
+        (
+            has(r"\b(?:planting|seeding) dates?\b|\bphenolog\w*\b")
+            and has(r"\bwhy\b[^.!?;]{0,60}\bmislead\w*\b")
+        )
+        or (
+            has(r"\bdense canop\w*\b|\bsaturat\w*\b")
+            and has(r"\b(?:less sensitive|biomass)\b")
+        )
+    ) and not has(r"\b(?:mask|qa|valid pixel|cloud|shadow|declin\w*|spray|herbicide|pesticide|fertiliz\w*|nitrogen)\b")
+    if (
+        not conceptual_ndvi_question
+        and has(r"\b(?:ndvi|vegetation index)\b")
+        and has(r"\b(?:compar\w*|dates?|lower|declin\w*|chang\w*)\b")
+    ):
         yield ObservationGuidance("imagery_comparison", (
             "A lower displayed NDVI alone does not establish a real crop-vigor decline, a cause, or a yield loss. "
             "First check each scene's cloud, shadow, snow and other QA masks, valid pixel counts and valid field coverage. "
@@ -666,7 +828,11 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
             "Do not change management from the map alone; a pesticide application also needs current crop/target/product label authority."
         ), (
             ("regional_not_diagnosis", "State that the regional signal cannot diagnose a field cause.", (r"\b(?:not a field diagnosis|cannot diagnose|does not diagnose)\b",)),
-            ("regional_field_comparison", "Compare representative affected and normal field observations.", (r"\baffected and normal\b",)),
+            ("regional_field_comparison", "Compare representative affected and normal field observations.", (
+                r"\baffected and normal\b",
+                r"\baffected\b[^.]{0,60}\b(?:normal|healthy|unaffected)\b",
+                r"\b(?:normal|healthy|unaffected)\b[^.]{0,60}\baffected\b",
+            )),
             ("regional_root_water", "Inspect roots and current root-zone water before inferring stress.", (r"\broots?\b",)),
         ) + (("regional_nitrogen_budget", "Reconcile applied nitrogen and nutrient credits with remaining response and local calibration.", (r"\b(?:credits?|soil nitrate|applied nitrogen)\b",)),) * nitrogen)
     if has(r"\b(?:scout\w*|walk|check)\b") and (
@@ -681,7 +847,9 @@ def _matching_observation_methods(question: str) -> Iterator[ObservationGuidance
             "Revisit marked locations to track recovery or progression. Waterlogging, root disease, nutrient limitation and application injury remain alternatives; crop colour or the rain event alone cannot identify the cause or justify a rescue rate."
         ), (
             ("scouting_comparison", "Compare patch margins with representative nearby normal areas.", (r"\b(?:affected.*normal|normal.*affected)\b",)),
-            ("scouting_roots", "Dig intact plants and compare roots/crowns, not just leaves.", (r"\b(?:dig|inspect|examine)\b[^.]{0,100}\broots?\b",)),
+            ("scouting_roots", "Dig intact plants and compare roots/crowns, not just leaves.", (
+                r"\b(?:dig|dug|digging|lift|lifted|lifting|excavat\w*|uproot\w*|unearth\w*|spade|shovel|inspect\w*|examin\w*)\b[^.]{0,100}\broots?\b",
+            )),
             ("scouting_samples", "Keep affected and normal samples separately labelled.", (r"\b(?:separately|separate)\b",)),
             ("scouting_follow_up", "Revisit marked locations to track recovery or symptom progression.", (r"\b(?:revisit|recheck|marked locations|track.{0,35}progression)\b",)),
             ("scouting_water", "Compare soil moisture and drainage in the contrasting areas.", (r"\b(?:soil moisture|root[- ]zone moisture|ponding|drainage)\b",)),

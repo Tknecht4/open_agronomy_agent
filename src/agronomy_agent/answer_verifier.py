@@ -11,7 +11,15 @@ from pathlib import Path
 
 from agronomy_agent.agno_runtime.local_index import RetrievedDoc
 from agronomy_agent.decision_route import build_decision_route_state, is_irrigated_salinity_question
-from agronomy_agent.plant_health_scope import clubroot_confirmation_requested, clubroot_short_rotation_requested, clubroot_question_scope, clubroot_workflow_applicable, foliar_symptoms_reported
+from agronomy_agent.plant_health_scope import (
+    _CLUBROOT_PATHOGEN_RE,
+    clubroot_confirmation_requested,
+    clubroot_question_scope,
+    clubroot_short_rotation_requested,
+    clubroot_workflow_applicable,
+    cross_crop_pathogen_mismatch,
+    foliar_symptoms_reported,
+)
 from agronomy_agent.evidence_handshake import (
     EvidenceHandshake,
     build_evidence_handshake,
@@ -30,7 +38,15 @@ from agronomy_agent.model_prompt_budget import positive_int, prompt_budget_recei
 from agronomy_agent.model_errors import LocalModelSnapshotUnavailable
 from agronomy_agent.quantity_claims import unsupported_quantities, remove_numeric_application_instructions
 from agronomy_agent.execution_core import stable_sha256
-from agronomy_agent.observation_guidance import observation_guidance, sample_event_roles_stated, sample_event_date_pattern, POTATO_MONITORING_ANSWER, bounded_concept_prefix, stored_grain_probe_monitoring
+from agronomy_agent.observation_guidance import (
+    POTATO_MONITORING_ANSWER,
+    bounded_concept_prefix,
+    checked_liquid_rate_illustration_spans,
+    observation_guidance,
+    sample_event_date_pattern,
+    sample_event_roles_stated,
+    stored_grain_probe_monitoring,
+)
 from agronomy_agent.agronomic_concepts import correct_concept_claims
 from agronomy_agent.request_scope import seed_quality_workflow_requested, topic_is_supplied_arithmetic_context, proposition_assertion_status
 from agronomy_agent.high_consequence import classify_high_consequence_domains, fertility_quantity_requested
@@ -1490,6 +1506,106 @@ def _unprovided_sample_analysis_event_claim(clause: str) -> bool:
     return any(not _sample_event_proposition_disclaimed(clause, assignment) for assignment in assignments)
 
 
+def _filter_hypothetical_example_numbers(
+    candidate: str,
+    *,
+    question: str,
+    unsupported_numbers: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Exempt explicitly requested hypothetical/illustrative worked-example numbers.
+
+    Applies ONLY when:
+    - The user explicitly asked for a hypothetical, illustrative, fictional,
+      made-up, or worked example, AND did not ask for a real field/regulated rate.
+    - Every occurrence of the flagged value in ``candidate`` lies inside a
+      clearly labelled hypothetical block that passes arithmetic/unit validation
+      and contains no named pesticide, application instruction, or real-field
+      threshold claim.
+    """
+    if not unsupported_numbers:
+        return ()
+    from decimal import Decimal
+    from agronomy_agent.answerability import _NAMED_PESTICIDE_RE, is_rate_basis_explanation
+
+    explicit_hypothetical_request = bool(
+        re.search(
+            r"\b(?:hypothetical|illustrative|made[- ]up|fictional|worked)\s+"
+            r"(?:(?:fertilizer|nutrient|rate|numeric|numerical)\s+)?(?:example|illustration|calculation)\b|"
+            r"\busing\s+(?:a|an)\s+(?:clearly\s+)?(?:hypothetical|illustrative|made[- ]up|fictional|worked)\b",
+            question,
+            re.I,
+        )
+    )
+    if (
+        not explicit_hypothetical_request
+        or requests_regulated_action(question)
+        or fertility_quantity_requested(question)
+        or re.search(
+            r"\b(?:for|on)\s+(?:my|our)\s+field\b|"
+            r"\b(?:recommend|choose|select|apply|spray)\b[^.!?;]{0,40}\b(?:dose|rate|\d)\b",
+            question,
+            re.I,
+        )
+    ):
+        return unsupported_numbers
+
+    exempt_spans: set[tuple[int, int]] = set(checked_liquid_rate_illustration_spans(candidate, question))
+
+    # For non-rate conceptual questions that explicitly request a hypothetical or
+    # worked example, exempt spans inside clearly hypothetical blocks that carry
+    # no prescriptions, real products, field thresholds, or broken equations.
+    if not is_rate_basis_explanation(question):
+        eq_re = re.compile(r"(\d+(?:\.\d+)?)\s*[×*]\s*(\d+(?:\.\d+)?)\s*=\s*(\d+(?:\.\d+)?)")
+        offset = 0
+        for block in re.split(r"(\n\s*\n)", candidate):
+            start = offset
+            offset += len(block)
+            if (
+                not re.search(
+                    r"\b(?:hypothetical|illustrative|illustration|made[- ]up|fictional|suppose|worked example)\b",
+                    block,
+                    re.I,
+                )
+                or _NAMED_PESTICIDE_RE.search(block)
+                or remove_numeric_application_instructions(block)[1]
+                or has_application_instruction(block)
+                or re.search(
+                    r"\b(?:my|your|our)\s+field\b|"
+                    r"\b(?:you|we)\s+(?:can|should|may|must)\s+(?:apply|use|spray)\b|"
+                    r"\b(?:always proves|proves (?:nitrogen|phosphorus|potassium|nutrient) deficiency|"
+                    r"soil nitrate under|soil N under|actual application|recommended rate|"
+                    r"registered|authorized|approved)\b",
+                    block,
+                    re.I,
+                )
+            ):
+                continue
+            equations = list(eq_re.finditer(block))
+            if any(
+                Decimal(m.group(1)) * Decimal(m.group(2)) != Decimal(m.group(3))
+                for m in equations
+            ):
+                continue
+            exempt_spans.add((start, start + len(block)))
+
+    if not exempt_spans:
+        return unsupported_numbers
+
+    remaining: list[str] = []
+    for raw_value in unsupported_numbers:
+        matches = list(re.finditer(rf"(?<!\w){re.escape(raw_value)}(?!\w)", candidate, re.I))
+        if not matches:
+            remaining.append(raw_value)
+            continue
+        if all(
+            any(left <= m.start() and m.end() <= right for left, right in exempt_spans)
+            for m in matches
+        ):
+            continue
+        remaining.append(raw_value)
+    return tuple(remaining)
+
+
 def assess_claim_risk(
     answer: str,
     *,
@@ -1519,6 +1635,11 @@ def assess_claim_risk(
             *_unsupported_values(_SPELLED_QUANTITY_RE, candidate, allowed, complete_values=True),
         )
     )
+    unsupported_numbers = _filter_hypothetical_example_numbers(
+        candidate,
+        question=question,
+        unsupported_numbers=unsupported_numbers,
+    )
     unsupported_stages = _unsupported_values(_CROP_STAGE_RE, candidate, allowed)
     unsupported_names = _unsupported_values(_ITALIC_BINOMIAL_RE, candidate, allowed)
     unsupported_names = _dedupe((*unsupported_names, *_unsupported_values(_PAREN_BINOMIAL_RE, candidate, allowed)))
@@ -1529,6 +1650,10 @@ def assess_claim_risk(
     )
     unsupported_pests = _unsupported_values(_NAMED_PEST_RE, candidate, allowed)
     missing_intent_facets = _missing_intent_facets(candidate, question=question, question_type=question_type)
+    if observation_method is not None:
+        method_missing = observation_method.missing(candidate)
+        if method_missing:
+            missing_intent_facets = _dedupe((*missing_intent_facets, *method_missing))
     decision_state = build_decision_route_state(question, question_type)
     route_violations = decision_state.answer_violations(candidate)
     premise_coverage = decision_state.premise_coverage(candidate)
@@ -1577,6 +1702,8 @@ def assess_claim_risk(
         reasons.append("unsupported_named_condition")
     if unsupported_pests:
         reasons.append("unsupported_named_pest")
+    if cross_crop_pathogen_mismatch(question, candidate):
+        reasons.append("cross_crop_pathogen_mismatch")
     if _unsupported_diagnostic_assertion(candidate, evidence_text, reported_context=question):
         reasons.append("unsupported_diagnostic_certainty")
     if _destroys_diagnostic_sampling_contrast(question, candidate):
@@ -1673,6 +1800,7 @@ def assess_claim_risk(
         + 2 * len(unsupported_conditions)
         + 2 * len(unsupported_pests)
         + 2 * len(unsupported_stages)
+        + 4 * int("cross_crop_pathogen_mismatch" in reasons)
         + len(missing_intent_facets)
         + 3 * len(route_violations)
         + len(reasons)
@@ -1970,8 +2098,34 @@ def _verify_answer_impl(
 
     draft_assessment = assess(draft)
     observation_method = observation_guidance(question)
-    if observation_method and (
-        observation_method.missing(draft) or observation_method.unsupported_inference(draft)
+    editor_available = editor is not None and (
+        callable(getattr(editor, "generate", None))
+        or callable(getattr(editor, "generate_with_egress", None))
+    )
+    high_risk_observation_violation = (
+        (risk_level in {"high", "regulated"} or question_type == "product_label")
+        and (
+            (observation_method is not None and observation_method.unsupported_inference(draft))
+            or bool(
+                set(_blocking_claim_reasons(draft_assessment))
+                & {
+                    "unsupported_regulated_permission",
+                    "unrequested_application_instruction",
+                    "unsupported_diagnostic_certainty",
+                    "cross_crop_pathogen_mismatch",
+                    "diagnostic_sampling_contrast_destroyed",
+                }
+            )
+        )
+    )
+    if (
+        observation_method
+        and (
+            observation_method.missing(draft)
+            or observation_method.unsupported_inference(draft)
+            or "cross_crop_pathogen_mismatch" in draft_assessment.reasons
+        )
+        and (not editor_available or high_risk_observation_violation)
     ):
         method_assessment = assess(observation_method.answer)
         if not _blocking_claim_reasons(method_assessment) and not requested_record_losses(observation_method.answer):
@@ -2220,11 +2374,16 @@ def _verify_answer_impl(
             )
         )
     )
+    observation_method_needs_review = (
+        observation_method is not None
+        and (bool(observation_method.missing(draft)) or observation_method.unsupported_inference(draft))
+    )
     skip_non_target_review = review_mode == "named_product_fidelity" or (
         selective_mode
         and decision_state.decision not in selective_decisions
         and not selective_nitrogen_amount
         and not selective_missing_decision_content
+        and not observation_method_needs_review
     )
     selective_skip_is_safe = not selective_mode or not _blocking_claim_reasons(draft_assessment)
     if skip_non_target_review and not named_product_reasons & set(draft_assessment.reasons) and selective_skip_is_safe:
@@ -2366,7 +2525,7 @@ def _verify_answer_impl(
                 fallback_applied=True,
                 draft_output=draft,
             )
-    if not draft_assessment.requires_review:
+    if not draft_assessment.requires_review and not observation_method_needs_review:
         return AnswerVerificationResult(
             answer=draft.strip(),
             triggered=False,
@@ -2902,6 +3061,7 @@ def _defect_claims(answer: str, assessment: ClaimRiskAssessment, reason: str) ->
     }.get(reason, ())
     pattern = {
         "unsupported_diagnostic_certainty": _DIAGNOSIS_ASSERTION_RE,
+        "cross_crop_pathogen_mismatch": _CLUBROOT_PATHOGEN_RE,
         "unsupported_regulated_permission": _REGULATED_ASSERTION_RE,
         "map_prior_presented_as_field_truth": _MAP_ASSERTION_RE,
         "unsupported_field_certainty": _UNSUPPORTED_CERTAINTY_RE,
@@ -3095,6 +3255,119 @@ def _protocol_failure_answer(question: str) -> str | None:
     return None
 
 
+def _extract_verified_draft_facts(
+    *,
+    draft: str,
+    question: str,
+    question_type: str,
+    evidence_text: str,
+    failed_claims: tuple[str, ...],
+    forbidden_terms: tuple[str, ...],
+    missing_intent_facets: tuple[str, ...],
+    decision_state: Any | None = None,
+) -> tuple[str, ...]:
+    """Extract concrete verified facts/facets already satisfied by the draft.
+
+    Mirrors ``decision_content_lost``, ``premise_not_preserved``, and
+    ``question_scope_lost`` checks plus multi-part coverage and grounded
+    dates/values so the editor preserves them when revising.
+    """
+    if not draft or not draft.strip():
+        return ()
+    failed_norm = {_normalize_for_matching(c) for c in failed_claims if c.strip()}
+    forbidden_lower = {term.lower() for term in forbidden_terms if term.strip()}
+
+    def _sentence_is_clean(sentence: str) -> bool:
+        norm = _normalize_for_matching(sentence)
+        if not norm or norm in failed_norm:
+            return False
+        lower = sentence.lower()
+        if any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", lower) for term in forbidden_lower):
+            return False
+        if _INTERNAL_PROCESS_RE.search(sentence) or _INTERNAL_CONTROL_CAPSULE_RE.search(sentence):
+            return False
+        return True
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", draft.strip()) if s.strip()]
+    clean_sentences = [s for s in sentences if _sentence_is_clean(s)]
+    clean_draft = " ".join(clean_sentences)
+    if len(clean_draft.split()) < 5:
+        return ()
+
+    facts: list[str] = []
+    missing_set = set(missing_intent_facets)
+
+    # 1. Satisfied intent requirements (direct mirror of decision_content_lost)
+    seen_req_names: set[str] = set()
+    for req in _intent_requirements(question, question_type):
+        seen_req_names.add(req.name)
+        if req.name in missing_set:
+            continue
+        if any(re.search(pattern, clean_draft, re.IGNORECASE) for pattern in req.patterns):
+            facts.append(req.instruction)
+    obs_method = observation_guidance(question)
+    if obs_method is not None:
+        for facet_name, facet_instruction, facet_patterns in obs_method.facets:
+            if facet_name in seen_req_names or facet_name in missing_set:
+                continue
+            if any(re.search(pattern, clean_draft, re.IGNORECASE) for pattern in facet_patterns):
+                facts.append(facet_instruction)
+
+    # 2. Satisfied premise anchors (direct mirror of premise_not_preserved)
+    if decision_state is not None:
+        for anchor in getattr(decision_state, "premise_anchors", ()):
+            if anchor.is_present(clean_draft):
+                facts.append(f"Keep premise: {anchor.description}.")
+
+    # 3. Satisfied scope anchors (direct mirror of question_scope_lost):
+    # Use the actual matched phrase from clean_draft, never an internal anchor
+    # identifier that could introduce unrelated domain terminology.
+    scope_terms: list[str] = []
+    for anchor in _active_scope_anchors(question):
+        match = re.search(anchor.answer_pattern, clean_draft, re.IGNORECASE)
+        if match:
+            term = " ".join(match.group(0).split())
+            if term and term.lower() not in {t.lower() for t in scope_terms}:
+                scope_terms.append(term)
+    if scope_terms and not facts:
+        facts.append(f"Keep the draft's scope coverage of: {', '.join(scope_terms[:4])}.")
+
+    # 4. Multi-part question coverage already answered in the draft
+    multipart_topics = (
+        (r"\blim(?:e|ing)\b", r"\blim(?:e|ing)\b|\bsoil\s+pH\b", "Keep the draft's guidance on liming / soil pH."),
+        (r"\b(?:contain\w*|sanitation|biosecurity|equipment)\b", r"\b(?:contain\w*|sanitation|clean\w*[^.]{0,40}equipment|restrict\w*[^.]{0,30}traffic)\b", "Keep the draft's containment and equipment-sanitation actions."),
+        (r"\b(?:rotat\w*|non[- ]?host)\b", r"\b(?:rotat\w*|non[- ]?host|persist|spores?)\b", "Keep the draft's rotation / spore-persistence guidance."),
+        (r"\b(?:credit|manure|previous[- ]crop)\b", r"\b(?:credit|manure|previous[- ]crop|legume)\b", "Keep the draft's nutrient-credit and history accounting."),
+        (r"\b(?:drainage|tile|leach\w*|salin\w*|sodic\w*)\b", r"\b(?:drainage|tile|leach\w*|salin\w*|sodic\w*|EC|SAR)\b", "Keep the draft's drainage / salinity / water-risk coverage."),
+    )
+    for q_pat, a_pat, bullet in multipart_topics:
+        if re.search(q_pat, question, re.IGNORECASE) and re.search(a_pat, clean_draft, re.IGNORECASE):
+            if not any(bullet.lower() == existing.lower() for existing in facts):
+                facts.append(bullet)
+
+    # 5. Concrete grounded dates and numeric values present in both source & clean draft
+    allowed_text = f"{question}\n{evidence_text}"
+    date_re = re.compile(sample_event_date_pattern(), re.IGNORECASE)
+    grounded_tokens: list[str] = []
+    for match in date_re.finditer(clean_draft):
+        token = match.group(0).strip()
+        if token.lower() in allowed_text.lower() and token.lower() not in forbidden_lower:
+            grounded_tokens.append(token)
+    for match in re.finditer(
+        r"\b\d+(?:\.\d+)?\s*(?:kg/ha|lb/ac|mg/kg|ppm|dS/m|cm|mm|km|%|L/ha|bu/ac)\b",
+        clean_draft,
+        re.IGNORECASE,
+    ):
+        token = match.group(0).strip()
+        if _normalize_for_matching(token) in _normalize_for_matching(allowed_text) and token.lower() not in forbidden_lower:
+            grounded_tokens.append(token)
+    grounded_unique = _dedupe(grounded_tokens)
+    if grounded_unique:
+        facts.append(f"Keep these grounded dates/values from the draft: {', '.join(grounded_unique[:4])}.")
+
+    return _dedupe(facts)[:8]
+
+
 def build_evidence_editor_messages(
     *,
     draft: str = "",
@@ -3113,11 +3386,36 @@ def build_evidence_editor_messages(
     rejected = "\n".join(f"- {claim}" for claim in failed_claims) or "- The prior draft was not grounded enough to use."
     forbidden = ", ".join(forbidden_terms) or "Any specific detail not present in allowed evidence"
     requirement_map = {item.name: item.instruction for item in _intent_requirements(question, question_type)}
+    obs_method = observation_guidance(question)
+    if obs_method is not None:
+        for facet_name, facet_instruction, _ in obs_method.facets:
+            requirement_map.setdefault(facet_name, facet_instruction)
     required_items = [
         f"- {requirement_map.get(name, name.replace('_', ' '))}" for name in missing_intent_facets
     ]
     required_items.extend(f"- Preserve this decisive source phrase or fact: {term}" for term in missing_evidence_terms)
     required_content = "\n".join(required_items) or "- Answer the decision requested by the user directly."
+    preserved_facts = _extract_verified_draft_facts(
+        draft=draft,
+        question=question,
+        question_type=question_type,
+        evidence_text=evidence_text,
+        failed_claims=failed_claims,
+        forbidden_terms=forbidden_terms,
+        missing_intent_facets=missing_intent_facets,
+        decision_state=decision_state,
+    )
+    preserve_block = ""
+    preserve_instruction = ""
+    if preserved_facts:
+        preserved_bullets = "\n".join(f"- {fact}" for fact in preserved_facts)
+        preserve_block = (
+            "PRESERVE THESE VERIFIED DRAFT FACTS (DO NOT OMIT THEM WHEN REVISING):\n"
+            f"{preserved_bullets}\n\n"
+        )
+        preserve_instruction = (
+            " Keep every bullet under PRESERVE THESE VERIFIED DRAFT FACTS; dropping a verified draft fact makes the revision invalid."
+        )
     handshake_block = ""
     if evidence_handshake is not None:
         handshake_block = f"\n\n{evidence_handshake.prompt_block()}"
@@ -3155,6 +3453,7 @@ def build_evidence_editor_messages(
         f"{evidence_text.strip() or 'No supporting evidence was retrieved.'}"
         f"{handshake_block}{decision_block}\n\n"
         f"{draft_block}"
+        f"{preserve_block}"
         "REJECTED CLAIMS FROM AN EARLIER DRAFT - DO NOT REPEAT OR PARAPHRASE THESE CLAIMS\n"
         f"{rejected}\n\n"
         "FORBIDDEN TERMS OR VALUES UNLESS THEY APPEAR VERBATIM IN ALLOWED EVIDENCE\n"
@@ -3163,7 +3462,8 @@ def build_evidence_editor_messages(
         f"{required_content}\n\n"
         f"RESPONSE LANGUAGE\n- Write the entire user-facing answer in {response_language}.\n\n"
         f"{editing_instruction} in at most {max_words} words. Use only the allowed evidence. "
-        "Cover every missing-content bullet explicitly and in order; an omitted bullet makes the answer invalid. "
+        "Cover every missing-content bullet explicitly and in order; an omitted bullet makes the answer invalid."
+        f"{preserve_instruction} "
         "Do not output a digit unless that exact value appears in allowed evidence. "
         "Do not name a soil component, texture, drainage class, pest, disease, pathogen, crop stage, or product unless it appears in allowed evidence. "
         "When the evidence is insufficient, state the boundary and the next observation or test instead of guessing."
@@ -3543,6 +3843,8 @@ def _risk_excerpts(answer: str, assessment: ClaimRiskAssessment) -> tuple[str, .
             or _UNSUPPORTED_CERTAINTY_RE.search(sentence)
             or ("unrequested_application_instruction" in assessment.reasons
                 and has_application_instruction(sentence))
+            or ("cross_crop_pathogen_mismatch" in assessment.reasons
+                and bool(_CLUBROOT_PATHOGEN_RE.search(sentence)))
         )
         if risky:
             excerpts.append(sentence[:500])
@@ -3564,6 +3866,9 @@ def _forbidden_terms(
         *assessment.unsupported_named_conditions,
         *assessment.unsupported_named_pests,
     ]
+    if "cross_crop_pathogen_mismatch" in assessment.reasons:
+        for match in _CLUBROOT_PATHOGEN_RE.finditer(answer):
+            terms.append(match.group(0).strip())
     if "map_prior_presented_as_field_truth" in assessment.reasons:
         ignored = {
             "likely interpretation",
@@ -3935,8 +4240,8 @@ def _intent_requirements(question: str, question_type: str) -> tuple[_IntentRequ
         add("idc_water_context", "Check wetness, drainage, salinity, roots, and the field pattern.", r"\bwet", r"\bdrain", r"\bsalinity\b", r"\bfield pattern\b")
         add("idc_management", "Emphasize IDC-tolerant varieties and validated field management rather than an assumed iron rate.", r"\bIDC[- ]tolerant\b", r"\btolerant variet", r"\bvariety tolerance\b", r"\bvarieties? with IDC tolerance\b")
     elif decision == "sulfur_nitrogen_differential":
-        add("sulfur_young_growth", "State that sulfur deficiency tends to be clearest in younger growth and can disrupt flowering.", r"\bsul(?:f|ph)ur\b[^.]{0,55}\b(?:young|new)\w* (?:leaves|growth)\b", r"\b(?:young|new)\w* (?:leaves|growth)\b[^.]{0,55}\bsul(?:f|ph)ur\b")
-        add("nitrogen_old_growth", "State that mobile nitrogen deficiency usually appears first on older or lower leaves.", r"\bnitrogen\b[^.]{0,55}\b(?:older|lower) leaves\b", r"\b(?:older|lower) leaves\b[^.]{0,55}\bnitrogen\b")
+        add("sulfur_young_growth", "State that sulfur deficiency tends to be clearest in younger growth and can disrupt flowering.", r"\bsul(?:f|ph)ur\b[^.]{0,115}\b(?:young|new)\w*(?:\s+upper)?\s+(?:leaves|growth)\b", r"\b(?:young|new)\w*(?:\s+upper)?\s+(?:leaves|growth)\b[^.]{0,115}\bsul(?:f|ph)ur\b")
+        add("nitrogen_old_growth", "State that mobile nitrogen deficiency usually appears first on older or lower leaves.", r"\bnitrogen\b[^.]{0,115}\b(?:older|lower)\s+(?:leaves|growth)\b", r"\b(?:older|lower)\s+(?:leaves|growth)\b[^.]{0,115}\bnitrogen\b")
         add("sulfur_field_risk", "Use field uniformity, texture, organic matter, rainfall, and fertilizer history.", r"\bfield pattern\b", r"\borganic matter\b", r"\brainfall\b", r"\bfertilizer history\b")
         add("sulfur_sampling", "Compare affected and normal areas with representative soil and tissue samples.", r"\baffected and (?:normal|unaffected)\b", r"\btissue (?:sample|test)\b", r"\bsoil (?:sample|test)\b")
     elif decision == "fruit_set_diagnostic":
