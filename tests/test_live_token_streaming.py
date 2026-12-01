@@ -172,7 +172,8 @@ def test_low_and_medium_risk_turns_stream_tokens_live_without_duplicates(
     expected_risk: str,
 ) -> None:
     assert local_tools.route_question(question)["route"]["risk_level"] == expected_risk
-    allow_finish = threading.Event()
+    first_received = threading.Event()
+    second_received = threading.Event()
     turn_finished = threading.Event()
 
     def fake_run_turn(**kwargs: Any) -> dict[str, Any]:
@@ -180,8 +181,9 @@ def test_low_and_medium_risk_turns_stream_tokens_live_without_duplicates(
         cb = getattr(profiler, "on_token_progress", None)
         assert callable(cb)
         cb({"text": "First live chunk. ", "generation_tokens": 1, "generation_tps": 42.0})
-        assert allow_finish.wait(timeout=5.0), "client never received first live token before run_turn finished"
+        assert first_received.wait(timeout=5.0), "client never received first live token before run_turn finished"
         cb({"text": "Second live chunk.", "generation_tokens": 16, "generation_tps": 45.5})
+        assert second_received.wait(timeout=5.0), "client never received second live token before run_turn finished"
         turn_finished.set()
         return {
             "turn_id": "turn-live-clean",
@@ -199,7 +201,10 @@ def test_low_and_medium_risk_turns_stream_tokens_live_without_duplicates(
     def on_event(event_name: str, payload: dict[str, Any]) -> None:
         if event_name == "generation.token" and not turn_finished.is_set():
             live_before_finish.append(str(payload.get("token") or ""))
-            allow_finish.set()
+            if len(live_before_finish) == 1:
+                first_received.set()
+            elif len(live_before_finish) == 2:
+                second_received.set()
 
     status_code, events = asyncio.run(
         _stream_asgi_sse(
@@ -210,7 +215,7 @@ def test_low_and_medium_risk_turns_stream_tokens_live_without_duplicates(
         )
     )
     assert status_code == 200
-    assert live_before_finish == ["First live chunk. "]
+    assert live_before_finish == ["First live chunk. ", "Second live chunk."]
     token_chunks = [payload["token"] for name, payload in events if name == "generation.token"]
     assert "".join(token_chunks) == "First live chunk. Second live chunk."
     assert not any(name == "answer.replaced" for name, _ in events)

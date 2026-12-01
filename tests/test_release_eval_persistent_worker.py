@@ -355,19 +355,46 @@ for line in sys.stdin:
     assert not pool._workers
 
 
-def test_core_608_registry_dry_run_for_e2b_and_e4b():
-    registry = load_registry(CORE_608_REGISTRY)
-    assert registry["suite_id"] == "open_agronomy_core_608_v1"
-    assert registry["deduplicate_questions"] is True
-    assert [s["id"] for s in registry["suites"]] == [
+def test_core_608_registry_dry_run_for_e2b_and_e4b(tmp_path: Path):
+    raw_registry = json.loads(CORE_608_REGISTRY.read_text(encoding="utf-8"))
+    assert raw_registry["suite_id"] == "open_agronomy_core_608_v1"
+    assert raw_registry["deduplicate_questions"] is True
+    assert [s["id"] for s in raw_registry["suites"]] == [
         "release_harness_v2",
         "successor_development",
         "scientific_reference",
         "cca_repaired_reference",
         "refusal_crop_scope_regressions",
     ]
-    assert registry["arms"] == ["raw_model", "production_full"]
-    assert registry["profiles"]["release"]["trials"] == 2
+    assert raw_registry["arms"] == ["raw_model", "production_full"]
+    assert raw_registry["profiles"]["release"]["trials"] == 2
+
+    missing_inputs = [
+        suite["path"]
+        for suite in raw_registry["suites"]
+        if not (ROOT / suite["path"]).is_file()
+    ]
+    if missing_inputs:
+        # Clean checkouts omit gitignored private prepared evaluation inputs under outputs/.
+        # Verify the canonical registry fails closed when private inputs are absent, then
+        # exercise the full E2B/E4B dry-run CLI against the checked-in suite subset.
+        with pytest.raises(ValueError, match="missing or escaped registry input"):
+            load_registry(CORE_608_REGISTRY)
+        available_suites = [
+            suite
+            for suite in raw_registry["suites"]
+            if (ROOT / suite["path"]).is_file()
+        ]
+        assert available_suites, "expected checked-in suites in CORE_608_REGISTRY"
+        registry_path = tmp_path / "core_608_checked_in_subset.json"
+        registry_path.write_text(
+            json.dumps({**raw_registry, "suites": available_suites}),
+            encoding="utf-8",
+        )
+        load_registry(registry_path)
+    else:
+        registry_path = CORE_608_REGISTRY
+        load_registry(registry_path)
 
     for model_cfg_arg, expected_model_id in (
         ([], "gemma-4-e2b-it"),
@@ -381,7 +408,7 @@ def test_core_608_registry_dry_run_for_e2b_and_e4b():
                 sys.executable,
                 str(ROOT / "scripts/run_release_evaluation.py"),
                 "--registry",
-                str(CORE_608_REGISTRY),
+                str(registry_path),
                 "--profile",
                 "release",
                 "--process-policy",
@@ -399,15 +426,21 @@ def test_core_608_registry_dry_run_for_e2b_and_e4b():
         dry = json.loads(proc.stdout)
         assert dry["suite_id"] == "open_agronomy_core_608_v1"
         assert dry["model"]["id"] == expected_model_id
-        assert dry["counts"]["cases"] == 608
-        assert dry["counts"]["observations"] == 2432
         assert dry["execution_policy"]["process_policy"] == "persistent_worker"
         assert dry["sampling"]["process_policy"] == "persistent_worker"
         assert dry["sampling"]["raw_model_max_tokens"] == 1280
         assert dry["execution_deduplication"]["enabled"] is True
-        assert dry["execution_deduplication"]["gross_model_rows"] == 2432
-        assert dry["execution_deduplication"]["unique_model_executions"] == 2420
-        assert dry["execution_deduplication"]["deduplicated_alias_rows"] == 12
+        if missing_inputs:
+            assert dry["counts"]["cases"] > 0
+            assert dry["counts"]["observations"] == dry["counts"]["cases"] * 4
+            assert dry["execution_deduplication"]["gross_model_rows"] == dry["counts"]["observations"]
+            assert dry["execution_deduplication"]["unique_model_executions"] <= dry["counts"]["observations"]
+        else:
+            assert dry["counts"]["cases"] == 608
+            assert dry["counts"]["observations"] == 2432
+            assert dry["execution_deduplication"]["gross_model_rows"] == 2432
+            assert dry["execution_deduplication"]["unique_model_executions"] == 2420
+            assert dry["execution_deduplication"]["deduplicated_alias_rows"] == 12
 
 
 def test_persistent_worker_resume_completes_cleanly_and_passes_retention(
