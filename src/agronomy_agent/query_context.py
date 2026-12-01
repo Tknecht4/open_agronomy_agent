@@ -117,24 +117,58 @@ _CROP_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("apple", ("apple", "apples", "orchard", "pommier", "pommiers", "verger")),
     ("barley", ("barley", "orge")),
     ("blueberry", ("blueberry", "blueberries", "bleuet", "bleuets")),
+    (
+        "brassica",
+        (
+            "brassica",
+            "brassicas",
+            "crucifer",
+            "crucifers",
+            "crucifere",
+            "crucifères",
+            "cole crop",
+            "cole crops",
+            "cabbage",
+            "cabbages",
+            "broccoli",
+            "cauliflower",
+            "brussels sprout",
+            "brussels sprouts",
+            "kale",
+            "radish",
+            "radishes",
+            "turnip",
+            "turnips",
+            "rutabaga",
+            "rutabagas",
+            "bok choy",
+            "kohlrabi",
+            "camelina",
+        ),
+    ),
     ("canola", ("canola", "rapeseed", "colza")),
+    ("carrot", ("carrot", "carrots", "carotte", "carottes")),
     ("chickpea", ("chickpea", "garbanzo", "pois chiche", "pois chiches")),
     ("corn", ("corn", "maize", "maïs")),
     ("cotton", ("cotton",)),
     ("cucumber", ("cucumber", "cucumbers", "concombre", "concombres")),
     ("dry bean", ("dry bean", "dry beans", "navy bean", "pinto bean")),
-    ("field pea", ("field pea", "field peas", "pois de grande culture", "pois de champ")),
+    ("field pea", ("field pea", "field peas", "pea", "peas", "pois de grande culture", "pois de champ")),
     ("field vegetables", ("field vegetable", "field vegetables", "légume de plein champ", "légumes de plein champ", "culture maraîchère", "cultures maraîchères")),
+    ("flax", ("flax", "linseed")),
     ("grape", ("grape", "grapes", "vineyard")),
     ("haskap", ("haskap", "haskaps", "honeyberry", "honeyberries", "camerise", "camerises")),
     ("leafy greens", ("leafy green", "leafy greens")),
     ("lettuce", ("lettuce",)),
     ("lentil", ("lentil", "lentils", "lentille", "lentilles")),
+    ("mustard", ("mustard", "mustards", "moutarde")),
     ("oat", ("oat", "oats", "avoine")),
+    ("onion", ("onion", "onions")),
     ("peanut", ("peanut", "peanuts")),
     ("pepper", ("pepper", "peppers")),
     ("potato", ("potato", "potatoes", "pomme de terre", "pommes de terre")),
     ("rice", ("rice",)),
+    ("rye", ("rye",)),
     ("sorghum", ("sorghum", "milo", "sorghum-sudan", "sorghum sudan", "sorghum-sudangrass", "sorghum sudangrass", "sudangrass", "sudan grass")),
     ("soybean", ("soybean", "soybeans", "soya")),
     ("strawberry", ("strawberry", "strawberries")),
@@ -142,24 +176,40 @@ _CROP_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("sugar beet", ("sugar beet", "sugar beets")),
     ("sunflower", ("sunflower", "sunflowers")),
     ("tomato", ("tomato", "tomatoes")),
+    ("triticale", ("triticale",)),
     ("wheat", ("wheat", "blé", "ble")),
 )
 _SPECIALTY_CROPS = {
     "almond",
     "apple",
     "blueberry",
+    "carrot",
     "cucumber",
     "field vegetables",
     "grape",
     "haskap",
     "leafy greens",
     "lettuce",
+    "onion",
     "pepper",
     "potato",
     "spinach",
     "strawberry",
     "tomato",
 }
+_BRASSICA_HOST_CROPS = frozenset({"canola", "mustard", "brassica"})
+_BRASSICA_HOST_TEXT_RE = re.compile(
+    r"\b(?:canola|rapeseed|colza|mustards?|brassicas?|crucifers?|crucif[eè]res?|"
+    r"cole crops?|cabbages?|broccoli|cauliflower|brussels? sprouts?|kale|"
+    r"radish(?:es)?|turnips?|rutabagas?|bok choy|kohlrabi|camelina)\b",
+    re.IGNORECASE,
+)
+_CLUBROOT_PATHOGEN_RE = re.compile(
+    r"\b(?:clubroot|plasmodiophora|hernie des crucif[eè]res)\b",
+    re.IGNORECASE,
+)
+_BRASSICA_BLACKLEG_RE = re.compile(r"\bblackleg\b", re.IGNORECASE)
+_BROAD_CROP_GROUPS = frozenset({"field crops", "forages", "forage", "cereals", "pulses", "pulse crops", "oilseeds"})
 
 _SOURCE_GROUNDED_PATTERNS = (
     r"\busing only (?:the )?(?:supplied|provided|following)\b",
@@ -450,6 +500,79 @@ def extract_field_graph_terms(field_context: dict[str, Any] | None) -> tuple[str
     return tuple(terms)
 
 
+def _doc_identity_text(doc: Any) -> str:
+    return " ".join(
+        [
+            str(getattr(doc, "doc_id", "")),
+            str(getattr(doc, "source_id", "")),
+            str(getattr(doc, "title", "")),
+            " ".join(str(item) for item in getattr(doc, "tags", ()) or ()),
+        ]
+    ).lower()
+
+
+def brassica_pathogen_rejection_reason(
+    doc: Any,
+    query_text: str,
+    *,
+    query_crops: Iterable[str] = (),
+) -> str | None:
+    """Reject host-restricted brassica/crucifer pathogen chunks unless host or pathogen fits.
+
+    Clubroot (*Plasmodiophora brassicae*) and canola/brassica blackleg chunks
+    must never contaminate non-brassica crop queries (e.g. carrot, potato,
+    wheat, corn, soybean, pea) or crop-unspecified symptom queries (e.g.
+    "swollen roots", "galls", "wilting" with no crop named). Brassica/crucifer
+    host queries (canola, mustard, cabbage, broccoli, etc.) and explicit
+    pathogen queries continue to retrieve them normally.
+    """
+
+    identity = _doc_identity_text(doc)
+    crops_set = {str(crop).strip().lower() for crop in query_crops if str(crop).strip()}
+    if not crops_set and query_text:
+        crops_set = set(_extract_crops(query_text.lower()))
+    has_brassica_host = bool(
+        (crops_set & _BRASSICA_HOST_CROPS) or _BRASSICA_HOST_TEXT_RE.search(query_text)
+    )
+    if _CLUBROOT_PATHOGEN_RE.search(identity):
+        if _CLUBROOT_PATHOGEN_RE.search(query_text) or has_brassica_host:
+            return None
+        return "brassica_pathogen_crop_mismatch" if crops_set else "brassica_pathogen_crop_unspecified"
+    if _BRASSICA_BLACKLEG_RE.search(identity) and _BRASSICA_HOST_TEXT_RE.search(identity):
+        if _BRASSICA_BLACKLEG_RE.search(query_text) or has_brassica_host:
+            return None
+        return "brassica_pathogen_crop_mismatch" if crops_set else "brassica_pathogen_crop_unspecified"
+    return None
+
+
+def _is_subdivision_scoped_applied_doc(doc: Any) -> bool:
+    if str(getattr(doc, "source_type", "")).lower() != "applied_guidance":
+        return False
+    raw_doc_jurisdictions = tuple(getattr(doc, "jurisdictions", ()) or ())
+    _, doc_subdivisions = _normalize_jurisdiction_scope(raw_doc_jurisdictions)
+    if not doc_subdivisions:
+        return False
+    raw_doc_jurisdiction_set = {
+        str(value).strip().casefold()
+        for value in raw_doc_jurisdictions
+        if str(value).strip()
+    }
+    corpus_path_lower = str(getattr(doc, "corpus_path", "") or "").lower()
+    explicitly_neutral = bool(
+        raw_doc_jurisdiction_set & {"not_jurisdiction_specific", "global", "general", "universal"}
+        or "project_context" in corpus_path_lower
+        or "project_decisive" in corpus_path_lower
+        or "foundations" in corpus_path_lower
+    )
+    return not explicitly_neutral
+
+
+def _is_jurisdiction_neutral_applied_doc(doc: Any) -> bool:
+    if str(getattr(doc, "source_type", "")).lower() != "applied_guidance":
+        return False
+    return not _is_subdivision_scoped_applied_doc(doc)
+
+
 def filter_docs_for_query(
     docs: Iterable[Any],
     signals: QueryContextSignals,
@@ -464,6 +587,23 @@ def filter_docs_for_query(
             dropped.append({"doc_id": str(getattr(doc, "doc_id", "")), "reason": reason})
         else:
             kept.append(doc)
+    # On unlocalized general queries (no province/state, country, or regional
+    # anchor), prevent narrow provincial bulletins from hijacking the prompt
+    # once jurisdiction-neutral applied guidance already covers the topic.
+    unlocalized_query = not (signals.jurisdictions or signals.country or signals.regional_terms)
+    if unlocalized_query and any(_is_jurisdiction_neutral_applied_doc(doc) for doc in kept):
+        refined: list[Any] = []
+        for doc in kept:
+            if _is_subdivision_scoped_applied_doc(doc):
+                dropped.append(
+                    {
+                        "doc_id": str(getattr(doc, "doc_id", "")),
+                        "reason": "unscoped_provincial_displaced_by_general",
+                    }
+                )
+            else:
+                refined.append(doc)
+        kept = refined
     return EvidenceFitResult(docs=tuple(kept), dropped=tuple(dropped))
 
 
@@ -939,6 +1079,14 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
         ):
             return "jurisdiction_too_specific"
 
+    brassica_rejection = brassica_pathogen_rejection_reason(
+        doc,
+        signals.query_text,
+        query_crops=signals.crops,
+    )
+    if brassica_rejection is not None:
+        return brassica_rejection
+
     title_crops = set(_extract_crops(title_tags))
     declared_crops = {
         crop
@@ -947,13 +1095,31 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
         if crop and crop not in _GENERIC_CROP_CONTEXT and crop not in _CROP_SCOPE_WILDCARDS
     }
     doc_crops = title_crops | declared_crops
+    if (
+        source_type == "applied_guidance"
+        and not (signals.jurisdictions or signals.country or signals.regional_terms)
+        and not signals.crops
+        and _is_subdivision_scoped_applied_doc(doc)
+    ):
+        specific_title_crops = title_crops - _BROAD_CROP_GROUPS
+        specific_doc_crops = doc_crops - _BROAD_CROP_GROUPS
+        has_broad_crop_group = bool(doc_crops & _BROAD_CROP_GROUPS)
+        if (specific_title_crops and len(specific_title_crops) <= 2) or (
+            specific_doc_crops and len(specific_doc_crops) <= 2 and not has_broad_crop_group
+        ):
+            return "unscoped_provincial_crop_bulletin"
     generic_specialty_doc = "specialty crop" in title_tags or "specialty-crop" in title_tags or "vegetable" in title_tags
     specialty_query = bool(set(signals.crops) & _SPECIALTY_CROPS)
+    brassica_clubroot_compatible = bool(
+        _CLUBROOT_PATHOGEN_RE.search(_doc_identity_text(doc))
+        and (set(signals.crops) & _BRASSICA_HOST_CROPS)
+    )
     if (
         signals.crops
         and doc_crops
         and doc_crops.isdisjoint(signals.crops)
         and not (generic_specialty_doc and specialty_query)
+        and not brassica_clubroot_compatible
         and not named_regional_product_interpretation
     ):
         return "crop_mismatch"
@@ -963,6 +1129,7 @@ def _doc_rejection_reason(doc: Any, signals: QueryContextSignals, *, primary_int
         and signals.primary_crop not in doc_crops
         and str(primary_intent or "") in {"plant_health", "product_label", "crop_management"}
         and not (generic_specialty_doc and specialty_query)
+        and not brassica_clubroot_compatible
         and not named_regional_product_interpretation
     ):
         return "primary_crop_mismatch"
