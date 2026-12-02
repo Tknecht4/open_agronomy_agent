@@ -104,6 +104,7 @@ def _required_download_bytes(
     catalog_path: str | Path,
     releases_manifest_path: str | Path,
     include_mmproj: bool,
+    include_mtp_draft: bool = True,
 ) -> int:
     spec = find_catalog_model(model_id, catalog_path=catalog_path)
     if spec is None:
@@ -127,6 +128,16 @@ def _required_download_bytes(
             )
         except LocalModelSnapshotUnavailable:
             required += spec.mmproj.bytes
+    if include_mtp_draft and spec.mtp_draft is not None:
+        mtp_path = models_dir(app_data_dir) / spec.model_id / spec.mtp_draft.filename
+        try:
+            verify_gguf_file(
+                mtp_path,
+                expected_sha256=spec.mtp_draft.sha256,
+                expected_bytes=spec.mtp_draft.bytes,
+            )
+        except LocalModelSnapshotUnavailable:
+            required += spec.mtp_draft.bytes
     try:
         resolve_llama_server_binary(
             app_data_dir=app_data_dir,
@@ -151,6 +162,7 @@ def install_model(
     catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
     releases_manifest_path: str | Path = DEFAULT_RELEASES_MANIFEST,
     include_mmproj: bool = False,
+    include_mtp_draft: bool = True,
 ) -> None:
     """Download and SHA-256 verify both pinned ``llama-server`` and the target catalog GGUF."""
 
@@ -173,6 +185,7 @@ def install_model(
             catalog_path=catalog_path,
             releases_manifest_path=releases_manifest_path,
             include_mmproj=include_mmproj,
+            include_mtp_draft=include_mtp_draft,
         )
         if required and shutil.disk_usage(target_models_dir).free < required + _DOWNLOAD_RESERVE:
             needed_gb = (required + _DOWNLOAD_RESERVE) / 10**9
@@ -194,6 +207,7 @@ def install_model(
                 app_data_dir=target_app_data,
                 catalog_path=catalog_path,
                 include_mmproj=include_mmproj,
+                include_mtp_draft=include_mtp_draft,
             )
         except (LocalModelSnapshotUnavailable, ValueError, RuntimeError, OSError) as exc:
             raise ModelInstallError(

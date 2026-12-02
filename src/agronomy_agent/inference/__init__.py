@@ -8,6 +8,7 @@ from agronomy_agent.inference.binary_installer import (
     VerifiedBinary,
     catalog_mmproj_local_path,
     catalog_model_local_path,
+    catalog_mtp_draft_local_path,
     default_app_data_dir,
     detect_platform_key,
     discover_drop_in_ggufs,
@@ -30,6 +31,7 @@ from agronomy_agent.inference.llama_server_manager import (
     LlamaServerManager,
     ServerHandle,
     build_server_command,
+    is_mtp_draft_active,
     resolve_external_llm_api_key,
     resolve_external_llm_base_url,
 )
@@ -40,6 +42,7 @@ from agronomy_agent.inference.protocol import (
     LLMBackend,
     LlamaServerModelSpec,
     MmprojSpec,
+    MtpDraftSpec,
 )
 
 __all__ = [
@@ -52,6 +55,7 @@ __all__ = [
     "LlamaServerManager",
     "LlamaServerModelSpec",
     "MmprojSpec",
+    "MtpDraftSpec",
     "OpenAICompatibleGenerator",
     "PlatformReleaseAsset",
     "RUNTIME_IDENTITY_SCHEMA",
@@ -60,6 +64,7 @@ __all__ = [
     "build_server_command",
     "catalog_mmproj_local_path",
     "catalog_model_local_path",
+    "catalog_mtp_draft_local_path",
     "default_app_data_dir",
     "detect_platform_key",
     "discover_drop_in_ggufs",
@@ -67,6 +72,7 @@ __all__ = [
     "find_catalog_model",
     "has_nvidia_gpu",
     "install_llama_server_binary",
+    "is_mtp_draft_active",
     "load_model_catalog",
     "load_releases_manifest",
     "models_dir",

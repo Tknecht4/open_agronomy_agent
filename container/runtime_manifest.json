@@ -1,8 +1,8 @@
 {
   "schema_version": "open_agronomy_agent.edge_runtime_manifest.v1",
-  "generated_at": "2026-12-01T03:25:43+00:00",
+  "generated_at": "2026-12-02T00:11:24+00:00",
   "status": "pass",
-  "contract_sha256": "6389eab1e1b32c069faab8b50332071221a0d7db0f47c9443584466249b8a141",
+  "contract_sha256": "4f4d5b806d2fce15fe410fb8fe08054ab72ec2ee0c2f17c98ecddaa7e55e35a3",
   "image_contract": {
     "containerfile": "Containerfile",
     "application_port": 8080,
@@ -408,8 +408,8 @@
     {
       "path": "src/agronomy_agent",
       "file_count": 215,
-      "bytes": 5933570,
-      "sha256": "f4c45b8823467a32d57b716d1004192092928e4eec5e0bc47a2439dc2bd07d93"
+      "bytes": 6012139,
+      "sha256": "df1abe465d210ab5a7fafdea5259047ffde69d34cda8708e897eb9fb981d4484"
     },
     {
       "path": "frontend/src",
@@ -432,14 +432,14 @@
     {
       "path": "scripts",
       "file_count": 126,
-      "bytes": 1829260,
-      "sha256": "d483ca175d24ef189f58c4aa4299ccaa13d757389ef585ad84553397ec41edcb"
+      "bytes": 1831563,
+      "sha256": "9b45356791185f2520014e440bd092634fc90d78b172911aa8a84c8da12ce48b"
     },
     {
       "path": "configs",
       "file_count": 86,
-      "bytes": 396796,
-      "sha256": "ca9b8af1539b50538f26037493011fd170231f9b1b6aa9decd6ee1c695781a04"
+      "bytes": 397573,
+      "sha256": "1830e54fab0c2e85689683afde5080fa9cdd6642b8b4281d9e151d54a715f447"
     },
     {
       "path": "data/manifests",
@@ -462,8 +462,8 @@
     {
       "path": "docs/public",
       "file_count": 103,
-      "bytes": 9775821,
-      "sha256": "c3a21db989337cd8ad98a80329367a0b68fedfd22f80c12e9dc0b528e4757852"
+      "bytes": 9776341,
+      "sha256": "4a1497bd445ecbc5a62e9bb7e2cb07bfd4e99839d322802922d792e7686bc0b0"
     }
   ],
   "geo_cache_seed": {
@@ -492,14 +492,14 @@
     {
       "path": "configs/model.yaml",
       "role": "runtime_control",
-      "bytes": 1678,
-      "sha256": "112c1435097493af1ebd6f7a33e58f94deec73d5f7b77e1447f0d4ed6d3164a9"
+      "bytes": 1744,
+      "sha256": "757d2e85ef15e3bb4fa38293cdfbc7259f74b0edaf9fa6722cc14b79de3e34f0"
     },
     {
       "path": "configs/runtime_profiles.json",
       "role": "runtime_control",
       "bytes": 1778,
-      "sha256": "b2387862e38d4f8fa3b098a38bbc2b09d076cb601205c0ef1f8b7fee600b0771"
+      "sha256": "3065a24fb4aae4f8ec34a26ac869ccabe26d5b693c4e425b40500ec0ff0454c3"
     },
     {
       "path": "LICENSE",

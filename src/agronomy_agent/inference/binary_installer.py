@@ -27,6 +27,7 @@ from agronomy_agent.inference.protocol import (
     DropInModelSpec,
     LlamaServerModelSpec,
     MmprojSpec,
+    MtpDraftSpec,
 )
 from agronomy_agent.model_errors import LocalModelSnapshotUnavailable
 from agronomy_agent.paths import repo_path
@@ -865,6 +866,21 @@ def load_model_catalog(
                 optional=bool(mmproj_raw.get("optional", True)),
             )
 
+        mtp_raw = row.get("mtp_draft")
+        mtp_draft: MtpDraftSpec | None = None
+        if mtp_raw is not None:
+            if not isinstance(mtp_raw, dict):
+                raise ValueError(f"Invalid mtp_draft entry for {model_id!r}")
+            mtp_draft = MtpDraftSpec(
+                filename=_validate_filename(mtp_raw.get("filename"), field_name="mtp_draft.filename"),
+                bytes=_validate_positive_int(mtp_raw.get("bytes"), field_name="mtp_draft.bytes"),
+                sha256=_validate_sha256(mtp_raw.get("sha256"), field_name="mtp_draft.sha256"),
+                draft_n_max=_validate_positive_int(
+                    mtp_raw.get("draft_n_max", 3), field_name="mtp_draft.draft_n_max"
+                ),
+                optional=bool(mtp_raw.get("optional", True)),
+            )
+
         defaults = row.get("runtime_defaults") if isinstance(row.get("runtime_defaults"), dict) else {}
         specs.append(
             CatalogModelSpec(
@@ -882,6 +898,7 @@ def load_model_catalog(
                 bytes=_validate_positive_int(row.get("bytes"), field_name="bytes"),
                 sha256=_validate_sha256(row.get("sha256"), field_name="sha256"),
                 mmproj=mmproj,
+                mtp_draft=mtp_draft,
                 recommended_min_ram_gb=int(row.get("recommended_min_ram_gb", 8)),
                 context_size=int(defaults.get("context_size", 8192)),
                 kv_cache_type=str(defaults.get("kv_cache_type", "f16")).strip().lower(),
@@ -969,18 +986,33 @@ def catalog_mmproj_local_path(spec: CatalogModelSpec, *, app_data_dir: str | Pat
     return models_dir(app_data_dir) / spec.model_id / spec.mmproj.filename
 
 
+def catalog_mtp_draft_local_path(spec: CatalogModelSpec, *, app_data_dir: str | Path | None = None) -> Path | None:
+    """Return the canonical on-disk path for a catalog model's optional MTP draft GGUF."""
+
+    if spec.mtp_draft is None:
+        return None
+    return models_dir(app_data_dir) / spec.model_id / spec.mtp_draft.filename
+
+
 def resolve_local_gguf(
     model_id_or_path: str | Path,
     *,
     app_data_dir: str | Path | None = None,
     catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
     require_mmproj: bool = False,
+    use_mtp_draft: bool = True,
+    require_mtp_draft: bool = False,
+    mtp_draft_n_max: int | None = None,
 ) -> LlamaServerModelSpec:
     """Resolve and verify a local GGUF (pinned catalog entry or user drop-in path)."""
 
     raw = str(model_id_or_path).strip()
     if not raw:
         raise LocalModelSnapshotUnavailable("Model identifier or GGUF path must be non-empty.")
+
+    if mtp_draft_n_max is not None:
+        if isinstance(mtp_draft_n_max, bool) or not isinstance(mtp_draft_n_max, int) or mtp_draft_n_max <= 0:
+            raise ValueError("mtp_draft_n_max must be a positive integer")
 
     spec = find_catalog_model(raw, catalog_path=catalog_path)
     if spec is not None:
@@ -1004,6 +1036,37 @@ def resolve_local_gguf(
                 raise LocalModelSnapshotUnavailable(
                     f"Required mmproj file {spec.mmproj.filename} is missing for {spec.model_id}."
                 )
+
+        mtp_draft_path: Path | None = None
+        mtp_draft_sha: str | None = None
+        mtp_draft_bytes: int | None = None
+        resolved_mtp_n_max = 3
+        if use_mtp_draft or require_mtp_draft:
+            if spec.mtp_draft is not None:
+                candidate_mtp = catalog_mtp_draft_local_path(spec, app_data_dir=app_data_dir)
+                if candidate_mtp is not None and candidate_mtp.is_file():
+                    verify_gguf_file(
+                        candidate_mtp,
+                        expected_sha256=spec.mtp_draft.sha256,
+                        expected_bytes=spec.mtp_draft.bytes,
+                    )
+                    mtp_draft_path = candidate_mtp.resolve()
+                    mtp_draft_sha = spec.mtp_draft.sha256
+                    mtp_draft_bytes = spec.mtp_draft.bytes
+                    resolved_mtp_n_max = (
+                        int(mtp_draft_n_max)
+                        if mtp_draft_n_max is not None
+                        else int(spec.mtp_draft.draft_n_max)
+                    )
+                elif require_mtp_draft:
+                    raise LocalModelSnapshotUnavailable(
+                        f"Required MTP draft file {spec.mtp_draft.filename} is missing for {spec.model_id}."
+                    )
+            elif require_mtp_draft:
+                raise LocalModelSnapshotUnavailable(
+                    f"Catalog model {spec.model_id} does not define an MTP draft GGUF."
+                )
+
         return LlamaServerModelSpec(
             model_id=spec.model_id,
             gguf_path=gguf_path.resolve(),
@@ -1014,6 +1077,10 @@ def resolve_local_gguf(
             mmproj_path=mmproj_path,
             mmproj_expected_sha256=mmproj_sha,
             mmproj_expected_bytes=mmproj_bytes,
+            mtp_draft_path=mtp_draft_path,
+            mtp_draft_expected_sha256=mtp_draft_sha,
+            mtp_draft_expected_bytes=mtp_draft_bytes,
+            mtp_draft_n_max=resolved_mtp_n_max,
             context_size=spec.context_size,
             kv_cache_type=spec.kv_cache_type,
             flash_attention=spec.flash_attention,
@@ -1055,9 +1122,12 @@ def discover_drop_in_ggufs(
         return ()
     _, catalog_models = load_model_catalog(catalog_path)
     catalog_filenames = {spec.filename for spec in catalog_models}
+    catalog_filenames.update(
+        spec.mtp_draft.filename for spec in catalog_models if spec.mtp_draft is not None
+    )
     discovered: list[DropInModelSpec] = []
     for path in sorted(root.glob("*.gguf")):
-        if not path.is_file() or path.name.lower().startswith("mmproj"):
+        if not path.is_file() or path.name.lower().startswith(("mmproj", "mtp-")):
             continue
         if path.name in catalog_filenames:
             continue
@@ -1084,6 +1154,7 @@ def download_catalog_model(
     app_data_dir: str | Path | None = None,
     catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
     include_mmproj: bool = False,
+    include_mtp_draft: bool = True,
 ) -> LlamaServerModelSpec:
     """Anonymously download (``token=False``) and SHA-256 verify a pinned catalog GGUF."""
 
@@ -1123,10 +1194,14 @@ def download_catalog_model(
     _ensure_file(spec.filename, spec.sha256, spec.bytes)
     if include_mmproj and spec.mmproj is not None:
         _ensure_file(spec.mmproj.filename, spec.mmproj.sha256, spec.mmproj.bytes)
+    if include_mtp_draft and spec.mtp_draft is not None:
+        _ensure_file(spec.mtp_draft.filename, spec.mtp_draft.sha256, spec.mtp_draft.bytes)
 
     return resolve_local_gguf(
         spec.model_id,
         app_data_dir=app_data_dir,
         catalog_path=catalog_path,
         require_mmproj=include_mmproj and spec.mmproj is not None,
+        use_mtp_draft=include_mtp_draft,
+        require_mtp_draft=include_mtp_draft and spec.mtp_draft is not None,
     )

@@ -53,6 +53,17 @@ class MmprojSpec:
 
 
 @dataclass(frozen=True)
+class MtpDraftSpec:
+    """Optional Multi-Token Prediction (MTP) drafter GGUF pinned alongside a catalog model."""
+
+    filename: str
+    bytes: int
+    sha256: str
+    draft_n_max: int = 3
+    optional: bool = True
+
+
+@dataclass(frozen=True)
 class CatalogModelSpec:
     """Pinned GGUF model entry from ``configs/model_catalog.json``."""
 
@@ -70,6 +81,7 @@ class CatalogModelSpec:
     bytes: int
     sha256: str
     mmproj: MmprojSpec | None = None
+    mtp_draft: MtpDraftSpec | None = None
     recommended_min_ram_gb: int = 8
     context_size: int = 8192
     kv_cache_type: str = "f16"
@@ -107,6 +119,10 @@ class LlamaServerModelSpec:
     mmproj_path: Path | None = None
     mmproj_expected_sha256: str | None = None
     mmproj_expected_bytes: int | None = None
+    mtp_draft_path: Path | None = None
+    mtp_draft_expected_sha256: str | None = None
+    mtp_draft_expected_bytes: int | None = None
+    mtp_draft_n_max: int = 3
     context_size: int = 8192
     kv_cache_type: str = "f16"
     flash_attention: bool = True

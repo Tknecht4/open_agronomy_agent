@@ -31,6 +31,8 @@ def _gguf_artifact_manifest(
     gguf_path: Path,
     binary_path: Path | None = None,
     mmproj_path: Path | None = None,
+    mtp_draft_path: Path | None = None,
+    mtp_draft_active: bool = False,
 ) -> dict[str, Any]:
     resolved_gguf = gguf_path.resolve(strict=True)
     if not resolved_gguf.is_file():
@@ -56,6 +58,19 @@ def _gguf_artifact_manifest(
                 "sha256": mmproj_sha,
             }
         )
+    mtp_draft_sha: str | None = None
+    resolved_mtp: Path | None = None
+    if mtp_draft_active and mtp_draft_path is not None and mtp_draft_path.is_file():
+        resolved_mtp = mtp_draft_path.resolve(strict=True)
+        mtp_draft_sha = sha256_file_verified(resolved_mtp)
+        files.append(
+            {
+                "role": "mtp_draft_gguf",
+                "path": resolved_mtp.name,
+                "bytes": resolved_mtp.stat().st_size,
+                "sha256": mtp_draft_sha,
+            }
+        )
     binary_sha: str | None = None
     resolved_binary: Path | None = None
     if binary_path is not None:
@@ -79,10 +94,14 @@ def _gguf_artifact_manifest(
         "gguf_filename": resolved_gguf.name,
         "gguf_path": minimized_path_reference(resolved_gguf),
         "gguf_sha256": gguf_sha,
+        "mtp_draft_active": bool(mtp_draft_active and mtp_draft_sha is not None),
     }
     if mmproj_sha is not None and mmproj_path is not None:
         payload["mmproj_path"] = minimized_path_reference(mmproj_path)
         payload["mmproj_sha256"] = mmproj_sha
+    if mtp_draft_sha is not None and resolved_mtp is not None:
+        payload["mtp_draft_path"] = minimized_path_reference(resolved_mtp)
+        payload["mtp_draft_sha256"] = mtp_draft_sha
     if binary_sha is not None and resolved_binary is not None:
         payload["binary_path"] = minimized_path_reference(resolved_binary)
         payload["binary_sha256"] = binary_sha
@@ -103,6 +122,7 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("model revision is required for a verified model-host receipt")
 
     mmproj_path: Path | None = None
+    mtp_draft_path: Path | None = None
     if getattr(args, "gguf_path", None):
         gguf_path = Path(args.gguf_path).expanduser().resolve()
     else:
@@ -113,6 +133,10 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
         )
         gguf_path = spec.gguf_path
         mmproj_path = spec.mmproj_path
+        mtp_draft_path = spec.mtp_draft_path
+
+    if getattr(args, "mtp_draft_path", None):
+        mtp_draft_path = Path(args.mtp_draft_path).expanduser().resolve()
 
     if getattr(args, "binary_path", None):
         binary_path: Path | None = Path(args.binary_path).expanduser().resolve()
@@ -121,14 +145,21 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             app_data_dir=getattr(args, "app_data_dir", None)
         ).path
 
+    command = str(args.server_command).strip()
+    if not command:
+        raise ValueError("server command is required")
+    command_tokens = shlex.split(command)
+    mtp_in_command = any(
+        token in {"-md", "--model-draft"} or token.startswith("--model-draft=")
+        for token in command_tokens
+    )
     artifact = _gguf_artifact_manifest(
         gguf_path=gguf_path,
         binary_path=binary_path,
         mmproj_path=mmproj_path,
+        mtp_draft_path=mtp_draft_path,
+        mtp_draft_active=bool(mtp_in_command and mtp_draft_path is not None),
     )
-    command = str(args.server_command).strip()
-    if not command:
-        raise ValueError("server command is required")
     adapter_config_keys = {
         "adapter",
         "adapters",
@@ -143,7 +174,6 @@ def build_receipt(args: argparse.Namespace) -> dict[str, Any]:
             "global model config requests parametric adaptation: "
             + ", ".join(configured_adapter_keys)
         )
-    command_tokens = shlex.split(command)
     adapter_flags = {"--adapter-path", "--adapter_path", "--adapter", "--lora", "--lora-scaled"}
     adapter_arguments = [
         token
@@ -187,6 +217,7 @@ def main() -> int:
     parser.add_argument("--model-id", required=True)
     parser.add_argument("--model-revision")
     parser.add_argument("--gguf-path", default=None)
+    parser.add_argument("--mtp-draft-path", default=None)
     parser.add_argument("--binary-path", default=None)
     parser.add_argument("--app-data-dir", default=None)
     parser.add_argument("--hub-cache", default=None, help="Deprecated legacy flag; ignored for GGUF resolution.")

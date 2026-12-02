@@ -25,6 +25,13 @@
         "sha256": "13c8966d1635d02e6727f27402880614906fa291850c07feda18dbcddf2291b6",
         "optional": true
       },
+      "mtp_draft": {
+        "filename": "mtp-gemma-4-E2B-it.gguf",
+        "bytes": 59235648,
+        "sha256": "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0",
+        "draft_n_max": 3,
+        "optional": true
+      },
       "recommended_min_ram_gb": 8,
       "runtime_defaults": {
         "context_size": 8192,
@@ -59,6 +66,13 @@
         "sha256": "6a255159ee4b01b304f633a57f017dd7d5a69d30fff52abb2614bf0813cef034",
         "optional": true
       },
+      "mtp_draft": {
+        "filename": "mtp-gemma-4-E4B-it.gguf",
+        "bytes": 59678016,
+        "sha256": "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605",
+        "draft_n_max": 3,
+        "optional": true
+      },
       "recommended_min_ram_gb": 12,
       "runtime_defaults": {
         "context_size": 8192,
@@ -88,6 +102,7 @@
       "bytes": 2497280256,
       "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
       "mmproj": null,
+      "mtp_draft": null,
       "recommended_min_ram_gb": 8,
       "runtime_defaults": {
         "context_size": 8192,
@@ -117,6 +132,7 @@
       "bytes": 4920739232,
       "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c",
       "mmproj": null,
+      "mtp_draft": null,
       "recommended_min_ram_gb": 12,
       "runtime_defaults": {
         "context_size": 8192,

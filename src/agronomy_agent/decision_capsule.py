@@ -219,7 +219,8 @@ _DOMAIN_RULES: tuple[_DomainRule, ...] = (
         primary_intent="product_label",
         signals=(
             (
-                r"\b(?:same rate|go at the same rate|same (?:insecticide|herbicide|fungicide|product|spray|treatment))\b",
+                r"\b(?:same rate|go at the same rate|same (?:insecticide|herbicide|fungicide|product|spray|treatment)"
+                r"(?!\s+(?:program|regimen|plan|history)\b))\b",
                 7,
             ),
             (r"\bafter (?:the )?rain\b", 3),
@@ -370,6 +371,14 @@ def build_decision_capsule(question: str, *, crop: str | None = None) -> Decisio
     scored: list[tuple[int, int, _DomainRule]] = []
     for order, rule in enumerate(_DOMAIN_RULES):
         if rule.name == "clubroot_containment" and not clubroot_workflow_applicable(question):
+            continue
+        if rule.name == "ambiguous_product_followup" and (
+            re.search(r"\b(?:resistance[- ]management|repeated escapes?|distinguish resistance)\b", lower)
+            and not re.search(
+                r"\b(?:same rate|go at the same rate|reapply|repeat (?:the )?(?:spray|application)|can I (?:apply|spray|repeat))\b",
+                lower,
+            )
+        ):
             continue
         score = sum(weight for pattern, weight in rule.signals if _compile_capsule_re(pattern, True).search(lower))
         scored.append((score, -order, rule))

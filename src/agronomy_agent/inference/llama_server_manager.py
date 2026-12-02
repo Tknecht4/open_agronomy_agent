@@ -84,6 +84,10 @@ class _LaunchFingerprint:
     gguf_sha256: str
     mmproj_path: str | None
     mmproj_sha256: str | None
+    mtp_draft_path: str | None
+    mtp_draft_sha256: str | None
+    mtp_draft_n_max: int | None
+    mtp_draft_active: bool
     context_size: int
     n_gpu_layers: int
     parallel_slots: int
@@ -190,6 +194,25 @@ def _is_gemma4_model(model_spec: LlamaServerModelSpec) -> bool:
     return "gemma-4" in combined or "gemma4" in combined
 
 
+def is_mtp_draft_active(
+    model_spec: LlamaServerModelSpec,
+    *,
+    cache_mode: str = "interactive",
+    parallel_slots: int = 1,
+    allow_mtp_in_eval: bool = False,
+) -> bool:
+    """Return True only when MTP speculative drafting satisfies all launch safety guards."""
+
+    return (
+        model_spec.mtp_draft_path is not None
+        and model_spec.mmproj_path is None
+        and (
+            (cache_mode == "interactive" and int(parallel_slots) == 1)
+            or (cache_mode == "eval" and bool(allow_mtp_in_eval))
+        )
+    )
+
+
 def build_server_command(
     *,
     binary_path: Path,
@@ -203,6 +226,7 @@ def build_server_command(
     cache_reuse: int = 256,
     batch_size: int | None = None,
     ubatch_size: int | None = None,
+    allow_mtp_in_eval: bool = False,
 ) -> list[str]:
     """Construct the ``shell=False`` argv for launching ``llama-server``."""
 
@@ -257,6 +281,36 @@ def build_server_command(
 
     if model_spec.mmproj_path is not None:
         argv.extend(["--mmproj", str(model_spec.mmproj_path)])
+
+    if is_mtp_draft_active(
+        model_spec,
+        cache_mode=cache_mode,
+        parallel_slots=parallel_slots,
+        allow_mtp_in_eval=allow_mtp_in_eval,
+    ):
+        assert model_spec.mtp_draft_path is not None
+        if (
+            isinstance(model_spec.mtp_draft_n_max, bool)
+            or not isinstance(model_spec.mtp_draft_n_max, int)
+            or model_spec.mtp_draft_n_max <= 0
+        ):
+            raise ValueError("mtp_draft_n_max must be a positive integer")
+        verify_gguf_file(
+            model_spec.mtp_draft_path,
+            expected_sha256=model_spec.mtp_draft_expected_sha256,
+            expected_bytes=model_spec.mtp_draft_expected_bytes,
+        )
+        argv.extend(
+            [
+                "-md",
+                str(model_spec.mtp_draft_path),
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                str(int(model_spec.mtp_draft_n_max)),
+            ]
+        )
+
     if batch_size is not None:
         argv.extend(["-b", str(int(batch_size))])
     if ubatch_size is not None:
@@ -330,6 +384,7 @@ class LlamaServerManager:
         self._model_spec: LlamaServerModelSpec | None = None
         self._verified_gguf_sha256: str | None = None
         self._verified_mmproj_sha256: str | None = None
+        self._verified_mtp_draft_sha256: str | None = None
         self._server_command_sha256: str | None = None
 
         atexit.register(_atexit_stop, weakref.ref(self))
@@ -394,6 +449,7 @@ class LlamaServerManager:
         cache_reuse: int = 256,
         batch_size: int | None = None,
         ubatch_size: int | None = None,
+        allow_mtp_in_eval: bool = False,
     ) -> ServerHandle:
         """Ensure a healthy server is serving ``model_spec``, swapping cleanly if needed.
 
@@ -441,6 +497,24 @@ class LlamaServerManager:
         resolved_parallel = int(parallel_slots)
         resolved_cache_reuse = int(cache_reuse)
 
+        mtp_active = is_mtp_draft_active(
+            model_spec,
+            cache_mode=cache_mode,
+            parallel_slots=resolved_parallel,
+            allow_mtp_in_eval=allow_mtp_in_eval,
+        )
+        mtp_draft_sha: str | None = None
+        mtp_draft_resolved_path: str | None = None
+        mtp_draft_n_max: int | None = None
+        if mtp_active and model_spec.mtp_draft_path is not None:
+            mtp_draft_sha = verify_gguf_file(
+                model_spec.mtp_draft_path,
+                expected_sha256=model_spec.mtp_draft_expected_sha256,
+                expected_bytes=model_spec.mtp_draft_expected_bytes,
+            )
+            mtp_draft_resolved_path = str(model_spec.mtp_draft_path.resolve())
+            mtp_draft_n_max = int(model_spec.mtp_draft_n_max)
+
         desired = _LaunchFingerprint(
             binary_path=str(binary.path),
             binary_sha256=binary.sha256,
@@ -448,6 +522,10 @@ class LlamaServerManager:
             gguf_sha256=gguf_sha,
             mmproj_path=str(model_spec.mmproj_path.resolve()) if model_spec.mmproj_path else None,
             mmproj_sha256=mmproj_sha,
+            mtp_draft_path=mtp_draft_resolved_path,
+            mtp_draft_sha256=mtp_draft_sha,
+            mtp_draft_n_max=mtp_draft_n_max,
+            mtp_draft_active=mtp_active,
             context_size=resolved_context,
             n_gpu_layers=resolved_ngl,
             parallel_slots=resolved_parallel,
@@ -478,6 +556,8 @@ class LlamaServerManager:
                     model_spec=model_spec,
                     gguf_sha=gguf_sha,
                     mmproj_sha=mmproj_sha,
+                    mtp_draft_sha=mtp_draft_sha,
+                    allow_mtp_in_eval=allow_mtp_in_eval,
                     fingerprint=desired,
                 )
             finally:
@@ -491,6 +571,8 @@ class LlamaServerManager:
         model_spec: LlamaServerModelSpec,
         gguf_sha: str,
         mmproj_sha: str | None,
+        mtp_draft_sha: str | None,
+        allow_mtp_in_eval: bool,
         fingerprint: _LaunchFingerprint,
     ) -> ServerHandle:
         port = _allocate_loopback_port()
@@ -507,6 +589,7 @@ class LlamaServerManager:
             cache_reuse=fingerprint.cache_reuse,
             batch_size=fingerprint.batch_size,
             ubatch_size=fingerprint.ubatch_size,
+            allow_mtp_in_eval=allow_mtp_in_eval,
         )
         cmd_sha = _redacted_command_sha256(argv)
 
@@ -566,6 +649,7 @@ class LlamaServerManager:
         self._model_spec = model_spec
         self._verified_gguf_sha256 = gguf_sha
         self._verified_mmproj_sha256 = mmproj_sha
+        self._verified_mtp_draft_sha256 = mtp_draft_sha
         self._server_command_sha256 = cmd_sha
         return handle
 
@@ -666,6 +750,7 @@ class LlamaServerManager:
         self._stderr_thread = None
         self._handle = None
         self._fingerprint = None
+        self._verified_mtp_draft_sha256 = None
 
         if proc is not None:
             if proc.poll() is None:
@@ -748,6 +833,18 @@ class LlamaServerManager:
                     else None
                 ),
                 "mmproj_sha256": self._verified_mmproj_sha256,
+                "mtp_draft_path": (
+                    minimized_path_reference(self._model_spec.mtp_draft_path)
+                    if self._fingerprint.mtp_draft_active and self._model_spec.mtp_draft_path is not None
+                    else None
+                ),
+                "mtp_draft_sha256": (
+                    self._verified_mtp_draft_sha256 if self._fingerprint.mtp_draft_active else None
+                ),
+                "mtp_draft_n_max": (
+                    self._fingerprint.mtp_draft_n_max if self._fingerprint.mtp_draft_active else None
+                ),
+                "mtp_draft_active": self._fingerprint.mtp_draft_active,
                 "binary_path": minimized_path_reference(self._binary.path),
                 "binary_sha256": self._binary.sha256,
                 "binary_source": self._binary.source,

@@ -35,6 +35,7 @@ def pinned_model_assets(
     *,
     catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
     include_mmproj: bool = False,
+    include_mtp_draft: bool = False,
 ) -> tuple[ModelAsset, ...]:
     """Return pinned GGUF asset descriptors for a catalog model."""
 
@@ -58,6 +59,15 @@ def pinned_model_assets(
                 size=spec.mmproj.bytes,
                 sha256=spec.mmproj.sha256,
                 blob_id=spec.mmproj.sha256,
+            )
+        )
+    if include_mtp_draft and spec.mtp_draft is not None:
+        assets.append(
+            ModelAsset(
+                name=spec.mtp_draft.filename,
+                size=spec.mtp_draft.bytes,
+                sha256=spec.mtp_draft.sha256,
+                blob_id=spec.mtp_draft.sha256,
             )
         )
     return tuple(assets)
@@ -85,6 +95,9 @@ def resolve_catalog_or_dropin_model(
     app_data_dir: str | Path | None = None,
     catalog_path: str | Path = DEFAULT_MODEL_CATALOG,
     require_mmproj: bool = False,
+    use_mtp_draft: bool = True,
+    require_mtp_draft: bool = False,
+    mtp_draft_n_max: int | None = None,
 ) -> LlamaServerModelSpec:
     """Resolve and SHA-256 verify a catalog model, ``local:<stem>`` drop-in, or GGUF path."""
 
@@ -102,6 +115,9 @@ def resolve_catalog_or_dropin_model(
             app_data_dir=app_data_dir,
             catalog_path=catalog_path,
             require_mmproj=require_mmproj,
+            use_mtp_draft=use_mtp_draft,
+            require_mtp_draft=require_mtp_draft,
+            mtp_draft_n_max=mtp_draft_n_max,
         )
         return LlamaServerModelSpec(
             model_id=raw,
@@ -113,6 +129,10 @@ def resolve_catalog_or_dropin_model(
             mmproj_path=spec.mmproj_path,
             mmproj_expected_sha256=spec.mmproj_expected_sha256,
             mmproj_expected_bytes=spec.mmproj_expected_bytes,
+            mtp_draft_path=spec.mtp_draft_path,
+            mtp_draft_expected_sha256=spec.mtp_draft_expected_sha256,
+            mtp_draft_expected_bytes=spec.mtp_draft_expected_bytes,
+            mtp_draft_n_max=spec.mtp_draft_n_max,
             context_size=spec.context_size,
             kv_cache_type=spec.kv_cache_type,
             flash_attention=spec.flash_attention,
@@ -134,6 +154,9 @@ def resolve_catalog_or_dropin_model(
         app_data_dir=app_data_dir,
         catalog_path=catalog_path,
         require_mmproj=require_mmproj,
+        use_mtp_draft=use_mtp_draft,
+        require_mtp_draft=require_mtp_draft,
+        mtp_draft_n_max=mtp_draft_n_max,
     )
 
 

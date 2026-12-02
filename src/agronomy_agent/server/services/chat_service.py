@@ -34,6 +34,7 @@ from agronomy_agent.agent import (
     infer_intervention_profile,
     load_agent_resources,
     load_model_config,
+    select_system_prompt,
     system_prompt,
 )
 from agronomy_agent.inference import (
@@ -406,11 +407,16 @@ def _build_llm_generator(
         raise ValueError(f"unsupported AGRONOMY_AGENT_MODEL_BACKEND: {backend}")
 
     require_mmproj = bool(model_config.get("vlm_mmproj_enabled", False))
+    use_mtp_draft = bool(model_config.get("mtp_draft_enabled", True))
+    raw_mtp_n_max = model_config.get("mtp_draft_n_max")
+    mtp_draft_n_max = int(raw_mtp_n_max) if raw_mtp_n_max is not None else None
     model_spec = resolve_catalog_or_dropin_model(
         model_id,
         revision=selected_revision,
         app_data_dir=app_data_dir,
         require_mmproj=require_mmproj,
+        use_mtp_draft=use_mtp_draft,
+        mtp_draft_n_max=mtp_draft_n_max,
     )
     context_cfg = model_config.get("context_management")
     configured_context = (
@@ -1106,9 +1112,10 @@ def _run_turn_impl_inner(
                     {"role": "user", "content": f"{message}\n\n{render_imagery_observation(imagery)}" if imagery else message},
                 ]
             else:
+                active_route = None if context is None else context.route
                 messages = [
-                    {"role": "system", "content": system_prompt()},
-                    {"role": "user", "content": build_answer_prompt(context_block, message)},
+                    {"role": "system", "content": select_system_prompt(message, route=active_route)},
+                    {"role": "user", "content": build_answer_prompt(context_block, message, route=active_route)},
                 ]
         if profiler:
             profiler.add_skipped("model.tokenizer.chat_template", reason="not_observable_from_generator")
@@ -1565,6 +1572,12 @@ def _run_turn_impl_inner(
     if safety_postconditions_changed:
         trace_store_payload["metadata"]["answer_safety_normalized"] = True
         answer = safety_answer
+    intervention_record = generation_metadata.get("evidence_intervention")
+    conceptual_ipm_reasoning = bool(
+        isinstance(intervention_record, dict)
+        and intervention_record.get("status") != "held"
+        and intervention_record.get("reason") == "conceptual_ipm_or_resistance_reasoning"
+    )
     high_consequence_policy = (
         {
             "schema_version": "open_agronomy_agent.high_consequence_policy.v1",
@@ -1574,6 +1587,17 @@ def _run_turn_impl_inner(
             "blocking_reasons": [],
         }
         if deterministic_calculation_path
+        else {
+            "schema_version": "open_agronomy_agent.high_consequence_policy.v1",
+            "status": "not_applicable",
+            "reason": "conceptual_ipm_or_resistance_reasoning",
+            "domains": [],
+            "missing_evidence": [],
+            "blocked": False,
+            "blocking_reasons": [],
+            "network_mode": settings.network_mode,
+        }
+        if conceptual_ipm_reasoning
         else evaluate_high_consequence_policy(
             question=message,
             trace=trace_store_payload,
@@ -1584,7 +1608,7 @@ def _run_turn_impl_inner(
     trace_store_payload["metadata"]["high_consequence_policy"] = high_consequence_policy
     bounded_answer = (
         answer
-        if deterministic_calculation_path
+        if deterministic_calculation_path or conceptual_ipm_reasoning
         else apply_high_consequence_boundary(answer, high_consequence_policy)
     )
     high_consequence_output_sha256 = sha256_text(bounded_answer)

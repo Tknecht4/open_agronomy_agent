@@ -14,7 +14,7 @@ Open Agronomy Agent is a local-first evidence system. The language model is one 
 
 ## Model independence
 
-Model profiles and the local GGUF catalog own generation limits, context windows (discovered dynamically via `/props`), and optional vision-projector (`--mmproj`) capabilities. Evidence governance, tool schemas, answer contracts, and trace schemas are shared across pinned models (such as Gemma 4 E2B and E4B), user drop-in `.gguf` weights, and external OpenAI-compatible servers. Benchmark arms separate raw-model ability, kernel effects, structured field context, and the governed knowledge path so a model upgrade is not confused with a harness upgrade.
+Model profiles and the local GGUF catalog own generation limits, context windows (discovered dynamically via `/props`), verified optional Gemma 4 MTP drafter weights (`-md` / `--spec-type draft-mtp`), and optional vision-projector (`--mmproj`) capabilities. Evidence governance, tool schemas, answer contracts, and trace schemas are shared across pinned models (such as Gemma 4 E2B and E4B), user drop-in `.gguf` weights, and external OpenAI-compatible servers. Benchmark arms separate raw-model ability, kernel effects, structured field context, and the governed knowledge path so a model upgrade is not confused with a harness upgrade.
 
 ## Trust boundary
 

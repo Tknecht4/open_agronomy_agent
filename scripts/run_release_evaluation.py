@@ -90,6 +90,12 @@ def main() -> int:
         default=None,
         help="Optional verified retained run directory whose matching completed raw_model observations are reused without re-running raw_model inference.",
     )
+    parser.add_argument(
+        "--mtp-draft",
+        action="store_true",
+        default=False,
+        help="Opt in to speculative Gemma 4 MTP drafting during eval mode (disabled by default for vanilla deterministic eval).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--worker-spec", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
@@ -152,6 +158,7 @@ def main() -> int:
                 deduplicate_questions=effective_deduplicate,
                 process_policy=args.process_policy,
                 parallel_slots=args.parallel_slots,
+                allow_mtp_in_eval=bool(args.mtp_draft),
             )
             if "external_generation" in registry:
                 from agronomy_agent.release_eval_external import read_external_inputs, validate_external_plan
@@ -201,6 +208,7 @@ def main() -> int:
             process_policy=args.process_policy,
             parallel_slots=args.parallel_slots,
             reuse_raw_run=args.reuse_raw_run,
+            allow_mtp_in_eval=bool(args.mtp_draft),
         )
         print(
             json.dumps(
