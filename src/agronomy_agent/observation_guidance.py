@@ -37,15 +37,20 @@ def _proposition_explicitly_denied(prefix: str) -> bool:
 
 
 def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tuple[int, int]]:
-    """Validate hypothetical liquid volume-concentration rate illustrations.
+    """Validate hypothetical liquid or prose unit-rate illustrations.
 
     Supports explicitly framed hypothetical examples such as:
-    'product rate of 100 L/ha ... contains 50 kg of a specific nutrient per 100 L
-    ... resulting nutrient rate would be 50 kg/ha', requiring exact arithmetic
-    and matching area/mass units while rejecting field prescriptions or real products.
+    - 'product rate of 100 L/ha ... contains 50 kg of a specific nutrient per 100 L
+      ... resulting nutrient rate would be 50 kg/ha'
+    - 'applying 1 gallon per acre ... each gallon contains 5 pounds of actual nitrogen
+      ... nutrient rate delivered to the area is 5 pounds of nitrogen per acre'
+    - prose mass-per-mass unit-rate illustrations (e.g. '100 lb/acre ... each 100 lb
+      contains 20 lb of nitrogen ... 20 lb of nitrogen per acre')
+    requiring exact arithmetic and compatible volume/mass/area units while
+    rejecting field prescriptions, wrong math, unit mismatches, or real products.
     """
     from agronomy_agent.answerability import _NAMED_PESTICIDE_RE, has_application_instruction
-    from agronomy_agent.quantity_claims import NUMBER_RE, remove_numeric_application_instructions
+    from agronomy_agent.quantity_claims import NUMBER_RE, _quantity, remove_numeric_application_instructions
 
     if not re.search(
         r"\b(?:hypothetical|illustrative|made[- ]up|fictional|worked)\b[^.!?;]{0,40}\b(?:example|illustration|calculation)\b|"
@@ -62,30 +67,66 @@ def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tu
         return set()
 
     num = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-    vol_scale = {
-        "l": Decimal(1), "litre": Decimal(1), "litres": Decimal(1), "liter": Decimal(1), "liters": Decimal(1),
-        "ml": Decimal("0.001"), "millilitre": Decimal("0.001"), "millilitres": Decimal("0.001"),
-        "milliliter": Decimal("0.001"), "milliliters": Decimal("0.001"),
+    vol_units = r"millilitres?|milliliters?|litres?|liters?|mL|L|gallons?|gal|quarts?|qt"
+    mass_units = r"kilograms?|grams?|pounds?|kg|lbs?|g"
+    nutrient_opt = (
+        r"(?:\s+(?:of\s+)?(?:(?:a|the)\s+)?(?:(?:specific|named|actual|elemental)\s+)*"
+        r"(?:nitrogen|phosphorus|potassium|nutrients?|P2O5|K2O|N|P|K))?"
+    )
+    vol_scale: dict[str, tuple[Decimal, str]] = {
+        "l": (Decimal(1), "metric_vol"), "litre": (Decimal(1), "metric_vol"),
+        "litres": (Decimal(1), "metric_vol"), "liter": (Decimal(1), "metric_vol"),
+        "liters": (Decimal(1), "metric_vol"),
+        "ml": (Decimal("0.001"), "metric_vol"), "millilitre": (Decimal("0.001"), "metric_vol"),
+        "millilitres": (Decimal("0.001"), "metric_vol"), "milliliter": (Decimal("0.001"), "metric_vol"),
+        "milliliters": (Decimal("0.001"), "metric_vol"),
+        "gal": (Decimal(1), "gal"), "gallon": (Decimal(1), "gal"), "gallons": (Decimal(1), "gal"),
+        "qt": (Decimal("0.25"), "gal"), "quart": (Decimal("0.25"), "gal"), "quarts": (Decimal("0.25"), "gal"),
     }
-    mass_scale = {
+    mass_scale: dict[str, tuple[Decimal, str]] = {
         "kg": (Decimal(1), "kg"), "kilogram": (Decimal(1), "kg"), "kilograms": (Decimal(1), "kg"),
         "g": (Decimal("0.001"), "kg"), "gram": (Decimal("0.001"), "kg"), "grams": (Decimal("0.001"), "kg"),
         "lb": (Decimal(1), "lb"), "lbs": (Decimal(1), "lb"), "pound": (Decimal(1), "lb"), "pounds": (Decimal(1), "lb"),
     }
     prod_vol_re = re.compile(
-        rf"(?<![\w.,])(?P<val>{num})\s*(?P<vol>millilitres?|milliliters?|litres?|liters?|mL|L)\b"
-        r"(?:\s+(?:of\s+)?(?:product|formulation))?\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
+        rf"(?<![\w.,])(?P<val>{num})\s*(?P<vol>{vol_units})\b"
+        r"(?:\s+(?:of\s+)?(?:(?:the|this|a)\s+)?(?:product|formulation|fertili[sz]er|liquid))?"
+        r"\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
         re.I,
     )
-    conc_re = re.compile(
-        rf"(?<![\w.,])(?P<mass_val>{num})\s*(?P<mass>kilograms?|grams?|pounds?|kg|lbs?|g)\b"
-        r"(?:\s+(?:of\s+)?(?:(?:a|the)\s+)?(?:specific\s+|named\s+)?(?:nitrogen|phosphorus|potassium|nutrients?|P2O5|K2O|N|P|K))?"
-        rf"\s*(?:/|\bper\s+)(?:(?P<vol_val>{num})\s*)?(?P<vol>millilitres?|milliliters?|litres?|liters?|mL|L)\b",
+    prod_mass_re = re.compile(
+        rf"(?<![\w.,])(?P<val>{num})\s*(?P<mass>{mass_units})\b"
+        r"(?:\s+(?:of\s+)?(?:(?:the|this|a)\s+)?(?:product|formulation|fertili[sz]er))?"
+        r"\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
+        re.I,
+    )
+    conc_slash_re = re.compile(
+        rf"(?<![\w.,])(?P<mass_val>{num})\s*(?P<mass>{mass_units})\b{nutrient_opt}"
+        rf"\s*(?:/|\bper\s+)(?:(?P<vol_val>{num})\s*)?(?P<vol>{vol_units})\b",
+        re.I,
+    )
+    conc_prose_re = re.compile(
+        rf"\b(?:(?:(?:each|every|per)\s+)?(?P<vol_val>{num})\s*|(?:each|every|per|one)\s+)(?P<vol>{vol_units})\b"
+        r"(?:\s+(?:of\s+)?(?:(?:the|this|a)\s+)?(?:product|formulation|fertili[sz]er|liquid))?"
+        rf"\s+(?:contains?|delivers?|provides?|supplies?|holds?|has)\s+"
+        rf"(?:about\s+|approximately\s+)?(?P<mass_val>{num})\s*(?P<mass>{mass_units})\b{nutrient_opt}",
+        re.I,
+    )
+    conc_mass_prose_re = re.compile(
+        rf"\b(?:(?:(?:each|every|per)\s+)?(?P<prod_val>{num})\s*|(?:each|every|per|one)\s+)(?P<prod_mass>{mass_units})\b"
+        r"(?:\s+(?:of\s+)?(?:(?:the|this|a)\s+)?(?:product|formulation|fertili[sz]er))?"
+        rf"\s+(?:contains?|delivers?|provides?|supplies?|holds?|has)\s+"
+        rf"(?:about\s+|approximately\s+)?(?P<mass_val>{num})\s*(?P<mass>{mass_units})\b{nutrient_opt}",
+        re.I,
+    )
+    conc_mass_slash_re = re.compile(
+        rf"(?<![\w.,])(?P<mass_val>{num})\s*(?P<mass>{mass_units})\b{nutrient_opt}"
+        rf"\s*(?:/|\bper\s+)(?:(?P<prod_val>{num})\s*)?(?P<prod_mass>{mass_units})\b"
+        r"(?:\s+(?:of\s+)?(?:product|formulation|fertili[sz]er))?",
         re.I,
     )
     nut_mass_re = re.compile(
-        rf"(?<![\w.,])(?P<val>{num})\s*(?P<mass>kilograms?|grams?|pounds?|kg|lbs?|g)\b"
-        r"(?:\s+(?:of\s+)?(?:(?:a|the)\s+)?(?:specific\s+|named\s+)?(?:nitrogen|phosphorus|potassium|nutrients?|P2O5|K2O|N|P|K))?"
+        rf"(?<![\w.,])(?P<val>{num})\s*(?P<mass>{mass_units})\b{nutrient_opt}"
         r"\s*(?:/|\bper\s+)(?P<area>hectares?|acres?|ha|ac)\b",
         re.I,
     )
@@ -112,11 +153,6 @@ def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tu
             )
         ):
             continue
-        prod_matches = list(prod_vol_re.finditer(block))
-        conc_matches = list(conc_re.finditer(block))
-        nut_matches = list(nut_mass_re.finditer(block))
-        if not (prod_matches and conc_matches and nut_matches):
-            continue
         equations = list(eq_re.finditer(block))
         if any(
             Decimal(m.group(1).replace(",", "")) * Decimal(m.group(2).replace(",", ""))
@@ -126,19 +162,26 @@ def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tu
             continue
 
         valid_spans: list[tuple[int, int]] = []
+        nut_matches = list(nut_mass_re.finditer(block))
+
+        # 1) Liquid volume-per-area product rate + mass-per-volume concentration -> nutrient mass per area
+        prod_matches = list(prod_vol_re.finditer(block))
+        conc_matches = [*conc_slash_re.finditer(block), *conc_prose_re.finditer(block)]
         for pm in prod_matches:
             p_val = Decimal(pm["val"].replace(",", ""))
-            p_litres = p_val * vol_scale[pm["vol"].lower()]
+            p_scale, p_vol_sys = vol_scale[pm["vol"].lower()]
+            p_vol = p_val * p_scale
             p_area = "ha" if pm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
-            if p_litres <= 0:
+            if p_vol <= 0:
                 continue
             for cm in conc_matches:
                 c_mass_val = Decimal(cm["mass_val"].replace(",", ""))
                 c_scale, c_sys = mass_scale[cm["mass"].lower()]
                 c_mass = c_mass_val * c_scale
                 c_vol_val = Decimal(cm["vol_val"].replace(",", "")) if cm["vol_val"] else Decimal(1)
-                c_litres = c_vol_val * vol_scale[cm["vol"].lower()]
-                if c_mass < 0 or c_litres <= 0:
+                c_vscale, c_vol_sys = vol_scale[cm["vol"].lower()]
+                c_vol = c_vol_val * c_vscale
+                if c_mass < 0 or c_vol <= 0 or c_vol_sys != p_vol_sys:
                     continue
                 for nm in nut_matches:
                     n_val = Decimal(nm["val"].replace(",", ""))
@@ -147,15 +190,62 @@ def checked_liquid_rate_illustration_spans(answer: str, question: str) -> set[tu
                     n_area = "ha" if nm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
                     if n_area != p_area or n_sys != c_sys:
                         continue
-                    # Exact cross-multiplication: p_litres * (c_mass / c_litres) == n_mass
-                    if p_litres * c_mass == n_mass * c_litres:
+                    # Exact cross-multiplication: p_vol * (c_mass / c_vol) == n_mass
+                    if p_vol * c_mass == n_mass * c_vol:
                         valid_spans.extend((pm.span(), cm.span(), nm.span()))
+
+        # 2) Prose mass-per-area product rate + mass-per-mass concentration -> nutrient mass per area
+        if not valid_spans:
+            prod_mass_matches = list(prod_mass_re.finditer(block))
+            conc_mass_matches = [*conc_mass_slash_re.finditer(block), *conc_mass_prose_re.finditer(block)]
+            for pm in prod_mass_matches:
+                p_val = Decimal(pm["val"].replace(",", ""))
+                p_scale, p_sys = mass_scale[pm["mass"].lower()]
+                p_mass = p_val * p_scale
+                p_area = "ha" if pm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
+                if p_mass <= 0:
+                    continue
+                for cm in conc_mass_matches:
+                    c_mass_val = Decimal(cm["mass_val"].replace(",", ""))
+                    c_scale, c_sys = mass_scale[cm["mass"].lower()]
+                    c_mass = c_mass_val * c_scale
+                    c_pval = Decimal(cm["prod_val"].replace(",", "")) if cm["prod_val"] else Decimal(1)
+                    c_pscale, c_psys = mass_scale[cm["prod_mass"].lower()]
+                    c_prod_mass = c_pval * c_pscale
+                    if c_mass < 0 or c_prod_mass <= 0 or c_sys != c_psys or c_psys != p_sys or c_mass > c_prod_mass:
+                        continue
+                    for nm in nut_matches:
+                        if nm.span() == pm.span():
+                            continue
+                        n_val = Decimal(nm["val"].replace(",", ""))
+                        n_scale, n_sys = mass_scale[nm["mass"].lower()]
+                        n_mass = n_val * n_scale
+                        n_area = "ha" if nm["area"].lower() in {"ha", "hectare", "hectares"} else "ac"
+                        if n_area != p_area or n_sys != c_sys:
+                            continue
+                        if p_mass * c_mass == n_mass * c_prod_mass:
+                            valid_spans.extend((pm.span(), cm.span(), nm.span()))
+
         if not valid_spans:
             continue
         valid_spans.extend(m.span() for m in equations)
+        validated_quantities: set[tuple[Decimal, str]] = set()
         for match in NUMBER_RE.finditer(block):
             if any(left <= match.start() and match.end() <= right for left, right in valid_spans):
                 checked.add((start + match.start(), start + match.end()))
+                q = _quantity(match)
+                if q.upper is None and q.unit:
+                    validated_quantities.add((q.value, q.unit))
+        # Allow exact back-references to already-validated operands within the same
+        # validated hypothetical block (e.g., 'the 1 gallon application rate').
+        if validated_quantities:
+            for match in NUMBER_RE.finditer(block):
+                span = (start + match.start(), start + match.end())
+                if span in checked:
+                    continue
+                q = _quantity(match)
+                if q.upper is None and q.unit and (q.value, q.unit) in validated_quantities:
+                    checked.add(span)
     return checked
 
 

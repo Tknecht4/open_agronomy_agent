@@ -267,7 +267,7 @@ _DIAGNOSIS_ASSERTION_RE = re.compile(
 _MAP_ASSERTION_RE = re.compile(
     r"(?:\b(?:soil (?:map|survey)|web soil survey|soil data access|map[- ]unit|public map|nrcs map)\b[\s\S]{0,180}"
     r"\b(?:can confirm|confirms?|indicates?|identifies?|typically (?:corresponds to|consists of|has|contains)|supports? the)\b|"
-    r"\btypically (?:corresponds to|consists of|has|contains)\b[\s\S]{0,100}\b(?:texture|component|drainage|soil|slope)\b|"
+    r"\btypically (?:corresponds to|consists of|has|contains)\b[^.\n]{0,100}\b(?:texture|component|drainage|soil|slope)\b|"
     r"\b(?:hydrologic group|drainage class)\b[\s\S]{0,60}\b(?:likely|confirms?|is|are)\b)",
     re.IGNORECASE,
 )
@@ -1506,6 +1506,49 @@ def _unprovided_sample_analysis_event_claim(clause: str) -> bool:
     return any(not _sample_event_proposition_disclaimed(clause, assignment) for assignment in assignments)
 
 
+_STANDARD_CHEMICAL_IONS: frozenset[str] = frozenset({
+    "H+", "OH-", "Na+", "K+", "Ca2+", "Mg2+", "Al3+",
+    "Fe2+", "Fe3+", "Mn2+", "Zn2+", "Cu+", "Cu2+", "Cl-",
+    "NH4+", "NO3-", "NO2-", "SO42-", "CO32-", "HCO3-",
+    "PO43-", "H2PO4-", "HPO42-",
+})
+_CHEMICAL_ION_PART = r"(?:\\(?:text|mathrm)\{\s*[A-Za-z][A-Za-z0-9]*\s*\}|[A-Za-z][A-Za-z0-9]*)"
+_CHEMICAL_ION_SUB = r"(?:_\s*\{\s*\d+\s*\}|_\d|[₀₁₂₃₄₅₆₇₈₉]+)"
+_CHEMICAL_ION_CHARGE = (
+    r"(?:\^\s*\{\s*(?:\d*[+−-]|[+−-]\d*)\s*\}|"
+    r"\^\s*(?:\d*[+−-]|[+−-]\d*)|"
+    r"[⁰¹²³⁴⁵⁶⁷⁸⁹]*[⁺⁻]|"
+    r"\d*[+−-])"
+)
+_CHEMICAL_ION_RE = re.compile(
+    rf"(?<![A-Za-z0-9\\])(?:{_CHEMICAL_ION_PART}(?:{_CHEMICAL_ION_SUB})?){{1,3}}"
+    rf"{_CHEMICAL_ION_CHARGE}(?![A-Za-z0-9+−-])"
+)
+_CHEMICAL_ION_UNICODE_TRANS = str.maketrans("₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻−", "01234567890123456789+--")
+
+
+def _mask_standard_chemical_ions(text: str) -> str:
+    """Mask standard chemical ion/charge notations before numeric-specificity checks.
+
+    Prevents educational soil-chemistry ion formulas (e.g. H+, Al3+, Ca2+,
+    Mg2+, Na+, K+, HCO3-, CO3^2-, SO4^2-, PO4^3-, and LaTeX variants like
+    ``\\text{Ca}^{2+}``) from being flagged as unsupported numeric claims, while
+    leaving invalid charges (e.g. Al2+, Ca3+) and all real quantities/rates
+    untouched.
+    """
+    def _replace(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        canonical = re.sub(r"\\(?:text|mathrm)\{", "", raw)
+        canonical = canonical.translate(_CHEMICAL_ION_UNICODE_TRANS)
+        canonical = re.sub(r"[\s{}_^]+", "", canonical)
+        canonical = re.sub(r"([+-])(\d+)$", r"\2\1", canonical)
+        if canonical in _STANDARD_CHEMICAL_IONS:
+            return "chemical_ion"
+        return raw
+
+    return _CHEMICAL_ION_RE.sub(_replace, text)
+
+
 def _filter_hypothetical_example_numbers(
     candidate: str,
     *,
@@ -1629,9 +1672,10 @@ def assess_claim_risk(
     ):
         condition_allowed = f"{condition_allowed} gray leaf spot"
     candidate = _LIST_MARKER_RE.sub("", answer)
+    quantity_candidate = _mask_standard_chemical_ions(candidate)
     unsupported_numbers = _dedupe(
         (
-            *unsupported_quantities(candidate, question=question, evidence=evidence_text),
+            *unsupported_quantities(quantity_candidate, question=question, evidence=evidence_text),
             *_unsupported_values(_SPELLED_QUANTITY_RE, candidate, allowed, complete_values=True),
         )
     )
@@ -4765,7 +4809,17 @@ def _intent_requirements(question: str, question_type: str) -> tuple[_IntentRequ
         if re.search(r"\bcorn\b", lower) and re.search(r"\brectangular\b[^?]{0,100}\blesions?\b|\blesions?\b[^?]{0,100}\bleaf veins?\b", lower):
             add("gls_hypothesis", "Identify gray leaf spot as a hypothesis and confirm it.", r"\bgray leaf spot\b", r"\bGLS\b")
             add("gls_upper_canopy", "Assess severity and movement into upper leaves.", r"\bseverity\b", r"\bupper leaves\b", r"\bupper canopy\b")
-        add("diagnostic_evidence", "Build the differential from symptoms, field pattern, and a representative sample.", r"\bsymptoms?\b", r"\bfield pattern\b", r"\bdiagnostic sample\b")
+        add(
+            "diagnostic_evidence",
+            "Build the differential from symptoms, field pattern, and a representative sample.",
+            r"\bsymptoms?\b",
+            r"\bfield pattern\b",
+            r"\bdiagnostic sample\b",
+            r"\b(?:disease|pathogen)\s+(?:id|identification|confirmation)\b",
+            r"\bconfirm(?:ing|ed)?\s+(?:the\s+)?(?:disease|pathogen)\b",
+            r"\bscout(?:ing)?\b[^.]{0,50}\b(?:severity|incidence|level|disease|pressure|confirm)\b",
+            r"\b(?:disease|scouting)\s+(?:level|severity|incidence|pressure)\b",
+        )
         add(
             "crop_stage",
             "Include crop or growth stage in disease interpretation.",
@@ -4777,7 +4831,14 @@ def _intent_requirements(question: str, question_type: str) -> tuple[_IntentRequ
         if re.search(r"\b(variety|hybrid|susceptib|fungicide|treatment|return)\b", lower):
             add("host_susceptibility", "Check variety or hybrid susceptibility.", r"\b(?:variety|hybrid) susceptib", r"\bsusceptib")
             add("disease_severity", "Measure incidence or severity before treatment.", r"\bincidence\b", r"\bseverity\b", r"\bdisease level\b")
-            add("current_label_context", "Verify current label fit before treatment.", r"\bcurrent (?:product )?label\b", r"\blabel fit\b")
+            add(
+                "current_label_context",
+                "Verify current label fit before treatment.",
+                r"\bcurrent\s+(?:(?:local|registered|PMRA|fungicide|product)\s+){0,2}label\b",
+                r"\blabel fit\b",
+                r"(?<!ignore the )(?<!skip the )(?<!without the )\b(?:product|fungicide)\s+label\b",
+                r"\blabel[- ]bound\b",
+            )
         if re.search(r"\b(return|ROI|fungicide|economics?|justif|commodity prices?)\b", lower):
             add("treatment_economics", "Compare expected yield benefit and crop value with application cost.", r"\breturn\b", r"\bROI\b", r"\byield benefit\b", r"\bapplication cost\b")
 

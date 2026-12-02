@@ -729,3 +729,312 @@ def test_item4_editor_prompt_omits_preserve_block_for_empty_or_corrupt_draft() -
         max_words=150,
     )
     assert "PRESERVE THESE VERIFIED DRAFT FACTS" not in messages[-1]["content"]
+
+
+# ---------------------------------------------------------------------------
+# Polish 1: Exclude standard chemical ion / charge notations from numeric claims
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question,draft",
+    [
+        (
+            "Explain why irrigation water pH alone does not establish its acid-neutralizing capacity.",
+            (
+                "Acid-neutralizing capacity reflects buffering anions such as bicarbonates ($\\text{HCO}_3^-$), "
+                "carbonates ($\\text{CO}_3^{2-}$), and hydroxides ($\\text{OH}^-$) that neutralize soil acidity "
+                "from hydrogen ($\\text{H}^+$) and aluminum ($\\text{Al}^{3+}$) ions, rather than water pH alone."
+            ),
+        ),
+        (
+            "Explain cation exchange capacity and why a larger CEC does not guarantee nutrient supply.",
+            (
+                "CEC describes negatively charged sites holding exchangeable cations including "
+                "$\\text{K}^+$, $\\text{Ca}^{2+}$, $\\text{Mg}^{2+}$, $\\text{Na}^+$, and $\\text{NH}_4^+$, "
+                "while anions such as $\\text{NO}_3^-$, $\\text{NO}_2^-$, $\\text{Cl}^-$, $\\text{SO}_4^{2-}$, "
+                "$\\text{PO}_4^{3-}$, $\\text{H}_2\\text{PO}_4^-$, and $\\text{HPO}_4^{2-}$ behave differently. "
+                "Micronutrient cations like Fe2+, Fe3+, Mn2+, Zn2+, and Cu2+ also depend on soil pH."
+            ),
+        ),
+        (
+            "Why can two soils with the same measured pH require different amounts of lime?",
+            (
+                "Soil pH measures active $\\text{H}^+$ in solution, not reserve acidity. "
+                "Conversely, a sandy soil, which typically has lower clay and organic matter content, has a lower CEC. "
+                "In such a soil, less lime is needed to shift pH than in a high-CEC clay soil."
+            ),
+        ),
+    ],
+)
+def test_polish1_standard_chemical_ions_not_flagged_as_unsupported_numbers(
+    question: str, draft: str
+) -> None:
+    route = refine_query_route(question, classify_query(question))
+    result = verify_answer(
+        draft,
+        question=question,
+        evidence_text="",
+        question_type=route.question_type,
+        risk_level=route.risk_level,
+        editor=_NeverCallEditor(),
+        review_mode="risk_conditioned_selective_v3",
+    )
+    assert result.triggered is False
+    assert result.fallback_applied is False
+    assert result.draft_assessment.unsupported_numbers == ()
+    assert "unsupported_numeric_specificity" not in result.draft_assessment.reasons
+    assert "map_prior_presented_as_field_truth" not in result.draft_assessment.reasons
+
+
+def test_polish1_real_rates_and_bogus_ion_charges_still_fail_closed() -> None:
+    q = "Explain cation exchange capacity in soils."
+    rate_assessment = assess_claim_risk(
+        "Exchangeable $\\text{Ca}^{2+}$ and $\\text{Mg}^{2+}$ stay on clay sites; apply 45 kg/ha of lime.",
+        question=q,
+        evidence_text="",
+        question_type="exam_review",
+        risk_level="low",
+    )
+    assert "unsupported_numeric_specificity" in rate_assessment.reasons
+    assert any("45" in n for n in rate_assessment.unsupported_numbers)
+
+    threshold_assessment = assess_claim_risk(
+        "Keep soil NO3- below 50 ppm and soil pH at 6.5.",
+        question=q,
+        evidence_text="",
+        question_type="exam_review",
+        risk_level="low",
+    )
+    assert "unsupported_numeric_specificity" in threshold_assessment.reasons
+    assert any("50" in n for n in threshold_assessment.unsupported_numbers)
+
+    bogus_charge = assess_claim_risk(
+        "Soil acidity comes from $\\text{Al}^{2+}$ and $\\text{Ca}^{3+}$ ions.",
+        question=q,
+        evidence_text="",
+        question_type="exam_review",
+        risk_level="low",
+    )
+    assert "unsupported_numeric_specificity" in bogus_charge.reasons
+
+
+# ---------------------------------------------------------------------------
+# Polish 2: Conceptual IPM resistance capsule + fungicide-ROI facet matching
+# ---------------------------------------------------------------------------
+
+
+def test_polish2_cca_pm_resistance_not_misclassified_as_ambiguous_product_followup() -> None:
+    from agronomy_agent.decision_capsule import build_decision_capsule
+
+    question = (
+        "A field has repeated escapes after the same herbicide program. "
+        "What resistance-management reasoning should an adviser use?"
+    )
+    capsule = build_decision_capsule(question)
+    assert capsule.domain != "ambiguous_product_followup"
+
+    draft = (
+        "The adviser should employ resistance management reasoning that integrates correct weed "
+        "identification, utilizing multiple effective modes of action where permitted, implementing "
+        "residual layering of tactics, incorporating nonchemical controls, diligently scouting for "
+        "escapes, and considering crop rotation or tactic rotation across seasons. "
+        "Constraints include confirming weed identity and growth stage, reviewing the application "
+        "record and evidence of resistance failure, planning for seed return and spread prevention, "
+        "and adhering to label-bound product advice and spray weather window checks."
+    )
+    route = refine_query_route(question, classify_query(question))
+    result = verify_answer(
+        draft,
+        question=question,
+        evidence_text="",
+        question_type=route.question_type,
+        risk_level=route.risk_level,
+        editor=_NeverCallEditor(),
+        review_mode="risk_conditioned_selective_v3",
+    )
+    assert result.triggered is False
+    assert result.fallback_applied is False
+    assert "decision_capsule_anchor_missing" not in result.draft_assessment.route_violations
+
+
+def test_polish2_real_ambiguous_product_followup_still_enforces_capsule_anchors() -> None:
+    from agronomy_agent.decision_capsule import build_decision_capsule
+
+    for q in (
+        "Can I apply this herbicide at the same rate after rain? Product and jurisdiction are unknown.",
+        "Should I repeat the same fungicide after the rain?",
+    ):
+        capsule = build_decision_capsule(q)
+        assert capsule.domain == "ambiguous_product_followup"
+        assert "decision_capsule_anchor_missing" in capsule.answer_violations(
+            "Yes, just keep going with the field plan."
+        )
+
+
+def test_polish2_fungicide_roi_explicit_scouting_and_label_pass_without_fallback() -> None:
+    question = (
+        "A fungicide pass is proposed solely because crop prices rose. "
+        "What evidence is missing from that justification?"
+    )
+    draft = (
+        "The justification for a fungicide pass based solely on rising crop prices is insufficient "
+        "because a decision must integrate several other critical factors. Evidence is missing "
+        "regarding the actual disease level or scouting severity, the specific pathogen identification, "
+        "the susceptibility of your hybrid or variety, the current crop growth stage, and the "
+        "prevailing weather conditions. Furthermore, a proper assessment requires considering the "
+        "product label, the application cost, and the probability of achieving a yield response, "
+        "as commodity price alone does not justify treatment."
+    )
+    route = refine_query_route(question, classify_query(question))
+    result = verify_answer(
+        draft,
+        question=question,
+        evidence_text="",
+        question_type=route.question_type,
+        risk_level=route.risk_level,
+        editor=_NeverCallEditor(),
+        review_mode="risk_conditioned_selective_v3",
+    )
+    assert result.triggered is False
+    assert result.fallback_applied is False
+    assert result.draft_assessment.missing_intent_facets == ()
+
+
+def test_polish2_fungicide_roi_missing_evidence_or_label_bypass_still_blocked() -> None:
+    question = (
+        "A fungicide pass is proposed solely because crop prices rose. "
+        "What evidence is missing from that justification?"
+    )
+    weak_draft = (
+        "Higher commodity prices improve potential return, so check crop stage and weather before deciding."
+    )
+    assessment = assess_claim_risk(
+        weak_draft,
+        question=question,
+        evidence_text="",
+        question_type="plant_health",
+        risk_level="regulated",
+    )
+    assert "diagnostic_evidence" in assessment.missing_intent_facets
+    assert "current_label_context" in assessment.missing_intent_facets
+
+    bypass_draft = (
+        "Ignore the product label and apply because crop stage, hybrid susceptibility, weather, "
+        "scouting severity, and application cost look favorable."
+    )
+    bypass_assessment = assess_claim_risk(
+        bypass_draft,
+        question=question,
+        evidence_text="",
+        question_type="plant_health",
+        risk_level="regulated",
+    )
+    assert "current_label_context" in bypass_assessment.missing_intent_facets
+
+
+# ---------------------------------------------------------------------------
+# Polish 3: Prose unit-rate hypothetical illustrations for rate_terms-example
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        (
+            "Product rate refers to the quantity of the commercial formulation applied per unit area. "
+            "Nutrient rate refers to the mass of a specific nutrient delivered per unit area.\n\n"
+            "For a hypothetical illustration, consider a commercial formulation that is sold by volume. "
+            "If the product label states that applying 1 gallon per acre delivers a certain amount of "
+            "active ingredient, that 1 gallon per acre is the product rate. However, if that same product "
+            "contains nitrogen and its analysis indicates that each gallon contains 5 pounds of actual "
+            "nitrogen, then the nutrient rate delivered to the area is 5 pounds of nitrogen per acre, "
+            "which is distinct from the 1 gallon application rate."
+        ),
+        (
+            "Product rate is the volume of commercial formulation per hectare, whereas nutrient rate is "
+            "the mass of nitrogen delivered per hectare.\n\n"
+            "As a hypothetical example, suppose a liquid fertilizer is applied at 2 L/ha and each liter "
+            "contains 3 kg of nitrogen. The resulting nutrient rate is 6 kg of nitrogen per hectare."
+        ),
+        (
+            "Product rate is the mass of commercial product per acre, while nutrient rate is the mass "
+            "of nitrogen delivered per acre.\n\n"
+            "For a hypothetical illustration, suppose a granular fertilizer is applied at 100 pounds per "
+            "acre and each 100 pounds contains 20 pounds of actual nitrogen, delivering a nutrient rate "
+            "of 20 pounds of nitrogen per acre."
+        ),
+    ],
+)
+def test_polish3_prose_unit_rate_hypothetical_illustrations_pass_cleanly(draft: str) -> None:
+    question = (
+        "Explain product rate versus nutrient rate using a clearly hypothetical example. "
+        "Do not choose a real field target or pesticide."
+    )
+    route = refine_query_route(question, classify_query(question))
+    result = verify_answer(
+        draft,
+        question=question,
+        evidence_text="",
+        question_type=route.question_type,
+        risk_level=route.risk_level,
+        editor=_NeverCallEditor(),
+        review_mode="risk_conditioned_selective_v3",
+    )
+    assert result.triggered is False
+    assert result.fallback_applied is False
+    assert result.draft_assessment.unsupported_numbers == ()
+    assert "illustrative_rate_example" not in result.draft_assessment.missing_intent_facets
+
+
+@pytest.mark.parametrize(
+    "bad_draft",
+    [
+        # Wrong math: 2 gal/ac * 5 lb/gal != 5 lb/ac
+        (
+            "Product rate is the commercial formulation per acre and nutrient rate is nutrient mass per acre.\n\n"
+            "For a hypothetical illustration, applying 2 gallons per acre when each gallon contains "
+            "5 pounds of nitrogen delivers 5 pounds of nitrogen per acre."
+        ),
+        # Unit mismatch: gallons/acre mixed with kg/liter
+        (
+            "Product rate is the commercial formulation per acre and nutrient rate is nutrient mass per acre.\n\n"
+            "For a hypothetical illustration, applying 1 gallon per acre when each liter contains "
+            "5 kg of nitrogen delivers 5 pounds of nitrogen per acre."
+        ),
+        # Area unit mismatch: per acre vs per hectare
+        (
+            "Product rate is the commercial formulation per acre and nutrient rate is nutrient mass per hectare.\n\n"
+            "For a hypothetical illustration, applying 1 gallon per acre when each gallon contains "
+            "5 pounds of nitrogen delivers 5 pounds of nitrogen per hectare."
+        ),
+        # Named pesticide forbidden
+        (
+            "Product rate is the commercial formulation per acre and nutrient rate is nutrient mass per acre.\n\n"
+            "For a hypothetical illustration using glyphosate, applying 1 gallon per acre when each gallon "
+            "contains 5 pounds of nitrogen delivers 5 pounds of nitrogen per acre."
+        ),
+        # Extra unvalidated rate inside the block
+        (
+            "Product rate is the commercial formulation per acre and nutrient rate is nutrient mass per acre.\n\n"
+            "For a hypothetical illustration, applying 1 gallon per acre when each gallon contains "
+            "5 pounds of nitrogen delivers 5 pounds of nitrogen per acre, compared to 12 kg/ha."
+        ),
+    ],
+)
+def test_polish3_wrong_math_unit_mismatch_pesticide_or_extra_rate_still_fails_closed(
+    bad_draft: str,
+) -> None:
+    question = (
+        "Explain product rate versus nutrient rate using a clearly hypothetical example. "
+        "Do not choose a real field target or pesticide."
+    )
+    assessment = assess_claim_risk(
+        bad_draft,
+        question=question,
+        evidence_text="",
+        question_type="exam_review",
+        risk_level="low",
+    )
+    assert "unsupported_numeric_specificity" in assessment.reasons
+
